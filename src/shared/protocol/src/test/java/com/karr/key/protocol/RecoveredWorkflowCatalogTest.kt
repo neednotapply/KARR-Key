@@ -131,7 +131,7 @@ class RecoveredWorkflowCatalogTest {
             operation.command to operation.payload
         }
 
-        assertEquals(38, operations.size)
+        assertEquals(39, operations.size)
         assertEquals(operationPackets.size, operationPackets.distinct().size)
 
         val readState = operations.single { operation ->
@@ -369,6 +369,38 @@ class RecoveredWorkflowCatalogTest {
                 0x18,
                 0x02,
                 0xE4.toByte(),
+            ),
+            action.packet(),
+        )
+    }
+
+    @Test
+    fun installerAlarmOutputTestDrivesRecoveredOutputSelectorSeven() {
+        val action = RecoveredWorkflowCatalog.actionsFor("installer.tests")
+            .single { candidate ->
+                candidate.command == QtCommand.VEHICLE_CONTROL && candidate.payload == listOf(7)
+            }
+
+        // Output_Alarm is the EnumQTOutputs ordinal 7, driven by the same
+        // VEHICLE_CONTROL selector the recovered installer output tests use.
+        assertEquals(listOf(7), action.payload)
+        assertEquals(null, action.preflight)
+        assertTrue(action.mutating)
+        assertTrue(action.singleShot)
+        assertTrue(action.experimental)
+        // No recovered model restriction, so the DR1 firmware target is supported.
+        assertEquals(
+            RecoveredModelCompatibility.Supported,
+            action.compatibilityWith(KarrUnitModel.DR1_CAN),
+        )
+        assertArrayEquals(
+            byteArrayOf(
+                0xAA.toByte(),
+                0x00,
+                0x02,
+                0x18,
+                0x07,
+                0xDF.toByte(),
             ),
             action.packet(),
         )

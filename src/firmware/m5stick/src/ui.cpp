@@ -202,11 +202,22 @@ struct CommandMenuItem {
 // trunk-release output (RecoveredWorkflowCatalog customer.trunk /
 // installer.tests test-trunk).
 //
-// Trigger alarm: ALARM_TRIGGER (75) is classified in the protocol as
-// "Sounds the siren immediately" but has NO recovered payload in the
-// catalog. An empty payload is the reasonable test default; this row exists
-// for the user to TEST the command, so its exact behavior/payload is
-// unverified by design.
+// Trigger alarm: driven as VEHICLE_CONTROL (24) with output selector 0x07 --
+// the EnumQTOutputs Output_Alarm ordinal -- the same mechanism the recovered
+// apps use to drive every output. ALARM_TRIGGER (75) is a real protocol code,
+// but NO recovered app ever sends it, and the DR1-era customer client's
+// command set stops at 63, so a DR1 unit almost certainly ignores command 75
+// -- which is why the earlier empty-payload ALARM_TRIGGER row did nothing on a
+// real unit. The output selector is proven by the installer app's named
+// Vehicle_Control tests (Horn=1, Immobiliser=2, Park_Lights=3, OEM_Trigger=4,
+// Trunk_Pop=10), so Output_Alarm=7 drives the siren by the same recovered
+// output path (the VEHICLE_CONTROL selector) as Trunk=[10] -- though [10] is
+// itself a recovered caller while [7] is not. No recovered caller sends [7]
+// specifically, so a unit ack does not prove the siren physically sounded:
+// treat it as a deliberate, capture-unverified test. NOTE: like every row,
+// this one is sweepable=true (see the field doc above), so AutoSweep will fire
+// it at each unit it authenticates -- see handleSendCommand() for the fact
+// that there is no longer a separate Confirm press on any mutating row.
 //
 // Mode switches: payload = {KarrDeviceMode code} (auth.h: Installer=0,
 // Dealer=1, User=2, NoSale=3, Bca=4, Valet=5). SIMPLIFICATION: the real app
@@ -221,7 +232,7 @@ const CommandMenuItem kCommandMenu[] = {
     {"Lock", karr::QtCommand::LockDoors, true, {0x00}, true},
     {"Unlock", karr::QtCommand::UnlockDoors, true, {0x00}, true},
     {"Trunk", karr::QtCommand::VehicleControl, true, {0x0A}, true},
-    {"Alarm", karr::QtCommand::AlarmTrigger, true, {}, true},
+    {"Alarm", karr::QtCommand::VehicleControl, true, {0x07}, true},
     {"User", karr::QtCommand::ChangeMode, true, {0x02}, true},
     {"Valet", karr::QtCommand::ChangeMode, true, {0x05}, true},
     {"Install", karr::QtCommand::ChangeMode, true, {0x00}, true},
@@ -864,6 +875,11 @@ Icon iconForCommand(const CommandMenuItem& item) {
     case karr::QtCommand::UnlockDoors:
       return Icon::Unlock;
     case karr::QtCommand::VehicleControl:
+      // Output selector 0x07 (EnumQTOutputs Output_Alarm) sounds the siren;
+      // every other VehicleControl row here is the trunk-pop output.
+      if (!item.payload.empty() && item.payload.front() == 0x07) {
+        return Icon::Alarm;
+      }
       return Icon::Trunk;
     case karr::QtCommand::AlarmTrigger:
       return Icon::Alarm;
@@ -1625,8 +1641,9 @@ void stopAutoSweep() {
 // handleSelect()'s own blocking connect call already established.
 //
 // Per a later explicit user request, the old two-press Confirm detour for
-// mutating rows (LockDoors/UnlockDoors/VehicleControl/AlarmTrigger/
-// ChangeMode) has been removed: handleCommandMenuSelect() now calls this
+// mutating rows (LockDoors/UnlockDoors/VehicleControl/ChangeMode, where
+// VehicleControl now covers both Trunk=[0x0A] and Alarm=[0x07]) has been
+// removed: handleCommandMenuSelect() now calls this
 // function for EVERY row, read or mutating, on a single short-A press.
 // `item.payload` is ALWAYS passed to sendCommand() here -- empty for every
 // read row (matches sendCommand()'s own default, so reads are unaffected),

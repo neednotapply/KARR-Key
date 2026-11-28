@@ -172,7 +172,7 @@ object FeatureCatalog {
         feature(
             "installer.tests",
             "Validation tests",
-            "Run recovered bump, arm/disarm, and trunk tests.",
+            "Run recovered bump, arm/disarm, trunk, and experimental alarm-output tests.",
             "Validation",
             UserRole.INSTALLER,
             Capability.INSTALLER_FITMENT,
