@@ -408,6 +408,22 @@ object RecoveredWorkflowCatalog {
                 payload = listOf(10),
                 source = INSTALLER_SOURCE,
             ),
+            mutate(
+                id = "test-alarm-output",
+                label = "Run experimental alarm-output test",
+                description =
+                    "Drives the recovered alarm output once: VEHICLE_CONTROL with output " +
+                        "selector 7, the EnumQTOutputs Output_Alarm ordinal. The selector " +
+                        "mechanism is confirmed by the installer app's recovered Vehicle_Control " +
+                        "output tests (horn, immobilizer, park lights, trunk), but no recovered " +
+                        "caller sends this exact output, so a protocol acknowledgement does not " +
+                        "prove the siren physically sounded.",
+                command = QtCommand.VEHICLE_CONTROL,
+                payload = listOf(7),
+                source = INSTALLER_SOURCE,
+                singleShot = true,
+                experimental = true,
+            ),
         ),
         "installer.immobilizer_test" to listOf(
             mutate(

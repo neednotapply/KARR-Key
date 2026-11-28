@@ -969,6 +969,49 @@ confirmed; on-screen look/feel is the user's to judge):
 
 65/65 native tests pass throughout; builds are warning-clean.
 
+## 11n. Alarm fire fixed: ALARM_TRIGGER(75) -> VEHICLE_CONTROL + Output_Alarm
+
+Re-examining the alarm against the sister RE repo (`neednotapply/
+KARR-Key-research`): decompiling all three shipping Xamarin apps (customer
+`QTAP`, dealer `FRMBLEDealerApp`+`WebhouseStandard`, installer
+`FRMSWTBLEInstaller`) showed that `ALARM_TRIGGER = 75` is defined in the
+command enum but is **never sent by any app** -- there is no recovered caller,
+hence no recovered payload. The DR1-era **customer** client's own command enum
+stops at 63 and has no command 75 at all, so a DR1 unit almost certainly
+ignores the opcode entirely. That is why the earlier empty-payload
+`ALARM_TRIGGER` row did nothing on a real unit.
+
+The apps drive the siren the same way they drive every output: `VEHICLE_CONTROL`
+(24) with a one-byte **`EnumQTOutputs` ordinal**. The installer app's named
+test handlers prove the mapping directly -- `btnTestHorn` -> `[1]`,
+`btnTestImobilizer` -> `[2]`, `btnTestParkLights` -> `[3]`,
+`btnTestTriggerOEMOutput` -> `[4]`, `btnTestTrunkPop` -> `[10]` -- each byte
+being the output's enum index. `Output_Alarm` sits at index **7**, so
+`VEHICLE_CONTROL + [0x07]` sounds the siren by the same recovered output path
+(the `VEHICLE_CONTROL` selector) as the already-working Trunk row
+(`VEHICLE_CONTROL + [0x0A]` = `Output_Trunk_Pop`) -- with the caveat that
+`[0x0A]` is itself a recovered caller while `[0x07]` is not.
+
+- Firmware: the "Alarm" row now sends `VehicleControl` + `{0x07}` instead of
+  `AlarmTrigger` + `{}`. `iconForCommand()` disambiguates the two
+  `VehicleControl` rows by payload (0x07 -> bell, else trunk). The
+  `AlarmTrigger` enum entry and its round-trip test stay -- it is still a valid
+  recovered protocol code, just not what a DR1 unit acts on.
+- App parity (phone + desktop): added an experimental `test-alarm-output`
+  action (`VEHICLE_CONTROL` + `[7]`, `singleShot`, `experimental`) to the
+  shared `RecoveredWorkflowCatalog` `installer.tests` group, beside the trunk
+  test, so every catalog-driven front-end surfaces it as an EXPERIMENTAL
+  CANDIDATE in the installer validation-tests workflow.
+
+No recovered caller sends `[7]` specifically, so -- like the immobilizer-output
+candidate -- it is marked experimental: a protocol ack does not prove the siren
+physically sounded. On the app side it is confirm-gated and excluded from
+auto-connect sweeps. The firmware row, by contrast, is `sweepable = true` like
+every other row (a prior explicit user request made all rows sweepable), so
+AutoSweep WILL sound the alarm at each unit it authenticates; that divergence is
+called out here so it can be revisited if unattended sweeping of the siren is
+not wanted.
+
 ## 12. What changes if the board turns out to be a different StickC variant
 
 Nothing structural. `M5Unified` abstracts the screen/button pin differences,
