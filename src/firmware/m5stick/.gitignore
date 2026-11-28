@@ -1,0 +1,3 @@
+# PlatformIO build cache and editor state -- not source, shouldn't be committed.
+.pio/
+.vscode/

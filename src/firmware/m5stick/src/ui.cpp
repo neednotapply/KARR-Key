@@ -1,0 +1,2157 @@
+#include "ui.h"
+
+#include <M5Unified.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "ble_client.h"
+#include "assets/logo.h"
+#include "vin_decode.h"
+
+namespace {
+
+// PLAN.md section 9: Button A long-press threshold (~700ms) for "back".
+// Post-stage-6 update (user request, after real-hardware testing): this
+// used to be Button B's threshold -- it moved here along with the
+// long-press "back" role itself when A/B were swapped end to end (see
+// begin()'s own comment on setHoldThresh(), and ui.h's "Post-stage-6
+// update" note for the full swap).
+constexpr uint32_t kLongPressMs = 700;
+
+// Layout of the scan-list/status/ready screens (StickC Plus). Not specified
+// by PLAN.md; chosen to fit the default M5GFX font (setTextSize(1), ~6x8px
+// glyphs) with a one-line header above the body. kListTop/kRowHeight are
+// both purely vertical and don't depend on screen WIDTH, so the
+// post-stage-6 rotation change below (begin()'s doc comment on
+// setRotation()) left them unaffected -- see kHexBytesPerLine and the
+// scan-list/command-menu row format strings further down for the
+// width-dependent constants that change DID force a retune of.
+// (kListTop/kRowH and the rest of the layout constants live in the redesign
+// block above drawIdle(); the old 14px-row / 20px-top values were retired.)
+
+// How long a brief acknowledgment (a connect failure's reason, or a
+// disconnect's reason, PLAN.md section 9/11: "similar to stage 3's
+// 'Selected ...' acknowledgment pattern") stays on screen before the
+// scan list redraws underneath it. Same mechanism and duration stage 3
+// used for "Selected ...", just generalized to a header+message pair and
+// reused for more than one kind of outcome -- see showAck() below.
+constexpr uint32_t kAckMs = 1200;
+
+// The scan list redraws on this cadence rather than every update() call
+// (which runs every ~10ms per main.cpp's loop()) -- a full-screen redraw
+// that often would be wasted work and visible flicker for a list that only
+// changes as new BLE advertisements arrive. A button press, an ack
+// expiring, or a Ready-state disconnect still force an immediate redraw
+// (see update()).
+constexpr uint32_t kRenderIntervalMs = 200;
+
+// Stage 4 (PLAN.md section 11 step 4 / section 9): which persistent
+// screen update() is driving. "Connecting"/"Discovering"/"Subscribing"/
+// "Authenticating" are NOT separate members here -- they're drawn
+// directly and synchronously from inside the blocking
+// karr::BleClient::connectAndAuthenticate() call (see drawStatus(), used
+// as that call's statusCallback), since there's no update() tick during
+// that call to drive a persistent-state draw from.
+//
+// Stage 5 (PLAN.md section 11 step 5): stage 4's single static `Ready`
+// member is replaced by `CommandMenu` (the scrollable six-row read-command
+// menu) and a new `Response` member (a successful command's persistent
+// hex-dump screen) -- see ui.h's stage-5 header comment for the full
+// state/transition picture and button mapping.
+//
+// Stage 6 (PLAN.md section 11 step 6 / section 9) originally added
+// `Confirm`, a two-press confirm screen a mutating CommandMenu row
+// (LockDoors/UnlockDoors) went to instead of sending immediately. Per a
+// later explicit user request, that detour has been removed: every
+// CommandMenu row (read or mutating) now sends on a single short-A press --
+// see handleSendCommand()/handleCommandMenuSelect() below. The `Confirm`
+// state and its machinery (drawConfirm(), handleConfirmSend()) no longer
+// exist in this file.
+//
+// Post-stage-6 update (user request, after real-hardware testing): adds
+// `Idle`, a new persistent screen sitting between the boot splash
+// (begin()) and `Scan` -- main.cpp no longer calls
+// karr::BleClient::startScan() unconditionally from setup(); update()'s
+// Idle branch below calls it itself on the first Button A press after
+// boot, see that branch's own comment. This is ONLY a gate on the very
+// first scan after boot: handleBackToScan()/handleUnpromptedDisconnect()
+// still transition straight back to `Scan` (and resume scanning
+// themselves, as before) on every later disconnect -- that existing,
+// already-reviewed flow is unchanged.
+//
+// Auto-connect-&-send feature (ui.h's "Post-stage-6 feature" comment has
+// the full picture; ground truth is the real Android app's single combined
+// "Auto-connect & send" feature): `Idle` itself is now a real 2-row menu
+// (see g_idleIndex/drawIdle()/update()'s Idle branch below), not a single
+// "press A to scan" prompt, and its second row leads to these two new
+// states: `AutoPick` (operation picker, reuses kCommandMenu's 8 rows) and
+// `AutoSweep` (the running sweep).
+enum class ScreenState {
+  Logo,  // boot home screen: logo + "Karr Key"; A enters Idle (the menu).
+  Idle,
+  Scan,
+  CommandMenu,
+  Response,
+  AutoPick,
+  AutoSweep,
+};
+
+ScreenState g_state = ScreenState::Logo;
+
+// Latest candidates, as last polled from BleClient::candidates() (already
+// RSSI-descending). Owned here, not in ble_client.h, since the scan-list
+// selection below is only meaningful relative to this snapshot.
+std::vector<karr::BleCandidate> g_candidates;
+
+// Review correction carried over from stage 3 (MEDIUM, stage 3 review):
+// the selection used to be a plain index into g_candidates, but that list
+// is a fresh RSSI-sorted copy taken on every poll (see update()) -- as
+// RSSI changes, candidates can reorder between polls, so a fixed index
+// silently points at a different device over time. Tracking the selected
+// candidate by its stable MAC address instead, and resolving it back to
+// whatever index it's at in the current snapshot, fixes both the display
+// glitch AND (now that A actually connects, stage 4; post-stage-6 A/B
+// swap -- see ui.h's "Post-stage-6 update" note) the much worse
+// "connected to the wrong unit" risk a stale index would create.
+std::string g_selectedAddress; // empty = no selection yet; defaults to row 0.
+
+// Generalized from stage 3's single g_ackLabel: a brief two-line
+// acknowledgment, shown for kAckMs. Used for a connect failure's reason
+// and for a Ready-state disconnect's reason (PLAN.md section 9's "similar
+// to stage 3's acknowledgment pattern" instruction) -- NOT for a
+// successful connect, which transitions straight to the persistent Ready
+// screen instead (see handleSelect()).
+std::string g_ackHeader;
+std::string g_ackMessage;
+uint32_t g_ackUntilMs = 0;
+
+// Set by handleSelect() on a successful karr::ConnectStatus::Authenticated
+// result; displayed by drawCommandMenu()'s header line. Stage 4 also kept
+// g_readyHasModel/g_readyModel (the unit's model byte, if present) for its
+// Ready screen's second line -- dropped here, not carried forward: the
+// command menu doesn't show it (see drawCommandMenu()'s doc comment on
+// why that row was reclaimed for the menu itself), and this stage's UI
+// never acts on the model byte either, so there was nothing left for
+// those two fields to do.
+karr::KarrDeviceMode g_readyMode = karr::KarrDeviceMode::Unconfigured;
+
+// PLAN.md section 8's full v1 command catalog -- ONE flat menu of all
+// EIGHT rows (six reads + two mutating), in the table's own order, per
+// section 8's own layout (it's a single table, not two separate
+// sections/screens). Stage 5 built only the six read rows; stage 6 adds
+// the two mutating ones (`mutating=true`, `payload={0x00}`) at the end,
+// per PLAN.md section 8.
+//
+// `mutating` and `payload` are new this stage. `payload` can't be a
+// std::vector<uint8_t> inside a CONSTEXPR array of trivial aggregates --
+// std::vector isn't a literal type, so a constexpr array of structs
+// containing one won't compile the way this array used to be declared.
+// Rather than invent a fixed-size small-buffer type for the one 1-byte
+// payload both mutating rows happen to need, this array is simply no
+// longer declared `constexpr` (just a plain `const` static-duration
+// array) -- it's still only ever read from, never mutated at runtime, so
+// dropping `constexpr` costs nothing functionally here, just means its
+// std::vector members are constructed once at startup instead of being
+// baked into .rodata; this menu's size (8 short entries) makes that a
+// non-concern. A fixed C array either way, not a std::vector: this menu
+// never changes at runtime, unlike the scan list.
+struct CommandMenuItem {
+  const char* label;
+  karr::QtCommand command;
+  // Drives drawCommandMenu()'s visual marker for this row (PLAN.md section
+  // 11 step 6's "visually distinguish a mutating row... before the user
+  // even presses A on it") and handleSendCommand()'s post-send behavior
+  // (showAck("Sent", ...) vs. the Response screen). Per a later explicit
+  // user request, the Confirm-screen detour this field used to drive
+  // (handleCommandMenuSelect() routing a mutating row to a second, separate
+  // confirmation press before sending) has been removed -- every row, read
+  // or mutating, now sends on a single short-A press; only the visual
+  // danger marker remains.
+  bool mutating;
+  // Sent verbatim via BleClient::sendCommand()'s widened `payload`
+  // parameter (ble_client.h) when this row's single A press fires its
+  // command. Empty for every read row (matches sendCommand()'s own
+  // default), `{0x00}` for both mutating rows per PLAN.md section 8's
+  // table.
+  std::vector<uint8_t> payload;
+  // Whether AutoPick (the auto-connect-&-send operation picker) may offer
+  // this row. Per a later explicit user request, EVERY row is now
+  // sweepable -- this intentionally reverses the earlier exclusion of the
+  // six ChangeMode rows and the alarm row (previously excluded to match the
+  // real app's RecoveredWorkflowCatalog.autoConnectOperations set, and, for
+  // alarm, because it was added purely to test the command manually). The
+  // field and its filtering machinery (firstSweepableIndex()/
+  // nextSweepableIndex()/sanitizeSweepIndex()) are left in place -- they
+  // behave correctly with every row true, they just no longer filter
+  // anything out. The manual CommandMenu ignores this flag and shows every
+  // row regardless.
+  bool sweepable;
+};
+
+// Row order: reads, the standard mutating pair, trunk/alarm, then the six
+// mode switches. Per a later explicit user request, every mutating row now
+// sends on a single short-A press (handleCommandMenuSelect() ->
+// handleSendCommand(), with the row's own payload) -- there is no longer a
+// second confirmation press.
+//
+// Release trunk: VEHICLE_CONTROL (24) with payload [10], the recovered
+// trunk-release output (RecoveredWorkflowCatalog customer.trunk /
+// installer.tests test-trunk).
+//
+// Trigger alarm: ALARM_TRIGGER (75) is classified in the protocol as
+// "Sounds the siren immediately" but has NO recovered payload in the
+// catalog. An empty payload is the reasonable test default; this row exists
+// for the user to TEST the command, so its exact behavior/payload is
+// unverified by design.
+//
+// Mode switches: payload = {KarrDeviceMode code} (auth.h: Installer=0,
+// Dealer=1, User=2, NoSale=3, Bca=4, Valet=5). SIMPLIFICATION: the real app
+// sends CHANGE_MODE and then a follow-up READ_MODE to confirm the resulting
+// mode. This firmware does not replicate the read-back: sendCommand() just
+// accepts {command echo, AckOk, AckError}, so a mode switch shows
+// "sent"/the ack, NOT a verified resulting mode.
+const CommandMenuItem kCommandMenu[] = {
+    {"State", karr::QtCommand::ReadState, false, {}, true},
+    {"Mode", karr::QtCommand::ReadMode, false, {}, true},
+    {"VIN", karr::QtCommand::ReadVin, false, {}, true},
+    {"Lock", karr::QtCommand::LockDoors, true, {0x00}, true},
+    {"Unlock", karr::QtCommand::UnlockDoors, true, {0x00}, true},
+    {"Trunk", karr::QtCommand::VehicleControl, true, {0x0A}, true},
+    {"Alarm", karr::QtCommand::AlarmTrigger, true, {}, true},
+    {"User", karr::QtCommand::ChangeMode, true, {0x02}, true},
+    {"Valet", karr::QtCommand::ChangeMode, true, {0x05}, true},
+    {"Install", karr::QtCommand::ChangeMode, true, {0x00}, true},
+    {"Dealer", karr::QtCommand::ChangeMode, true, {0x01}, true},
+    {"No sale", karr::QtCommand::ChangeMode, true, {0x03}, true},
+    {"BCA", karr::QtCommand::ChangeMode, true, {0x04}, true},
+};
+constexpr size_t kCommandMenuCount = sizeof(kCommandMenu) / sizeof(kCommandMenu[0]);
+
+// Plain index, unlike g_selectedAddress's address-based tracking above --
+// safe here because kCommandMenu is a fixed array that never reorders or
+// changes size at runtime, unlike the live-updating scan list.
+size_t g_commandMenuIndex = 0;
+
+// Idle's own 2-row menu (ui.h's "Post-stage-6 feature" comment). A plain
+// fixed array + index, same reasoning as kCommandMenu/g_commandMenuIndex
+// above -- this menu never changes size or order at runtime either.
+const char* const kIdleMenu[] = {"Scan", "Auto"};
+constexpr size_t kIdleMenuCount = sizeof(kIdleMenu) / sizeof(kIdleMenu[0]);
+size_t g_idleIndex = 0;
+
+// AutoPick's own selection into kCommandMenu (ui.h's "Post-stage-6 feature"
+// comment) -- kept separate from g_commandMenuIndex (CommandMenu's own
+// selection) even though both index the same array, since the two screens'
+// selections are logically independent (e.g. re-opening AutoPick shouldn't
+// jump to wherever a previous, unrelated CommandMenu session happened to
+// leave its own index, and vice versa).
+size_t g_autoPickIndex = 0;
+
+// Which kCommandMenu row AutoPick picked -- the operation AutoSweep repeats
+// against every candidate it authenticates to. Set once, by
+// handleAutoPickSelect() below, when AutoPick transitions to AutoSweep; read
+// (never written) by attemptSweepCandidate()/drawAutoSweep() for as long as
+// the sweep runs. An index into the same fixed kCommandMenu array, same
+// reasoning as g_commandMenuIndex/g_autoPickIndex above -- simplest option
+// that doesn't need its own copy of a CommandMenuItem.
+size_t g_sweepCommandIndex = 0;
+
+// How long an address stays exempt from a fresh sweep attempt after one
+// just finished with it, PLAN.md ground-truth section's "20-second-per-
+// address cooldown (the real app's AUTO_SWEEP_COOLDOWN_MILLIS)" -- keeps
+// the sweep rotating through different units in range instead of
+// immediately reconnecting to the one it just finished.
+constexpr uint32_t kSweepCooldownMs = 20000;
+
+// address -> millis() timestamp of the last attempt against it (NOT a
+// precomputed expiry) -- same "elapsed, not deadline" wraparound-safety
+// idiom ble_client.cpp's own auth/command wait loops use (comparing
+// `millis() - stamp` rather than `millis() > stamp + budget`), for the
+// same reason (millis() wraps every ~49.7 days). Simple map, not pruned --
+// same "no staleness pruning required yet" reasoning g_candidates itself
+// was given (ble_client.cpp), and this firmware's expected candidate-list
+// sizes make that a non-concern. Cleared at the start of every fresh sweep
+// (startAutoSweep() below) -- a cooldown timestamp from a previous sweep,
+// possibly many minutes ago, has no bearing on a brand new one, same "start
+// fresh" reasoning BleClient::clearCandidates() itself was added for.
+std::map<std::string, uint32_t> g_sweepCooldowns;
+
+// Live sweep status, shown by drawAutoSweep() -- PLAN.md's own brief leaves
+// the exact wording to this stage's judgment ("keep it simple, this is a
+// tiny screen"); a running count plus the single most recent one-line
+// result (success-with-summary, or the failure reason) was judged enough,
+// not a scrollable history -- there's no real estate on this display for
+// one anyway, and the serial log (every attempt is also Serial.printf'd,
+// see attemptSweepCandidate()) is the place to go look at the full history
+// if that's ever needed.
+size_t g_sweepCount = 0;
+std::string g_sweepLastResult;
+
+// Set by attemptSweepCandidate()'s own cancelRequested lambda when a
+// long-A/PWR press lands WHILE a connect attempt is blocking (see that
+// function's doc comment for the independent-review correction this
+// exists for) -- checked and cleared right after runSweepTick() returns,
+// in update()'s AutoSweep branch, since the plain BtnA/BtnPWR edge check
+// used everywhere else in this file only sees state as of THIS tick's own
+// M5.update() call, before runSweepTick() (and the blocking attempt inside
+// it) ever ran.
+bool g_sweepStopRequested = false;
+
+// Independent-review correction: runSweepTick() used to call
+// BleClient::candidates() (a mutex take + a full vector copy + a
+// std::stable_sort) on EVERY update() tick while AutoSweep is active --
+// unlike drawScanList()'s own candidate poll (update()'s main render
+// dispatch, which only copies on a frame that's actually about to render),
+// this function was being called on every ~10ms loop() tick regardless,
+// so that cost ran roughly 100x/sec for no benefit: a candidate becoming
+// eligible a few hundred ms later makes no practical difference against
+// this sweep's multi-second connect/auth/send budgets. Rate-limited to the
+// same kRenderIntervalMs cadence the rest of this file already uses for
+// "don't do this on every single tick" throttling.
+uint32_t g_sweepLastCandidatePollMs = 0;
+
+// Set by handleSendCommand() on a successful karr::CommandResult; displayed
+// by drawResponse(). g_responseLabel is the menu row's label (not the raw
+// QtCommand), so the Response screen reads the same way the menu row that
+// produced it did.
+std::string g_responseLabel;
+std::vector<uint8_t> g_responsePayload;
+// True when the current response came from QtCommand::ReadVin -- lets
+// drawResponse() show the offline VIN decode (vin_decode.h) as an extra line.
+bool g_responseIsVin = false;
+
+// How many hex byte-pairs ("FF ") drawResponse() puts on one line. Originally
+// chosen conservatively, not computed from exact font metrics: the display
+// was 240px wide and M5GFX's default font at setTextSize(1) is roughly 6px/
+// glyph (~40 columns), and "FF " is 3 columns -- 8 bytes/line (24 columns)
+// left a healthy margin below that ~40-column estimate rather than trying
+// to land exactly on it.
+//
+// Post-stage-6 update (user request, after real-hardware testing): the
+// display rotated from 240x135 landscape to 135x240 portrait (see begin()'s
+// doc comment on setRotation()), roughly HALVING the usable width (135/240
+// ~= 0.56, so ~22-23 columns at the same 6px/glyph estimate instead of ~40).
+// Halved 8 -> 4 bytes/line (12 columns) along with it, to keep the same
+// kind of healthy margin below the new, narrower column estimate instead of
+// leaving the old value to immediately start wrapping mid-byte on the
+// narrower screen. Flagged for a reviewer to retune against the real screen
+// the same way the original value was, if 4 looks too conservative (or not
+// conservative enough) once this is on hardware with a real response (and
+// the new rotation) to look at.
+constexpr size_t kHexBytesPerLine = 6;  // size-1 hex lines: 6 bytes = 108px (see drawResponse()).
+
+uint32_t g_lastRenderMs = 0;
+bool g_forceRender = true; // forces the very first frame to draw.
+
+// Off-screen double-buffer (user request, after real-hardware testing: the
+// user saw a visible black-flash-then-redraw on every periodic/forced
+// redraw). Every one of this file's screen-drawing functions (everything
+// below except the one-shot boot splash in begin(), which isn't part of
+// this periodic-redraw problem and is left drawing straight to
+// M5.Display, unchanged) used to call M5.Display.fillScreen() directly on
+// the LIVE panel and then draw new content on top of it, every single
+// time it redrew -- visible on real hardware as a flash, regardless of
+// whether the content actually changed. Drawing into this sprite instead,
+// then pushing the completed frame to the real panel in one
+// pushSprite() call (see update()'s single centralized push, and
+// drawStatus()'s own self-contained push -- both below), means the user
+// only ever sees a complete, already-composed frame, never a
+// blank-then-redrawing one, however often this redraws.
+//
+// Bound to M5.Display as its push target via the constructor (verified
+// against the installed M5GFX source,
+// .pio/libdeps/m5stick-c-plus/M5GFX/src/M5GFX.h / lgfx/v1/LGFX_Sprite.hpp
+// -- M5Canvas is just `m5gfx::M5Canvas : public lgfx::LGFX_Sprite`, and
+// LGFX_Sprite's pushSprite(x, y) overload pushes to the parent passed
+// here, not to a separately-named target). Sized to the full post-rotation
+// panel (135x240 portrait, see begin()'s doc comment on setRotation()) --
+// a single full-screen buffer, not a smaller content-only one, since
+// EVERY screen in this file (including each one's own header line) was
+// hit by the same flash, not just the scrollable body below the header.
+//
+// RAM cost: 135*240 pixels * 2 bytes/pixel (RGB565, set explicitly via
+// setColorDepth(16) in begin() below -- M5GFX's typical default, but set
+// explicitly here rather than assumed) = 64,800 bytes, allocated once at
+// boot (createSprite() in begin()) and held for the firmware's whole
+// lifetime, never freed/recreated. See begin()'s createSprite() call for
+// the actual allocation and this stage's real measured RAM%.
+M5Canvas canvas(&M5.Display);
+
+// Review correction (MEDIUM, independent review of the canvas/flicker
+// fix): set false if createSprite() ever fails in begin(). Checked at the
+// very top of update() -- see its own comment -- to stop the firmware
+// dead rather than silently continue with a canvas that has no backing
+// buffer. Without this, every canvas.* draw call below would quietly
+// no-op (confirmed against the real LGFX_Sprite source: a 0x0 sprite
+// clips away every draw and pushSprite() pushes nothing), leaving the
+// screen frozen on whatever was last actually shown on the real panel
+// (the boot splash) while button handling kept running underneath with
+// zero visual feedback -- including firing a mutating command blind, with
+// no visible confirmation of what was about to happen or what did.
+bool g_canvasReady = true;
+
+std::string displayLabel(const karr::BleCandidate& candidate) {
+  return candidate.name.empty() ? candidate.address : candidate.name;
+}
+
+// Resolves g_selectedAddress back to an index in the CURRENT g_candidates
+// snapshot. Falls back to row 0 if there's no selection yet, or (shouldn't
+// happen this stage, since nothing removes a candidate once seen) the
+// previously selected address isn't in this snapshot.
+size_t resolveSelectedIndex() {
+  if (g_candidates.empty()) {
+    return 0;
+  }
+  if (!g_selectedAddress.empty()) {
+    for (size_t i = 0; i < g_candidates.size(); ++i) {
+      if (g_candidates[i].address == g_selectedAddress) {
+        return i;
+      }
+    }
+  }
+  return 0;
+}
+
+void moveSelectionDown() {
+  if (g_candidates.empty()) {
+    g_selectedAddress.clear();
+    return;
+  }
+  const size_t current = resolveSelectedIndex();
+  const size_t next = (current + 1) % g_candidates.size();
+  g_selectedAddress = g_candidates[next].address;
+}
+
+// CommandMenu's Button-B handler (PLAN.md section 9's "Button B short
+// press: move selection down, wrapping", same semantics as
+// moveSelectionDown() above, just over the fixed kCommandMenu array
+// instead of the live candidate list). Post-stage-6 update: this was
+// Button A's handler before the A/B swap -- see ui.h's "Post-stage-6
+// update" note.
+void moveCommandMenuSelectionDown() {
+  g_commandMenuIndex = (g_commandMenuIndex + 1) % kCommandMenuCount;
+}
+
+// AutoPick helpers: AutoPick only offers rows with `sweepable == true` (the
+// real app's autoConnectOperations excludes CHANGE_MODE -- see
+// CommandMenuItem::sweepable). Index 0 ("Read unit state") is sweepable, but
+// this is written generically rather than relying on that.
+size_t firstSweepableIndex() {
+  for (size_t i = 0; i < kCommandMenuCount; ++i) {
+    if (kCommandMenu[i].sweepable) {
+      return i;
+    }
+  }
+  return 0;  // unreachable while any row is sweepable.
+}
+
+// Next sweepable row after `from`, wrapping.
+size_t nextSweepableIndex(size_t from) {
+  for (size_t step = 1; step <= kCommandMenuCount; ++step) {
+    const size_t candidate = (from + step) % kCommandMenuCount;
+    if (kCommandMenu[candidate].sweepable) {
+      return candidate;
+    }
+  }
+  return from;
+}
+
+// Defensive: maps any index to a sweepable one (itself if already sweepable,
+// else the first sweepable row), so g_sweepCommandIndex can never point at a
+// non-sweepable row.
+size_t sanitizeSweepIndex(size_t index) {
+  if (index < kCommandMenuCount && kCommandMenu[index].sweepable) {
+    return index;
+  }
+  return firstSweepableIndex();
+}
+
+// The command menu's header line (drawCommandMenu()) needs to show *which*
+// mode the unit reported -- short display labels only, no
+// `KarrUnitModel`-style validation (that's stage 3/4's auth.h note,
+// unrelated to this). Exhaustive over karr::KarrDeviceMode's 8 values
+// (lib/karr_protocol/auth.h) with a trailing fallback so -Wall/-Wextra
+// doesn't warn about a (here, unreachable) missing return.
+const char* modeLabel(karr::KarrDeviceMode mode) {
+  switch (mode) {
+    case karr::KarrDeviceMode::Installer:
+      return "INSTALLER";
+    case karr::KarrDeviceMode::Dealer:
+      return "DEALER";
+    case karr::KarrDeviceMode::User:
+      return "USER";
+    case karr::KarrDeviceMode::NoSale:
+      return "NO_SALE";
+    case karr::KarrDeviceMode::Bca:
+      return "BCA";
+    case karr::KarrDeviceMode::Valet:
+      return "VALET";
+    case karr::KarrDeviceMode::Bootload:
+      return "BOOTLOAD";
+    case karr::KarrDeviceMode::Unconfigured:
+      return "UNCONFIGURED";
+  }
+  return "UNKNOWN";
+}
+
+void showAck(const std::string& header, const std::string& message) {
+  g_ackHeader = header;
+  g_ackMessage = message;
+  g_ackUntilMs = millis() + kAckMs;
+}
+
+// ===========================================================================
+// VISUAL REDESIGN (presentation only) -- design system + rendering helpers.
+//
+// Direction (user): bigger text, fewer words, real icons, keep the existing
+// high contrast (white on black; red for danger). Everything from here down to
+// drawAutoSweep() is rendering only; no state, input, or protocol logic lives
+// in this region.
+//
+// FONT SIZES (M5GFX default Font0: 6x8 px/glyph at size 1; size N = 6N x 8N):
+//   size 2 = 12x16 px  -> screen titles, menu row labels, button labels, the
+//                         big hero text on Ack/Status/Sweep screens. This is
+//                         the "primary" size; it holds (135-4-4)/12 = 10
+//                         columns at x=4 (11 glyph cells wide counting the
+//                         unused right margin).
+//   size 1 = 6x8 px    -> only DENSE/SECONDARY content that cannot be size 2:
+//                         hex dump + VIN string + VIN decode (Response),
+//                         RSSI dBm number (Scan row), long free-text reasons
+//                         (Ack/Status/Sweep detail), footer key hints.
+//   size 4 = 24x32 px  -> the single big "tried" counter on AutoSweep.
+// All text goes through drawTextAt()/drawWrapped(), which use drawString():
+// that call CLIPS at the sprite edge and never auto-wraps, so an over-long
+// string can at worst be cut off -- it can never wrap onto and overprint the
+// next element. Every string is additionally pre-truncated with fitText() to
+// the column budget computed from the live canvas width.
+//
+// COLORS: white-on-black (unchanged); selected row = black-on-white bar;
+// danger (mutating) = red text/icon on black, and black-on-red bar when
+// selected (unchanged scheme, now also paired with a warning triangle);
+// status icons: green check, red cross, yellow warning.
+//
+// ICON BOX: every icon is designed on an 18x18 grid and scaled by an exact
+// integer factor (18 -> 1x, 36 -> 2x, 54 -> 3x) via iconU(); the warning
+// triangle is parametric (any size, 14 in rows). Icons never draw outside
+// their (x, y, s, s) box, so they cannot bleed into adjacent text.
+// ===========================================================================
+
+constexpr int kGlyphW = 6;  // Font0 glyph advance at size 1.
+
+// Text sizes (see above).
+constexpr int kTextTitle = 2;
+constexpr int kTextBody = 2;
+constexpr int kTextSmall = 1;
+constexpr int kTextHuge = 4;
+
+constexpr int32_t kMargin = 4;
+constexpr int32_t kTextH2 = 8 * kTextBody;  // 16 px tall at size 2.
+constexpr int32_t kLineH1 = 12;             // size-1 line pitch (8px glyph + 4px leading).
+
+// Header bar: icon (18) at y=3..20, title (16 tall) at y=4..19, separator
+// line at y=22; list content starts at kListTop=26.
+//   header budget: 0..23 bar, 26 top margin of content.
+constexpr int32_t kHeaderH = 24;
+constexpr int32_t kListTop = 26;
+constexpr int32_t kHeaderIconY = 3;
+constexpr int32_t kHeaderTextY = 4;
+constexpr int32_t kHeaderTextXWithIcon = 28;  // 4 + 18 icon + 6 gap.
+constexpr int32_t kHeaderRightEdge = 114;     // titles must end here; chevrons live at x>=118.
+
+// Menu / scan rows: 26 px tall. 16 px text centered (dy=5), 18 px icon (dy=4).
+// Rows that fit = (240 - kListTop) / kRowH = 214 / 26 = 8 (ends at y=234).
+constexpr int32_t kRowH = 26;
+constexpr int32_t kRowTextDy = (kRowH - kTextH2) / 2;  // 5
+constexpr int32_t kIconBox = 18;
+constexpr int32_t kRowIconDy = (kRowH - kIconBox) / 2;  // 4
+constexpr int32_t kIconX = 5;                           // icon column x=5..22
+constexpr int32_t kLabelX = 28;                         // label column starts here
+constexpr int32_t kWarnSize = 14;
+constexpr int32_t kWarnX = 135 - kMargin - kWarnSize;  // 117; warn triangle x=117..130
+constexpr int32_t kWarnDy = (kRowH - kWarnSize) / 2;   // 6
+// Label column x=28..(kWarnX-2=115): (115-28)/12 = 7 chars max (7*12=84 -> ends x=112).
+constexpr size_t kRowLabelMaxChars =
+    static_cast<size_t>((kWarnX - 2 - kLabelX) / (kGlyphW * kTextBody));
+
+// Scan row: left column = RSSI bars + dBm number (x=4..27), name at x=30:
+// (135-30-3)/12 = 8 chars max (ends x=126).
+constexpr int32_t kScanNameX = 30;
+constexpr size_t kScanNameMaxChars = static_cast<size_t>((135 - kScanNameX - 3) / (kGlyphW * kTextBody));
+
+using Color = int;  // M5GFX TFT_* constants are plain ints (RGB565).
+
+enum class Icon {
+  None,
+  Scan,    // magnifier
+  Auto,    // lightning bolt
+  Lock,    // closed padlock
+  Unlock,  // open padlock
+  Trunk,   // car (side view)
+  Alarm,   // bell
+  Gear,    // gear
+  Info,    // circled "i"
+  Tag,     // tag with lines (VIN)
+  Arrow,   // right arrow
+  Back,    // left arrow
+  Check,   // check mark
+  Cross,   // x mark
+  Warn,    // warning triangle with "!"
+};
+
+// Scales a coordinate/length designed on the 18-grid to icon size `s`;
+// non-zero values never collapse to 0.
+int32_t iconU(int32_t v, int32_t s) {
+  return v == 0 ? 0 : std::max<int32_t>(1, v * s / kIconBox);
+}
+
+// Filled warning triangle with a punched-out "!" (bg color), in a box of
+// s x s at (x, y). Parametric (not tied to the 18-grid) so it can be 14px in
+// rows and 54px on the ack screen.
+void drawIconWarn(int32_t x, int32_t y, int32_t s, Color fg, Color bg) {
+  const int32_t cx = x + s / 2;
+  canvas.fillTriangle(cx, y, x, y + s - 1, x + s - 1, y + s - 1, fg);
+  // 1px black border around the triangle (user request): invisible against
+  // an unselected row's black background, but crisply defines the yellow
+  // triangle's edge against the white bar of a SELECTED row -- fixing the
+  // soft yellow-on-white edge that comes from the icon deliberately not
+  // inverting with the row.
+  canvas.drawTriangle(cx, y, x, y + s - 1, x + s - 1, y + s - 1, TFT_BLACK);
+  const int32_t bw = std::max<int32_t>(2, s / 7);
+  canvas.fillRect(cx - bw / 2, y + s * 4 / 14, bw, std::max<int32_t>(2, s * 5 / 14), bg);
+  canvas.fillRect(cx - bw / 2, y + s * 10 / 14, bw, bw, bg);
+}
+
+// A thick line as two triangles (vertical thickness `th`), 18-grid coords.
+void iconStroke(int32_t X, int32_t Y, int32_t s, int x0, int y0, int x1, int y1, int th, Color c) {
+  const int32_t ax = X + iconU(x0, s), ay = Y + iconU(y0, s);
+  const int32_t bx = X + iconU(x1, s), by = Y + iconU(y1, s);
+  const int32_t t = iconU(th, s);
+  canvas.fillTriangle(ax, ay, bx, by, bx, by + t, c);
+  canvas.fillTriangle(ax, ay, bx, by + t, ax, ay + t, c);
+}
+
+// Draws `icon` inside the (X, Y, s, s) box. `bg` is only used to punch holes
+// (keyhole, gear hub, ...) and must match what is behind the icon.
+void drawIcon(Icon icon, int32_t X, int32_t Y, int32_t s, Color fg, Color bg) {
+  auto U = [s](int32_t v) { return iconU(v, s); };
+  auto R = [&](int x, int y, int w, int h, Color c) {
+    canvas.fillRect(X + U(x), Y + U(y), U(w), U(h), c);
+  };
+  auto Tri = [&](int x0, int y0, int x1, int y1, int x2, int y2, Color c) {
+    canvas.fillTriangle(X + U(x0), Y + U(y0), X + U(x1), Y + U(y1), X + U(x2), Y + U(y2), c);
+  };
+  auto Circ = [&](int cx, int cy, int r, Color c) {
+    canvas.fillCircle(X + U(cx), Y + U(cy), U(r), c);
+  };
+
+  switch (icon) {
+    case Icon::None:
+      break;
+    case Icon::Scan:  // magnifier: ring (c=7,7 r=6) + diagonal handle to (17,17)
+      Circ(7, 7, 6, fg);
+      Circ(7, 7, 4, bg);
+      Tri(10, 12, 12, 10, 17, 15, fg);
+      Tri(10, 12, 17, 15, 15, 17, fg);
+      break;
+    case Icon::Auto:  // bold lightning bolt (hands-free), 5 filled triangles
+      Tri(8, 0, 14, 0, 11, 7, fg);
+      Tri(8, 0, 11, 7, 8, 10, fg);
+      Tri(8, 0, 3, 10, 8, 10, fg);
+      Tri(11, 7, 15, 7, 8, 10, fg);
+      Tri(15, 7, 6, 17, 8, 10, fg);
+      break;
+    case Icon::Lock:  // closed padlock
+      R(5, 1, 8, 9, fg);   // shackle outer
+      R(7, 3, 4, 7, bg);   // shackle hole
+      R(3, 8, 12, 9, fg);  // body
+      R(8, 11, 2, 3, bg);  // keyhole
+      break;
+    case Icon::Unlock:  // open padlock: shackle raised, right leg gone
+      R(5, 0, 8, 7, fg);
+      R(7, 2, 6, 5, bg);
+      R(3, 8, 12, 9, fg);
+      R(8, 11, 2, 3, bg);
+      break;
+    case Icon::Trunk:  // car side view
+      R(1, 9, 16, 5, fg);                      // lower body
+      Tri(3, 9, 6, 3, 13, 3, fg);              // cabin (two triangles = trapezoid)
+      Tri(3, 9, 13, 3, 16, 9, fg);
+      R(6, 4, 3, 4, bg);                       // windows
+      R(10, 4, 3, 4, bg);
+      Circ(5, 13, 4, bg);                      // wheel arches
+      Circ(13, 13, 4, bg);
+      Circ(5, 13, 3, fg);                      // wheels
+      Circ(13, 13, 3, fg);
+      Circ(5, 13, 1, bg);                      // hubs
+      Circ(13, 13, 1, bg);
+      break;
+    case Icon::Alarm:  // bell
+      R(8, 0, 2, 3, fg);                       // nub
+      Circ(9, 7, 5, fg);                       // dome
+      Tri(4, 8, 14, 8, 17, 14, fg);            // flare
+      Tri(4, 8, 17, 14, 1, 14, fg);
+      R(1, 14, 16, 2, fg);                     // rim
+      Circ(9, 16, 1, fg);                      // clapper
+      break;
+    case Icon::Gear:
+      Circ(9, 9, 6, fg);
+      R(7, 0, 4, 3, fg);                       // N, S, W, E teeth
+      R(7, 15, 4, 3, fg);
+      R(0, 7, 3, 4, fg);
+      R(15, 7, 3, 4, fg);
+      R(2, 2, 3, 3, fg);                       // diagonal teeth
+      R(13, 2, 3, 3, fg);
+      R(2, 13, 3, 3, fg);
+      R(13, 13, 3, 3, fg);
+      Circ(9, 9, 2, bg);                       // hub
+      break;
+    case Icon::Info:
+      Circ(9, 9, 8, fg);
+      R(8, 4, 2, 2, bg);                       // dot
+      R(7, 7, 3, 1, bg);                       // top serif
+      R(8, 7, 2, 7, bg);                       // stem
+      R(7, 13, 4, 1, bg);                      // foot serif
+      break;
+    case Icon::Tag:
+      Tri(0, 9, 6, 3, 6, 15, fg);              // pointed end
+      R(6, 3, 11, 13, fg);
+      Circ(5, 9, 1, bg);                       // string hole
+      R(9, 7, 6, 2, bg);                       // text lines
+      R(9, 11, 4, 2, bg);
+      break;
+    case Icon::Arrow:
+      R(1, 7, 10, 4, fg);
+      Tri(9, 3, 9, 15, 17, 9, fg);
+      break;
+    case Icon::Back:
+      R(7, 7, 10, 4, fg);
+      Tri(9, 3, 9, 15, 1, 9, fg);
+      break;
+    case Icon::Check:
+      iconStroke(X, Y, s, 2, 9, 7, 14, 3, fg);
+      iconStroke(X, Y, s, 7, 14, 16, 4, 3, fg);
+      break;
+    case Icon::Cross:
+      iconStroke(X, Y, s, 2, 1, 15, 14, 3, fg);
+      iconStroke(X, Y, s, 2, 14, 15, 1, 3, fg);
+      break;
+    case Icon::Warn:
+      drawIconWarn(X, Y, s, fg, bg);
+      break;
+  }
+}
+
+// ----- text helpers --------------------------------------------------------
+
+void drawTextAt(int32_t x, int32_t y, const std::string& s, int size, Color fg, Color bg,
+                textdatum_t datum = textdatum_t::top_left) {
+  canvas.setTextSize(size);
+  canvas.setTextColor(fg, bg);
+  canvas.setTextDatum(datum);
+  canvas.drawString(s.c_str(), x, y);
+  canvas.setTextDatum(textdatum_t::top_left);
+}
+
+void drawCentered(int32_t y, const std::string& s, int size, Color fg, Color bg) {
+  drawTextAt(canvas.width() / 2, y, s, size, fg, bg, textdatum_t::top_center);
+}
+
+std::string fitText(const std::string& s, size_t maxChars) {
+  return s.size() > maxChars ? s.substr(0, maxChars) : s;
+}
+
+// Columns available at size `size` for text starting at x (right margin kMargin).
+size_t maxColsAt(int32_t x, int size) {
+  return static_cast<size_t>(
+      std::max<int32_t>(1, (canvas.width() - x - kMargin) / (kGlyphW * size)));
+}
+
+bool startsWith(const std::string& s, const char* prefix) {
+  return s.rfind(prefix, 0) == 0;
+}
+
+// Hard-wraps `text` into at most `maxLines` lines of `maxCols` columns and
+// draws them one drawString() per line (no reliance on auto-wrap). Returns the
+// y just below the last line drawn.
+int32_t drawWrapped(int32_t x, int32_t y, const std::string& text, int size, Color fg, Color bg,
+                    size_t maxCols, size_t maxLines, int32_t lineH) {
+  size_t pos = 0;
+  size_t line = 0;
+  while (pos < text.size() && line < maxLines) {
+    drawTextAt(x, y, text.substr(pos, maxCols), size, fg, bg);
+    pos += maxCols;
+    y += lineH;
+    ++line;
+  }
+  return y;
+}
+
+// Per user request: ALL rows use one uniform scheme regardless of danger --
+// white text on black, inverting to black-on-white when selected. Danger
+// (a mutating row) is signalled SOLELY by the yellow warning icon in
+// drawMenuRow(), which is deliberately NOT inverted with the row (it stays
+// yellow in both states). This replaced an earlier orange-text / black-on-
+// orange-bar danger scheme that the user found hard to read in daylight.
+struct RowColors {
+  Color fg;
+  Color bg;
+};
+
+RowColors rowColors(bool selected) {
+  if (selected) return {TFT_BLACK, TFT_WHITE};
+  return {TFT_WHITE, TFT_BLACK};
+}
+
+// Rows that fit below the header, from the LIVE canvas height and the CURRENT
+// row height (never a stale constant): (240 - 26) / 26 = 8.
+size_t rowsThatFit() {
+  return static_cast<size_t>(std::max<int32_t>(1, (canvas.height() - kListTop) / kRowH));
+}
+
+// Stateless scroll window (same math as before the redesign): keeps
+// `selectedPos` inside [start, start+maxRows) and never leaves empty rows at
+// the bottom.
+size_t scrollWindowStart(size_t selectedPos, size_t count, size_t maxRows) {
+  size_t start = 0;
+  if (count > maxRows) {
+    if (selectedPos >= maxRows) {
+      start = selectedPos - maxRows + 1;
+    }
+    if (start + maxRows > count) {
+      start = count - maxRows;
+    }
+  }
+  return start;
+}
+
+// Header: [icon] title, separator line. Titles are clipped to end by x=114 so
+// they cannot touch the scroll chevrons (x>=118).
+void drawHeaderBar(Icon icon, const std::string& title) {
+  int32_t x = kMargin;
+  if (icon != Icon::None) {
+    drawIcon(icon, kMargin, kHeaderIconY, kIconBox, TFT_WHITE, TFT_BLACK);
+    x = kHeaderTextXWithIcon;
+  }
+  const size_t maxChars = static_cast<size_t>((kHeaderRightEdge - x) / (kGlyphW * kTextTitle));
+  drawTextAt(x, kHeaderTextY, fitText(title, maxChars), kTextTitle, TFT_WHITE, TFT_BLACK);
+  canvas.drawFastHLine(0, kHeaderH - 2, canvas.width(), TFT_WHITE);
+}
+
+// Scroll indicators in the header's right corner (x=118..130, y=3..20).
+void drawScrollChevrons(bool canUp, bool canDown) {
+  if (canUp) {
+    canvas.fillTriangle(124, 3, 118, 10, 130, 10, TFT_WHITE);
+  }
+  if (canDown) {
+    canvas.fillTriangle(124, 20, 118, 13, 130, 13, TFT_WHITE);
+  }
+}
+
+Icon iconForCommand(const CommandMenuItem& item) {
+  switch (item.command) {
+    case karr::QtCommand::ReadState:
+      return Icon::Info;
+    case karr::QtCommand::ReadMode:
+      return Icon::Gear;
+    case karr::QtCommand::ReadVin:
+      return Icon::Tag;
+    case karr::QtCommand::LockDoors:
+      return Icon::Lock;
+    case karr::QtCommand::UnlockDoors:
+      return Icon::Unlock;
+    case karr::QtCommand::VehicleControl:
+      return Icon::Trunk;
+    case karr::QtCommand::AlarmTrigger:
+      return Icon::Alarm;
+    case karr::QtCommand::ChangeMode:
+      return Icon::Arrow;
+    default:
+      return Icon::Info;
+  }
+}
+
+// One icon + short-label row. Row box: x=0..134, y..y+25.
+//   icon col  x=5..22   (18px box, y+4..y+21)
+//   label     x=28..112 (<=7 chars @ size 2, y+5..y+20)
+//   warn tri  x=117..130 (14px, y+6..y+19) -- only for mutating rows.
+void drawMenuRow(int32_t y, Icon icon, const char* label, bool selected, bool danger) {
+  const RowColors c = rowColors(selected);
+  canvas.fillRect(0, y, canvas.width(), kRowH, c.bg);
+  drawIcon(icon, kIconX, y + kRowIconDy, kIconBox, c.fg, c.bg);
+  drawTextAt(kLabelX, y + kRowTextDy, fitText(label, kRowLabelMaxChars), kTextBody, c.fg, c.bg);
+  if (danger) {
+    // Danger icon is ALWAYS yellow triangle + black "!", in BOTH selected
+    // and unselected states -- it deliberately does NOT invert with the row
+    // (user request). With all row text now uniform white, this yellow icon
+    // is the ONLY danger signal, so it stays a fixed, high-visibility
+    // yellow/black regardless of the row's selection colors.
+    drawIconWarn(kWarnX, y + kWarnDy, kWarnSize, TFT_YELLOW, TFT_BLACK);
+  }
+}
+
+// Short unit-mode label for the CommandMenu header (<= 9 chars at x=4).
+const char* modeShortLabel(karr::KarrDeviceMode mode) {
+  switch (mode) {
+    case karr::KarrDeviceMode::Installer:
+      return "INSTALL";
+    case karr::KarrDeviceMode::Dealer:
+      return "DEALER";
+    case karr::KarrDeviceMode::User:
+      return "USER";
+    case karr::KarrDeviceMode::NoSale:
+      return "NO SALE";
+    case karr::KarrDeviceMode::Bca:
+      return "BCA";
+    case karr::KarrDeviceMode::Valet:
+      return "VALET";
+    case karr::KarrDeviceMode::Bootload:
+      return "BOOT";
+    case karr::KarrDeviceMode::Unconfigured:
+      return "UNSET";
+  }
+  return "?";
+}
+
+// ----- Logo (boot home screen) ---------------------------------------------
+// Logo (scaled 0.9x from karr::kLogoWidth/kLogoHeight, never hardcoded) centered
+// horizontally at a 12px top margin, "Karr Key" caption (size 2) 10px below it,
+// with the current 80x210 asset the
+// logo ends y=201, caption y=211..226 (< 240). Drawn through
+// the canvas, and only on forced renders (see update()'s render gate).
+void drawLogo() {
+  canvas.fillScreen(TFT_BLACK);
+  constexpr float kLogoScale = 0.9f;
+  constexpr int32_t kLogoTopMargin = 12;
+  const int32_t logoW = static_cast<int32_t>(karr::kLogoWidth * kLogoScale);
+  const int32_t logoH = static_cast<int32_t>(karr::kLogoHeight * kLogoScale);
+  canvas.drawPng(karr::kLogoPng, karr::kLogoPngLength, (canvas.width() - logoW) / 2,
+                 kLogoTopMargin, 0, 0, 0, 0, kLogoScale, kLogoScale);
+  const int32_t captionY = kLogoTopMargin + logoH + 10;
+  drawCentered(captionY, "Karr Key", kTextTitle, TFT_WHITE, TFT_BLACK);
+}
+
+// ----- Idle ----------------------------------------------------------------
+// Two big cards, each: 54px icon over a size-2 label.
+//   vertical: header 0..23 | card0 y=30..127 | gap 6 | card1 y=134..231 (h=98
+//   each, from the live height: (240-30-8-6)/2) | 8px bottom margin.
+//   horizontal: card x=4..130 (w=127); icon x=40..93 centered; label centered.
+//   inside a card: icon y+10..y+63, label y+70..y+85 (<= card height 98).
+// Selected card = solid white (black content); unselected = 2px white frame.
+void drawIdle() {
+  canvas.fillScreen(TFT_BLACK);
+  drawHeaderBar(Icon::None, "KARR");
+
+  const int32_t cardX = kMargin;
+  const int32_t cardW = canvas.width() - 2 * kMargin;
+  const int32_t firstY = kListTop + 4;
+  const int32_t gap = 6;
+  const int32_t cardH = (canvas.height() - firstY - 8 - gap) / 2;
+  constexpr int32_t kBigIcon = 54;
+
+  const Icon icons[kIdleMenuCount] = {Icon::Scan, Icon::Auto};
+  for (size_t i = 0; i < kIdleMenuCount; ++i) {
+    const int32_t y = firstY + static_cast<int32_t>(i) * (cardH + gap);
+    const bool selected = (i == g_idleIndex);
+    const Color fg = selected ? TFT_BLACK : TFT_WHITE;
+    const Color bg = selected ? TFT_WHITE : TFT_BLACK;
+    canvas.fillRect(cardX, y, cardW, cardH, bg);
+    if (!selected) {
+      canvas.drawRect(cardX, y, cardW, cardH, TFT_WHITE);
+      canvas.drawRect(cardX + 1, y + 1, cardW - 2, cardH - 2, TFT_WHITE);
+    }
+    drawIcon(icons[i], cardX + (cardW - kBigIcon) / 2, y + 10, kBigIcon, fg, bg);
+    drawTextAt(cardX + cardW / 2, y + 10 + kBigIcon + 6, kIdleMenu[i], kTextBody, fg, bg,
+               textdatum_t::top_center);
+  }
+}
+
+// ----- Scan list -----------------------------------------------------------
+// RSSI -> 0..4 bars.
+int rssiBars(int rssi) {
+  if (rssi >= -55) return 4;
+  if (rssi >= -67) return 3;
+  if (rssi >= -80) return 2;
+  if (rssi >= -90) return 1;
+  return 0;
+}
+
+// Row: left column x=4..27 = 4 signal bars (x=4..25, y+2..y+13) over the dBm
+// number (size 1, y+16..y+23, up to "-100" = 24px -> x=4..27); name at x=30
+// (<= 8 chars @ size 2 -> ends x=126).
+void drawScanRow(int32_t y, const karr::BleCandidate& cand, bool selected) {
+  const RowColors c = rowColors(selected);
+  canvas.fillRect(0, y, canvas.width(), kRowH, c.bg);
+
+  const int bars = rssiBars(cand.rssi);
+  const int32_t base = y + 13;
+  for (int i = 0; i < 4; ++i) {
+    const int32_t h = 2 + i * 3;  // 2,5,8,11 -> tallest top at y+3
+    const int32_t bx = kMargin + i * 6;
+    if (i < bars) {
+      canvas.fillRect(bx, base - h + 1, 4, h, c.fg);
+    } else {
+      canvas.fillRect(bx, base, 4, 1, c.fg);  // empty bar = baseline tick
+    }
+  }
+  drawTextAt(kMargin, y + 16, std::to_string(cand.rssi), kTextSmall, c.fg, c.bg);
+  drawTextAt(kScanNameX, y + kRowTextDy, fitText(displayLabel(cand), kScanNameMaxChars),
+             kTextBody, c.fg, c.bg);
+}
+
+void drawScanList() {
+  canvas.fillScreen(TFT_BLACK);
+  const size_t shown = std::min<size_t>(g_candidates.size(), 99);
+  drawHeaderBar(Icon::Scan, "Scan " + std::to_string(shown));
+
+  if (g_candidates.empty()) {
+    // Big magnifier + "Scanning": icon y=50..103, text y=116..131.
+    drawIcon(Icon::Scan, (canvas.width() - 54) / 2, 50, 54, TFT_WHITE, TFT_BLACK);
+    drawCentered(116, "Scanning", kTextBody, TFT_WHITE, TFT_BLACK);
+    return;
+  }
+
+  const size_t selectedIndex = resolveSelectedIndex();
+  const size_t maxRows = rowsThatFit();
+  const size_t windowStart = scrollWindowStart(selectedIndex, g_candidates.size(), maxRows);
+  const size_t windowEnd = std::min(g_candidates.size(), windowStart + maxRows);
+
+  for (size_t i = windowStart; i < windowEnd; ++i) {
+    const int32_t y = kListTop + static_cast<int32_t>(i - windowStart) * kRowH;
+    drawScanRow(y, g_candidates[i], i == selectedIndex);
+  }
+  drawScrollChevrons(windowStart > 0, windowEnd < g_candidates.size());
+}
+
+// ----- Status (connecting) -------------------------------------------------
+// Steps come from ble_client's fixed status strings ("Connecting...",
+// "Discovering service...", "Subscribing...", "Authenticating...").
+int statusStep(const std::string& status) {
+  if (startsWith(status, "Connect")) return 1;
+  if (startsWith(status, "Discover")) return 2;
+  if (startsWith(status, "Subscri")) return 3;
+  if (startsWith(status, "Authent")) return 4;
+  return 0;
+}
+
+// Transient status screen, drawn SYNCHRONOUSLY from inside the blocking
+// connect call (see original rationale in git history): it pushes the canvas
+// itself because it is not reached through update()'s render dispatch.
+//   vertical: header 0..23 | icon y=34..87 | step name y=98..113 (size 2) |
+//   4 step dots y=125..135 | detail (size 1, <=4 lines of 12px) y=150..197.
+//   horizontal: everything centered or at x=4 with <=21 cols.
+void drawStatus(const std::string& header, const std::string& detail) {
+  canvas.fillScreen(TFT_BLACK);
+  drawHeaderBar(Icon::Auto, "Link");
+  drawIcon(Icon::Scan, (canvas.width() - 54) / 2, 34, 54, TFT_WHITE, TFT_BLACK);
+
+  const int step = statusStep(header);
+  const char* shortNames[] = {"", "Connect", "Discover", "Subscribe", "Auth"};
+  std::string name;
+  if (step > 0) {
+    name = shortNames[step];
+  } else {
+    name = header;
+    while (!name.empty() && name.back() == '.') name.pop_back();
+    name = fitText(name, maxColsAt(kMargin, kTextBody));
+  }
+  drawCentered(98, name, kTextBody, TFT_WHITE, TFT_BLACK);
+
+  const int32_t dotGap = 22;
+  const int32_t dotsX = (canvas.width() - 3 * dotGap) / 2;
+  for (int i = 1; i <= 4; ++i) {
+    const int32_t cx = dotsX + (i - 1) * dotGap;
+    if (i <= step) {
+      canvas.fillCircle(cx, 130, 5, TFT_WHITE);
+    } else {
+      canvas.drawCircle(cx, 130, 5, TFT_WHITE);
+    }
+  }
+
+  drawWrapped(kMargin, 150, detail, kTextSmall, TFT_WHITE, TFT_BLACK,
+              maxColsAt(kMargin, kTextSmall), 4, kLineH1);
+  canvas.pushSprite(0, 0);
+}
+
+// ----- Ack overlay ---------------------------------------------------------
+// Headers are the short strings passed to showAck(): "Sent", "Failed",
+// "Offline". Icon is chosen from that header (presentation only).
+//   vertical: icon y=24..77 | headline y=90..105 (size 2) |
+//   message y=118.. (size 2 if it fits one line, else size 1 x <=8 lines -> <=214).
+void drawAckScreen() {
+  canvas.fillScreen(TFT_BLACK);
+  const int32_t iconX = (canvas.width() - 54) / 2;
+  if (startsWith(g_ackHeader, "Sent")) {
+    drawIcon(Icon::Check, iconX, 24, 54, TFT_GREEN, TFT_BLACK);
+  } else if (startsWith(g_ackHeader, "Failed")) {
+    drawIcon(Icon::Cross, iconX, 24, 54, TFT_ORANGE, TFT_BLACK);
+  } else if (startsWith(g_ackHeader, "Offline")) {
+    drawIcon(Icon::Warn, iconX, 24, 54, TFT_YELLOW, TFT_BLACK);
+  } else {
+    drawIcon(Icon::Info, iconX, 24, 54, TFT_WHITE, TFT_BLACK);
+  }
+  drawCentered(90, fitText(g_ackHeader, maxColsAt(kMargin, kTextTitle)), kTextTitle, TFT_WHITE,
+               TFT_BLACK);
+  if (g_ackMessage.size() <= maxColsAt(kMargin, kTextBody)) {
+    drawCentered(118, g_ackMessage, kTextBody, TFT_WHITE, TFT_BLACK);
+  } else {
+    drawWrapped(kMargin, 118, g_ackMessage, kTextSmall, TFT_WHITE, TFT_BLACK,
+                maxColsAt(kMargin, kTextSmall), 8, kLineH1);
+  }
+}
+
+// ----- Command menu / AutoPick --------------------------------------------
+// Shared windowed-row renderer for kCommandMenu (CommandMenu and AutoPick),
+// so both show identical rows, scrolling and the mutating warning. Takes the
+// caller's own selected index so each screen keeps independent selection.
+// `sweepOnly` (AutoPick): skip non-sweepable rows; windowing is over the
+// FILTERED list, `selectedIndex` stays a raw kCommandMenu index.
+//
+// Mutating-row warning (safety property, unchanged in intent, stronger now):
+// red icon+label (red bar with black content when selected) PLUS a filled
+// warning triangle at the right edge of the row.
+//
+// Scroll check: maxRows = rowsThatFit() = (canvas.height() - 26) / 26 = 8 at
+// the live 240px height; the 13-row command menu therefore scrolls, and
+// scrollWindowStart() keeps the selected position inside the window.
+void drawCommandMenuRows(size_t selectedIndex, bool sweepOnly = false) {
+  const size_t maxRows = rowsThatFit();
+
+  size_t visible[kCommandMenuCount];
+  size_t visibleCount = 0;
+  size_t selectedPos = 0;
+  for (size_t i = 0; i < kCommandMenuCount; ++i) {
+    if (sweepOnly && !kCommandMenu[i].sweepable) {
+      continue;
+    }
+    if (i == selectedIndex) {
+      selectedPos = visibleCount;
+    }
+    visible[visibleCount++] = i;
+  }
+
+  const size_t windowStart = scrollWindowStart(selectedPos, visibleCount, maxRows);
+  const size_t windowEnd = std::min(visibleCount, windowStart + maxRows);
+
+  for (size_t pos = windowStart; pos < windowEnd; ++pos) {
+    const size_t i = visible[pos];
+    const int32_t y = kListTop + static_cast<int32_t>(pos - windowStart) * kRowH;
+    drawMenuRow(y, iconForCommand(kCommandMenu[i]), kCommandMenu[i].label, i == selectedIndex,
+                kCommandMenu[i].mutating);
+  }
+  drawScrollChevrons(windowStart > 0, windowEnd < visibleCount);
+}
+
+void drawCommandMenu() {
+  canvas.fillScreen(TFT_BLACK);
+  drawHeaderBar(Icon::None, modeShortLabel(g_readyMode));
+  drawCommandMenuRows(g_commandMenuIndex);
+}
+
+void drawAutoPick() {
+  canvas.fillScreen(TFT_BLACK);
+  drawHeaderBar(Icon::Auto, "Auto");
+  drawCommandMenuRows(g_autoPickIndex, true);
+}
+
+// ----- Response ------------------------------------------------------------
+// Review correction carried over (PLAN.md section 8): "obviously text" =
+// every byte printable ASCII; anything else falls back to hex.
+bool isObviouslyText(const std::vector<uint8_t>& payload) {
+  if (payload.empty()) {
+    return false;
+  }
+  return std::all_of(payload.begin(), payload.end(),
+                      [](uint8_t b) { return b >= 0x20 && b <= 0x7E; });
+}
+
+// How many hex byte-pairs ("FF ") go on one size-1 line: 6 bytes = 18 cols =
+// 108px (x=4..111) leaving margin; a separate "+N more" line replaces the old
+// append-to-last-line scheme so it can never overflow the width.
+//
+//   vertical: header 0..23 | byte count (size 1) y=28..35 | body from y=44 |
+//   footer separator y=212, icons y=216..233.
+//   body: hex rows = (212-44)/12 = 14 lines (last one reserved for "+N more"
+//   when truncating); text/VIN: quoted string (size 2 if <=10 cols, else size
+//   1 wrapped at 21 cols, <=6 lines) then VIN decode (size 1, <=4 lines).
+//   Worst case ends at 44+6*12+6+4*12 = 170 < 212.
+void drawResponse() {
+  canvas.fillScreen(TFT_BLACK);
+  drawHeaderBar(Icon::Check, g_responseLabel);
+  // The check icon is green for "success" (header helper draws it white;
+  // repaint in green over the same box).
+  drawIcon(Icon::Check, kMargin, kHeaderIconY, kIconBox, TFT_GREEN, TFT_BLACK);
+
+  drawTextAt(kMargin, 28, std::to_string(g_responsePayload.size()) + " bytes", kTextSmall,
+             TFT_WHITE, TFT_BLACK);
+
+  constexpr int32_t kBodyTop = 44;
+  const int32_t footerTop = canvas.height() - 28;
+
+  if (g_responsePayload.empty()) {
+    drawTextAt(kMargin, kBodyTop, "(empty)", kTextBody, TFT_WHITE, TFT_BLACK);
+  } else if (isObviouslyText(g_responsePayload)) {
+    const std::string text(g_responsePayload.begin(), g_responsePayload.end());
+    const std::string quoted = "\"" + text + "\"";
+    int32_t y = kBodyTop;
+    if (quoted.size() <= maxColsAt(kMargin, kTextBody)) {
+      drawTextAt(kMargin, y, quoted, kTextBody, TFT_WHITE, TFT_BLACK);
+      y += kTextH2 + 6;
+    } else {
+      y = drawWrapped(kMargin, y, quoted, kTextSmall, TFT_WHITE, TFT_BLACK,
+                      maxColsAt(kMargin, kTextSmall), 6, kLineH1) + 6;
+    }
+    // Offline VIN decode (vin_decode.h): only for a ReadVin response whose
+    // payload is a 17-char printable VIN; skipped when nothing decodes.
+    if (g_responseIsVin && text.size() == 17) {
+      const std::string summary = karr::decodeVinSummary(text);
+      if (!summary.empty()) {
+        drawWrapped(kMargin, y, summary, kTextSmall, TFT_WHITE, TFT_BLACK,
+                    maxColsAt(kMargin, kTextSmall), 4, kLineH1);
+      }
+    }
+  } else {
+    const size_t hexRows =
+        static_cast<size_t>(std::max<int32_t>(1, (footerTop - kBodyTop) / kLineH1));
+    const bool willTruncate = g_responsePayload.size() > hexRows * kHexBytesPerLine;
+    const size_t dataRows = willTruncate ? hexRows - 1 : hexRows;
+    const size_t maxBytesShown = dataRows * kHexBytesPerLine;
+    size_t row = 0;
+    for (size_t offset = 0; offset < g_responsePayload.size() && row < dataRows;
+         offset += kHexBytesPerLine, ++row) {
+      std::string line;
+      const size_t end = std::min(g_responsePayload.size(), offset + kHexBytesPerLine);
+      char byteStr[4];
+      for (size_t i = offset; i < end; ++i) {
+        snprintf(byteStr, sizeof(byteStr), "%02X ", g_responsePayload[i]);
+        line += byteStr;
+      }
+      drawTextAt(kMargin, kBodyTop + static_cast<int32_t>(row) * kLineH1, line, kTextSmall,
+                 TFT_WHITE, TFT_BLACK);
+    }
+    if (willTruncate) {
+      drawTextAt(kMargin, kBodyTop + static_cast<int32_t>(dataRows) * kLineH1,
+                 "+" + std::to_string(g_responsePayload.size() - maxBytesShown) + " more",
+                 kTextSmall, TFT_WHITE, TFT_BLACK);
+    }
+  }
+
+  // Footer: [check] A/B (dismiss to menu)   [back] PWR (disconnect).
+  //   check x=4..21, "A/B" x=24..41, back x=56..73, "PWR" x=76..93; y=216.
+  canvas.drawFastHLine(0, footerTop, canvas.width(), TFT_WHITE);
+  const int32_t fy = footerTop + 4;
+  drawIcon(Icon::Check, kMargin, fy, kIconBox, TFT_GREEN, TFT_BLACK);
+  drawTextAt(24, fy + 5, "A/B", kTextSmall, TFT_WHITE, TFT_BLACK);
+  drawIcon(Icon::Back, 56, fy, kIconBox, TFT_WHITE, TFT_BLACK);
+  drawTextAt(76, fy + 5, "PWR", kTextSmall, TFT_WHITE, TFT_BLACK);
+}
+
+// ----- AutoSweep -----------------------------------------------------------
+//   vertical: header 0..23 | operation icon (36) y=30..65 + label (size 2)
+//   y=40..55 | big counter (size 4, 32 tall) y=74..105, "tried" y=108..115 |
+//   separator y=124 | result block y=130..: status/search icon (18) +
+//   text (size 2 "Scanning", or size 1 <=5 lines -> ends <=190) |
+//   footer: back icon + "Stop" y=204..221, key hint (size 1) y=226..233.
+//   horizontal: op label x=46 -> <=7 chars (84px) ends x=130; counter x=4,
+//   <=5 digits (120px) ends x=124; result text x=26 -> (135-26-4)/6 = 17 cols.
+void drawAutoSweep() {
+  canvas.fillScreen(TFT_BLACK);
+  drawHeaderBar(Icon::Auto, "Auto");
+
+  const CommandMenuItem& op = kCommandMenu[g_sweepCommandIndex];
+  // Uniform scheme: the operation label is always white; a mutating
+  // operation's icon carries the danger in yellow (this screen has no
+  // separate warning-triangle slot like the menu rows do).
+  const Color opIconColor = op.mutating ? TFT_YELLOW : TFT_WHITE;
+  drawIcon(iconForCommand(op), kMargin, 30, 36, opIconColor, TFT_BLACK);
+  drawTextAt(46, 40, fitText(op.label, static_cast<size_t>((135 - 46 - 4) / (kGlyphW * kTextBody))),
+             kTextBody, TFT_WHITE, TFT_BLACK);
+
+  // "Tried" counts every attempt (successes and failures alike).
+  drawTextAt(kMargin, 74, fitText(std::to_string(g_sweepCount), 5), kTextHuge, TFT_WHITE,
+             TFT_BLACK);
+  drawTextAt(kMargin, 108, "tried", kTextSmall, TFT_WHITE, TFT_BLACK);
+  canvas.drawFastHLine(0, 124, canvas.width(), TFT_WHITE);
+
+  if (g_sweepLastResult.empty()) {
+    drawIcon(Icon::Scan, kMargin, 132, kIconBox, TFT_WHITE, TFT_BLACK);
+    drawTextAt(26, 134, "Scanning", kTextBody, TFT_WHITE, TFT_BLACK);
+  } else {
+    const std::string& r = g_sweepLastResult;
+    const bool ok = (r.size() >= 3 && r.compare(r.size() - 3, 3, " OK") == 0) ||
+                    (r.size() >= 9 && r.compare(r.size() - 9, 9, " OK (ack)") == 0);
+    drawIcon(ok ? Icon::Check : Icon::Cross, kMargin, 132, kIconBox, ok ? TFT_GREEN : TFT_ORANGE,
+             TFT_BLACK);
+    drawWrapped(26, 132, r, kTextSmall, TFT_WHITE, TFT_BLACK, maxColsAt(26, kTextSmall), 5,
+                kLineH1);
+  }
+
+  const int32_t footerY = canvas.height() - 36;  // 204
+  drawIcon(Icon::Back, kMargin, footerY, kIconBox, TFT_WHITE, TFT_BLACK);
+  drawTextAt(kHeaderTextXWithIcon, footerY + 1, "Stop", kTextBody, TFT_WHITE, TFT_BLACK);
+  drawTextAt(kMargin, footerY + 22, "PWR / hold A", kTextSmall, TFT_WHITE, TFT_BLACK);
+}
+
+// Button A short-press on a scan-list candidate (PLAN.md section 6 items
+// 3-5 / section 11 step 4; post-stage-6 A/B swap -- this was Button B's
+// short press before that, see ui.h's "Post-stage-6 update" note). BLOCKS
+// for the whole connect+discover+subscribe+auth sequence -- see ui.h's
+// header comment and ble_client.h's doc comment on
+// connectAndAuthenticate() for why that's this stage's accepted design.
+void handleSelect() {
+  if (g_candidates.empty()) {
+    return;
+  }
+  // Copied (not a reference) -- g_candidates itself isn't touched again
+  // until this call returns (scanning is stopped for its duration), but
+  // copying is cheap at this stage's candidate-list sizes and avoids any
+  // doubt about the snapshot outliving the call.
+  const karr::BleCandidate candidate = g_candidates[resolveSelectedIndex()];
+  const std::string label = displayLabel(candidate);
+
+  Serial.printf("[ui] connecting to %s\n", label.c_str());
+
+  const karr::ConnectResult result = karr::BleClient::connectAndAuthenticate(
+      candidate,
+      // statusCallback: shows the candidate's label alongside each step
+      // label, so the screen still reads "connecting to WHICH unit".
+      [&label](const std::string& status) { drawStatus(status, label); },
+      // cancelRequested: the ONLY chance for a long-A "back" press to
+      // interrupt this blocking call (see ui.h's header comment on the
+      // one gap -- the initial NimBLEClient::connect() call itself can't
+      // be interrupted mid-call). M5.update() must be called here (not
+      // just BtnA's edge-check alone) since this is the only place that
+      // advances M5Unified's button state machine while this function's
+      // own caller (Ui::update(), below) is blocked on this very call.
+      // Post-stage-6 A/B swap: this checked BtnB before the swap -- see
+      // ui.h's "Post-stage-6 update" note.
+      // Post-stage-6 update (user request): BtnPWR's dedicated "back" (see
+      // ui.h's "Post-stage-6 update" note on BtnPWR) is added here as a
+      // second, additional way to request cancellation, alongside the
+      // existing long-A check -- a stuck Connecting/Authenticating
+      // sequence is exactly the kind of place a dedicated back control is
+      // useful, and OR-ing it in here is a clean addition that doesn't
+      // complicate this lambda.
+      []() {
+        M5.update();
+        return M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked();
+      });
+
+  switch (result.status) {
+    case karr::ConnectStatus::Authenticated:
+      g_readyMode = result.unitMode;
+      g_state = ScreenState::CommandMenu;
+      // Start every fresh session at the top of the menu, rather than
+      // carrying over whatever index a PREVIOUS session happened to leave
+      // selected (there's nothing stale to preserve across a disconnect/
+      // reconnect -- a new unit, or even a re-selected same unit, starts
+      // the same way stage 4's Ready screen always showed the same first
+      // thing).
+      g_commandMenuIndex = 0;
+      Serial.printf("[ui] authenticated, mode=%s\n", modeLabel(result.unitMode));
+      break;
+    case karr::ConnectStatus::Cancelled:
+      // User-initiated back -- scanning is already resumed (see
+      // ble_client.cpp's cleanupAndFail()); no lingering message needed,
+      // the scan list simply reappears on the next render.
+      Serial.println("[ui] connect attempt cancelled");
+      break;
+    default:
+      Serial.printf("[ui] connect attempt failed: %s\n", result.detail.c_str());
+      showAck("Failed", result.detail);
+      break;
+  }
+}
+
+// Button A long press from CommandMenu/Response (PLAN.md section 6 item 5
+// / section 9: "long A = back" -- disconnect and return to the scan
+// list; post-stage-6 A/B swap, this was "long B = back" before -- see
+// ui.h's "Post-stage-6 update" note). Stage 4's handleReadyBack(), renamed
+// and reused unchanged for both of this stage's post-authentication
+// screens -- the disconnect action itself doesn't depend on which one was
+// showing.
+//
+// The now-removed Confirm screen used to give long-A a second, different
+// meaning (cancel back to CommandMenu, not disconnect) when pressed on that
+// screen specifically -- handled inline in update()'s own Confirm branch,
+// not here. That screen is gone (per a later explicit user request), so
+// this function's long-A meaning (disconnect) is now the only one anywhere
+// in this UI.
+void handleBackToScan() {
+  Serial.println("[ui] back: disconnecting");
+  karr::BleClient::disconnect();
+  // ble_client.h's disconnect() deliberately does NOT resume scanning
+  // itself (division of responsibility: BleClient does the BLE-level
+  // action, ui.cpp decides the state transition) -- resume it here.
+  karr::BleClient::startScan();
+  showAck("Offline", "Back to scan");
+  g_state = ScreenState::Scan;
+}
+
+// Shared by CommandMenu's and Response's unprompted-disconnect polling
+// (PLAN.md section 6 item 5: "on disconnect at any point...") -- factored
+// out of stage 4's inline Ready-state block so both new screens can use
+// the identical handling without duplicating it. Unlike handleBackToScan()
+// above (a user-initiated long-A press), this is the unit dropping the
+// connection on its own -- takeDisconnectReason() supplies the real reason
+// text instead of the fixed "Back to scan list." message.
+void handleUnpromptedDisconnect() {
+  std::string reason;
+  if (!karr::BleClient::takeDisconnectReason(reason)) {
+    reason = "Connection lost.";
+  }
+  Serial.printf("[ui] %s\n", reason.c_str());
+  karr::BleClient::disconnect();
+  karr::BleClient::startScan();
+  showAck("Offline", reason);
+  g_state = ScreenState::Scan;
+}
+
+// AutoPick's Button-A short-press handler (ui.h's "Post-stage-6 feature"
+// comment) -- picks the row currently selected on AutoPick (g_autoPickIndex)
+// as the sweep's operation, resets everything a FRESH sweep should start
+// clean with, and transitions straight into AutoSweep (which starts
+// scanning itself as part of this same call, matching how Idle's own
+// manual-scan transition clears candidates and starts scanning in one
+// step).
+//
+// g_sweepCooldowns.clear(): a cooldown timestamp left over from a PREVIOUS
+// sweep (possibly many minutes/sweeps ago, against units that may not even
+// be in range anymore) has no bearing on a brand new one -- same "start
+// fresh" reasoning BleClient::clearCandidates()'s own doc comment gives for
+// the Idle-\>Scan transition, applied here to this screen's own cooldown
+// state instead.
+void startAutoSweep() {
+  Serial.printf("[ui] auto-sweep: starting, operation=\"%s\"\n",
+                kCommandMenu[g_sweepCommandIndex].label);
+  g_sweepCooldowns.clear();
+  g_sweepCount = 0;
+  g_sweepLastResult.clear();
+  // Review correction (LOW, independent review): g_sweepStopRequested is
+  // only ever set and consumed within the same tick today (verified by
+  // the review), so this reset is not needed to be CORRECT right now --
+  // but that correctness currently depends on the consume-check in
+  // update()'s AutoSweep branch always running immediately after
+  // runSweepTick() with nothing in between, an invariant a later edit
+  // could silently break. Resetting here makes a stale `true` from a
+  // previous stopped sweep structurally impossible to carry into a new
+  // one, rather than merely unobserved by the current code shape.
+  g_sweepStopRequested = false;
+  // Same reasoning, lower stakes: without this, a sweep restarted within
+  // 200ms of a previous one's last candidate poll would just wait out
+  // the remainder of that window before its own first poll -- never
+  // wrong, just a harmless up-to-200ms delay this reset avoids entirely.
+  g_sweepLastCandidatePollMs = 0;
+  karr::BleClient::clearCandidates();
+  karr::BleClient::startScan();
+  g_state = ScreenState::AutoSweep;
+}
+
+// One sweep attempt against `candidate` -- the auto-connect-&-send
+// feature's own "fully automatically: connect -\> authenticate -\> send the
+// one pre-selected operation -\> record the result -\> disconnect -\> resume
+// scanning" sequence (ui.h's "Post-stage-6 feature" comment), called from
+// runSweepTick() below once it's found a candidate that isn't in cooldown.
+//
+// Deliberately reuses karr::BleClient::connectAndAuthenticate()/
+// sendCommand() the exact same way handleSelect()/handleSendCommand() do --
+// not a third, independently-written call convention for the same two
+// functions. `sendCommand()` below is still called with no cancellation
+// hook, the same already-accepted limitation it already has everywhere
+// else in this file (ble_client.h's doc comment on sendCommand() -- "not
+// asked for by PLAN.md for this stage, and the much shorter timeout makes
+// it less pressing in practice") -- bounded by kCommandTimeoutMs regardless.
+//
+// connectAndAuthenticate()'s own `cancelRequested`, below, is NOT left
+// nullptr, though (independent-review correction): an earlier draft did
+// leave it nullptr, reasoning that the sweep's "back" (update()'s
+// AutoSweep branch) is checked BETWEEN attempts so a press mid-attempt
+// would just take effect once that attempt's own timeout resolved it --
+// true, but that review caught a sharper problem than "slightly delayed":
+// with `cancelRequested` nullptr, THIS call never invokes M5.update(), so
+// M5Unified's own button state machine doesn't advance at all while this
+// call blocks. A long-A press that starts and fully releases entirely
+// within that window reads back, once the NEXT tick's M5.update() finally
+// runs, as a plain short click (whether a press was "long" is decided by
+// whether M5Unified's last poll still saw it held ~kLongPressMs after the
+// press began) -- which AutoSweep's button handling ignores, so the press
+// is silently lost, not just delayed. BtnPWR alone was unaffected (the
+// AXP192 latches its own short-click flag independently of M5.update()'s
+// polling cadence), which is why PWR alone stayed a reliable stop even
+// with the bug. Fixed by threading through the same OR'd long-A/PWR check
+// handleSelect() already uses for its own connect call -- except, unlike
+// handleSelect(), a press here sets g_sweepStopRequested (checked right
+// after this function returns, in update()'s AutoSweep branch) rather than
+// just returning Cancelled and silently moving on to the next candidate:
+// a user pressing either back control mid-sweep almost certainly means
+// "stop the whole sweep", not "skip just this one unit and keep going".
+void attemptSweepCandidate(const karr::BleCandidate& candidate) {
+  const std::string label = displayLabel(candidate);
+  const CommandMenuItem& item = kCommandMenu[g_sweepCommandIndex];
+  Serial.printf("[ui] auto-sweep: attempting %s -> %s\n", label.c_str(), item.label);
+
+  const karr::ConnectResult connectResult = karr::BleClient::connectAndAuthenticate(
+      candidate,
+      [&label](const std::string& status) { drawStatus(status, "Sweep -> " + label); },
+      []() {
+        M5.update();
+        if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
+          g_sweepStopRequested = true;
+          return true;
+        }
+        return false;
+      });
+
+  // Stamp the cooldown and count the attempt regardless of outcome -- a
+  // unit that just failed to authenticate is no more likely to succeed on
+  // an immediate retry than one that just succeeded is to need re-trying
+  // right away; either way, per PLAN.md ground-truth section, the cooldown
+  // exists to keep the sweep ROTATING through whatever units are in range,
+  // not to retry one unit until it works.
+  g_sweepCooldowns[candidate.address] = millis();
+  ++g_sweepCount;
+
+  if (connectResult.status != karr::ConnectStatus::Authenticated) {
+    g_sweepLastResult = label + ": " + connectResult.detail;
+    Serial.printf("[ui] auto-sweep result: %s\n", g_sweepLastResult.c_str());
+    // connectAndAuthenticate() already resumes scanning itself on any
+    // failure (ble_client.h's own doc comment) -- nothing left to do here.
+    return;
+  }
+
+  const karr::CommandResult sendResult =
+      karr::BleClient::sendCommand(item.command, karr::kCommandTimeoutMs, item.payload);
+
+  // connectAndAuthenticate() leaves scanning STOPPED and the connection
+  // OPEN on success (ble_client.h's own doc comment) -- same as
+  // handleSelect() leaves things for CommandMenu to sit in until a
+  // disconnect. The sweep has to undo both itself before moving on to the
+  // next candidate, exactly like handleBackToScan() does for a user-driven
+  // "back" -- there is no human here to press that button, so this
+  // function is this flow's own equivalent of it.
+  karr::BleClient::disconnect();
+  karr::BleClient::startScan();
+
+  if (sendResult.ok) {
+    g_sweepLastResult =
+        label + ": " + std::string(item.label) + " OK" + (sendResult.wasGenericAck ? " (ack)" : "");
+  } else {
+    g_sweepLastResult = label + ": " + std::string(item.label) + " failed - " + sendResult.error;
+  }
+  Serial.printf("[ui] auto-sweep result: %s\n", g_sweepLastResult.c_str());
+}
+
+// Called once per update() tick while AutoSweep is active (see this
+// function's own call site below). Looks for a candidate that both (a) is
+// a confirmed candidate -- already guaranteed for EVERY entry
+// BleClient::candidates() returns, since ScanCallbacks::onResult()
+// (ble_client.cpp) only ever adds one that passed
+// BleClassification::isCandidate() == nameMatched||serviceMatched in the
+// first place, so there's nothing further to re-check here -- and (b)
+// isn't within kSweepCooldownMs of its last attempt. Returns true iff it
+// actually ran an attempt (so the caller knows to force an immediate
+// redraw of the just-changed sweep count/result), false if nothing was
+// ready this tick (the common case while no candidate is in range, or
+// everything currently in range is still cooling down).
+//
+// "Isn't already mid-attempt" (PLAN.md ground-truth section's own phrasing)
+// doesn't need a separate check here: this whole call graph is
+// synchronous/blocking (same as every other blocking call in this file),
+// so by construction there is never more than one attempt in flight at
+// once -- the loop that calls this function (update()) cannot re-enter it
+// while a previous call is still running.
+//
+// Known, documented limitation (not silently papered over): BleClient's
+// own g_candidates map (ble_client.cpp) is never pruned for staleness --
+// "no staleness pruning required yet" was that file's own stage-3
+// decision, carried forward unchanged here. A unit seen once during this
+// sweep stays an eligible candidate every kSweepCooldownMs for the REST of
+// the sweep even after it leaves range, so the sweep can spend a full
+// connect-timeout's worth of blocking time retrying a unit that is no
+// longer there before moving on. This is bounded (by kConnectTimeoutMs,
+// ble_client.cpp), not a hang, and PLAN.md's ground-truth section for this
+// feature doesn't ask for freshness filtering -- but it's worth a reviewer
+// knowing about rather than assuming BleCandidate carries a last-seen
+// timestamp it does not actually have.
+bool runSweepTick() {
+  // Independent-review correction: see g_sweepLastCandidatePollMs's own
+  // declaration comment -- this used to call BleClient::candidates() (a
+  // mutex take + full copy + sort) unconditionally on every single tick.
+  const uint32_t now = millis();
+  if (now - g_sweepLastCandidatePollMs < kRenderIntervalMs) {
+    return false;
+  }
+  g_sweepLastCandidatePollMs = now;
+
+  const std::vector<karr::BleCandidate> candidates = karr::BleClient::candidates();
+
+  for (const auto& candidate : candidates) {
+    const auto it = g_sweepCooldowns.find(candidate.address);
+    if (it != g_sweepCooldowns.end() && (now - it->second) < kSweepCooldownMs) {
+      continue;  // still cooling down from a recent attempt.
+    }
+    attemptSweepCandidate(candidate);
+    return true;  // one attempt per tick -- resume scanning, come back next tick.
+  }
+  return false;
+}
+
+// AutoSweep's "back" (PWR, and/or long-A -- ui.h's "Post-stage-6 feature"
+// comment: "matching existing convention"). Stops scanning and, if a
+// connection happens to still be open (this can only actually occur if
+// "back" is pressed in the narrow window between a successful
+// connectAndAuthenticate() returning and attemptSweepCandidate()'s own
+// disconnect() call completing moments later -- effectively unreachable in
+// practice, but checked rather than assumed, same "document, don't
+// silently paper over" discipline ble_client.cpp itself uses throughout),
+// disconnects it too, so the sweep never leaves a connection dangling open
+// behind it the way simply abandoning the loop would.
+void stopAutoSweep() {
+  Serial.println("[ui] auto-sweep: stopping");
+  if (karr::BleClient::isConnected()) {
+    karr::BleClient::disconnect();
+  }
+  karr::BleClient::stopScan();
+  g_state = ScreenState::Idle;
+}
+
+// Sends a CommandMenu row's command (PLAN.md section 11 step 5 / section 8's
+// full catalog). BLOCKS for up to karr::kCommandTimeoutMs -- see
+// ble_client.h's doc comment on sendCommand() and ui.h's stage-5 header
+// comment for why that's an accepted design here, same reasoning
+// handleSelect()'s own blocking connect call already established.
+//
+// Per a later explicit user request, the old two-press Confirm detour for
+// mutating rows (LockDoors/UnlockDoors/VehicleControl/AlarmTrigger/
+// ChangeMode) has been removed: handleCommandMenuSelect() now calls this
+// function for EVERY row, read or mutating, on a single short-A press.
+// `item.payload` is ALWAYS passed to sendCommand() here -- empty for every
+// read row (matches sendCommand()'s own default, so reads are unaffected),
+// and the row's real payload (e.g. `{0x00}` for Lock/Unlock, `{0x0A}` for
+// Trunk, the mode code for a ChangeMode row) for every mutating row. This
+// is the one correctness requirement this rewrite exists to preserve: the
+// old handleConfirmSend() (now removed) was the only call site that ever
+// passed a payload, because it was the only call site mutating rows could
+// reach; now that mutating rows reach THIS function directly, this function
+// must pass the payload itself, or Lock/Unlock/Trunk/ChangeMode would go out
+// with an empty payload instead of their real command bytes.
+void handleSendCommand() {
+  const CommandMenuItem& item = kCommandMenu[g_commandMenuIndex];
+  Serial.printf("[ui] sending %s\n", item.label);
+
+  const karr::CommandResult result =
+      karr::BleClient::sendCommand(item.command, karr::kCommandTimeoutMs, item.payload);
+
+  if (result.ok) {
+    if (item.mutating) {
+      // Same brief acknowledgment the old handleConfirmSend() success path
+      // used: a mutating command's own response is, at best, an
+      // empty/short generic ACK with no data in it worth a dedicated
+      // read-and-dismiss screen -- what the user needs is confirmation the
+      // command fired, which showAck() already gives, reusing the exact
+      // same mechanism/wording every other outcome in this UI uses.
+      Serial.printf("[ui] mutating command sent: %s\n", item.label);
+      g_state = ScreenState::CommandMenu;
+      showAck("Sent", item.label);
+      return;
+    }
+
+    // Read row: unchanged from stage 5 -- the persistent Response screen
+    // gives a human time to actually READ a multi-byte payload (a VIN, a
+    // firmware version, a mode byte), shown as hex per PLAN.md section 8.
+    g_responseLabel = item.label;
+    g_responsePayload = result.responsePayload;
+    g_responseIsVin = (item.command == karr::QtCommand::ReadVin);
+    g_state = ScreenState::Response;
+    Serial.printf("[ui] response: %u byte(s)\n",
+                   static_cast<unsigned>(result.responsePayload.size()));
+    return;
+  }
+
+  Serial.printf("[ui] command failed: %s\n", result.error.c_str());
+
+  // Route to the scan list (not back to the command menu) if the failure
+  // was actually a disconnect -- same "show it, then return to the scan
+  // list and resume scanning" behavior an unprompted disconnect already
+  // gets from CommandMenu/Response (handleUnpromptedDisconnect() above),
+  // rather than the plain "return to command menu" every other command
+  // failure gets (PLAN.md section 11 step 5's own instruction to
+  // distinguish these two cases). Applies equally to a mutating row now
+  // that both paths funnel through this one function (same reasoning the
+  // old handleConfirmSend() used for its own mid-send disconnect case).
+  //
+  // Review correction (LOW, independent stage-5 review): this used to
+  // check isConnected() here instead of result.disconnected. Both usually
+  // agree, but NimBLE's own GAP event handler calls the disconnect
+  // callback (which sets g_disconnectPending, which is what produced this
+  // result in the first place) BEFORE it updates its internal connection
+  // state that isConnected() reads -- so there's a narrow window where
+  // this WAS a disconnect (result.disconnected is true) but isConnected()
+  // can still briefly read true too. Checking result.disconnected
+  // directly removes that race instead of just tolerating it (it was
+  // cosmetic either way -- the next update() tick's own
+  // isConnected()-based poll would have caught and corrected it a moment
+  // later -- but there's no reason to leave a race in when the result
+  // already carries the answer).
+  if (result.disconnected) {
+    handleUnpromptedDisconnect();
+    return;
+  }
+
+  // Non-disconnect failure (a write error, a timeout, or an ACK_ERROR):
+  // brief acknowledgment, same pattern as every other failure in this UI.
+  // g_state is deliberately left at CommandMenu -- this function is always
+  // called from CommandMenu now (the Confirm detour that used to call its
+  // own equivalent from a different screen is gone), so update()'s render
+  // dispatch (see its own comment) already falls back to whatever g_state
+  // currently is once this ack expires, which is CommandMenu either way.
+  showAck("Failed", result.error);
+}
+
+// CommandMenu's Button-A short-press handler (update() calls this, not
+// handleSendCommand() directly, to keep a single named entry point for the
+// row-select action). Per a later explicit user request, this no longer
+// branches on item.mutating to detour to a Confirm screen -- every row,
+// read or mutating, sends immediately via handleSendCommand() on a single
+// press.
+void handleCommandMenuSelect() {
+  handleSendCommand();
+}
+
+} // namespace
+
+namespace Ui {
+
+void begin() {
+  M5.begin();
+
+  // M5Unified's own default hold threshold is 500ms, independent of the
+  // 700ms we want for "long-press". Without this, a 500-699ms press falls
+  // into neither wasClicked() nor a hold-based check -- align the library's
+  // internal threshold with kLongPressMs so there is no dead zone.
+  //
+  // Post-stage-6 update (user request, after real-hardware testing): the
+  // A/B button roles were swapped end to end (see ui.h's "Post-stage-6
+  // update" note for the full picture), and the long-press "back" role
+  // moved from Button B to Button A along with everything else -- this
+  // threshold has to move with it, onto the button that now actually
+  // serves that role, or Button A would be left with no hold-threshold
+  // alignment at all while Button B (which no longer uses a hold check for
+  // anything) kept one for nothing.
+  M5.BtnA.setHoldThresh(kLongPressMs);
+
+  // Post-stage-6 update (user request, after real-hardware testing):
+  // rotated 90 degrees from the previous value (1 -- 240x135 landscape) to
+  // 0 -- 135x240 portrait. M5GFX/LovyanGFX's rotation 0 and rotation 2 are
+  // both valid 90-degree rotations away from rotation 1 (a mirrored pair --
+  // one is the other upside-down); 0 was picked (over 2, this file's
+  // original guess) because M5GFX's own Panel_M5StickCPlus config
+  // (M5GFX.cpp) declares panel_width=135/panel_height=240 NATIVELY -- i.e.
+  // rotation 0 is the panel's own unrotated orientation, which is also the
+  // orientation M5Stack designed this form factor to be held in (front
+  // Button A below the screen, within natural thumb reach) -- matching the
+  // user's explicit request that the large button (A) be at the bottom.
+  // Still flagged for the user's own eyes to confirm once flashed, not
+  // just inferred from a datasheet: if it's still wrong, the ONLY other
+  // candidate is 2 (every layout constant below is already derived from
+  // M5.Display.width()/height() or from the 135x240 dimensions
+  // generically, not from which of the two rotations produced them, so
+  // flipping this one argument is still the complete fix either way).
+  M5.Display.setRotation(0);
+  M5.Display.fillScreen(TFT_BLACK);
+  M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
+  M5.Display.setTextSize(1);
+
+  // Off-screen double-buffer setup (see `canvas`'s own declaration comment
+  // above for why this exists). setColorDepth(16) BEFORE createSprite():
+  // setColorDepth() internally deletes/recreates the sprite at whatever
+  // width/height it already has, which is 0x0 the first time this runs
+  // (verified against LGFX_Sprite::setColorDepth()/createSprite() in
+  // .pio/libdeps/m5stick-c-plus/M5GFX/src/lgfx/v1/LGFX_Sprite.hpp -- calling
+  // it AFTER createSprite() would needlessly delete and recreate the real
+  // buffer a second time, just to set a depth createSprite() would then
+  // have to redo its allocation under) -- so the depth must be set first,
+  // then the actual w x h allocation done once, explicitly, right after.
+  // M5.Display.width()/height() here (not canvas.width()/height(), which
+  // doesn't have a buffer yet to report real dimensions from) -- called
+  // AFTER setRotation(0) above so these already reflect the post-rotation
+  // 135x240 portrait panel, not the pre-rotation 240x135 landscape one.
+  canvas.setColorDepth(16);
+  if (!canvas.createSprite(M5.Display.width(), M5.Display.height())) {
+    // Review correction (MEDIUM, independent review of the canvas/flicker
+    // fix): logging alone left the firmware's actual behavior unchanged
+    // on failure -- button handling kept running against a canvas that
+    // silently no-ops every draw, which is worse than a crash because
+    // nothing LOOKS wrong. g_canvasReady=false now actually stops
+    // update() from processing any further input (see its own check) --
+    // this still runs before karr::BleClient::begin() has touched
+    // NimBLE's own heap use (see main.cpp's setup()), so free heap here
+    // is close to this firmware's best case, and 64,800 bytes
+    // (135*240*2, see `canvas`'s own declaration comment) is a small
+    // fraction of the ESP32's 320KB total RAM -- this is expected to be
+    // very unlikely, which is exactly why it needs a loud, unmissable
+    // failure mode rather than a quiet one if it ever does happen.
+    Serial.println("[ui] WARNING: canvas allocation failed -- halting input");
+    g_canvasReady = false;
+    M5.Display.fillScreen(TFT_ORANGE);
+    M5.Display.setTextColor(TFT_BLACK, TFT_ORANGE);
+    M5.Display.setCursor(4, 4);
+    M5.Display.println("Display error.");
+    M5.Display.setCursor(4, 20);
+    M5.Display.println("Reset the device.");
+    return;  // Skip canvas.setTextSize() below -- there's no buffer to set it on.
+  }
+  canvas.setTextSize(1);
+
+  // Boot lands on the Logo home screen (ScreenState::Logo) and WAITS there
+  // for Button A -- no timed splash/delay. update()'s first forced render
+  // (g_forceRender) draws it through the canvas like every other screen.
+  g_state = ScreenState::Logo;
+}
+
+void update() {
+  // Review correction (MEDIUM, independent review of the canvas/flicker
+  // fix): if begin() couldn't allocate the display's off-screen buffer,
+  // stop here, unconditionally, before touching M5.update()/any button
+  // state at all. The real panel is already showing a clear, direct
+  // (non-canvas) error screen from begin()'s own failure path; letting
+  // button handling keep running below would mean every button still
+  // "works" with zero visual feedback on a broken screen -- including,
+  // worst case, firing a mutating command blind.
+  if (!g_canvasReady) {
+    return;
+  }
+
+  M5.update();
+
+  bool forceRenderNow = false;
+
+  // Raw press/release edge logging is kept unconditionally, regardless of
+  // screen state -- unchanged from stage 1/3's intent ("that logging is
+  // kept as-is, not replaced"). Post-stage-6 update (user request, after
+  // real-hardware testing): the checks below are swapped from BtnA to BtnB
+  // (and vice versa) along with every other A/B reference in this file --
+  // see ui.h's "Post-stage-6 update" note -- and the log text moves WITH
+  // its check in each case, so "Button X pressed/released" always still
+  // names the actual physical button that fired, not the role it used to
+  // play before the swap.
+  if (M5.BtnB.wasPressed()) {
+    Serial.println("Button B pressed");
+  }
+  if (M5.BtnB.wasReleased()) {
+    Serial.println("Button B released");
+  }
+  if (M5.BtnA.wasPressed()) {
+    Serial.println("Button A pressed");
+  }
+
+  // Post-stage-6 update (user request): the third physical button, the
+  // side/top power button exposed by M5Unified as M5.BtnPWR (see ui.h's
+  // "Post-stage-6 update" note on this button for the full picture) --
+  // same unconditional raw press/release logging as BtnA/BtnB above,
+  // regardless of screen state.
+  if (M5.BtnPWR.wasPressed()) {
+    Serial.println("Button PWR pressed");
+  }
+  if (M5.BtnPWR.wasReleased()) {
+    Serial.println("Button PWR released");
+  }
+
+  // Review correction (LOW, independent stage-5 review): while a brief
+  // failure acknowledgment is showing (showAck()'s overlay -- "Connect
+  // failed: ...", "Command failed: ...") the screen UNDERNEATH it used to
+  // keep reacting to presses anyway, since this dispatch never checked
+  // for one. On Scan that's low-stakes (worst case, an extra connect
+  // retry on whatever's still selected); on CommandMenu it meant a blind
+  // A press during the overlay silently re-sent whatever row happened to
+  // be selected. Harmless today (every row this stage offers is a read),
+  // but exactly the kind of thing that must NOT be allowed once stage 6
+  // adds a mutating command behind this same menu -- fixed now, while
+  // the actual consequence is still a spurious read, not a spurious
+  // lock/unlock. Long-A "back" is deliberately exempt in CommandMenu/
+  // Response: the user should never be stuck unable to escape just
+  // because an ack happens to be showing.
+  const bool ackShowing = (g_ackUntilMs != 0);
+
+  if (g_state == ScreenState::Logo) {
+    // Top-level home screen: A enters the menu (Idle). No back from here;
+    // B/PWR/long-A do nothing. Does not start scanning.
+    if (!ackShowing && M5.BtnA.wasClicked()) {
+      Serial.println("[ui] logo: entering menu");
+      g_state = ScreenState::Idle;
+      forceRenderNow = true;
+    }
+  } else if (g_state == ScreenState::Idle) {
+    // Back (long-A or PWR, same pair every other screen uses) returns to the
+    // Logo home screen. Checked first so it is exclusive with select/cycle.
+    if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
+      Serial.println("[ui] back: returning to logo");
+      g_state = ScreenState::Logo;
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnB.wasClicked()) {
+      // Auto-connect-&-send feature (ui.h's "Post-stage-6 feature" comment):
+      // Idle is now a real 2-row menu, same B=move/A=select convention every
+      // other menu in this file (drawScanList()/drawCommandMenu()) already
+      // uses, rather than this screen's old single "A starts scanning"
+      // behavior. Row 0 ("Manual scan") reproduces that old behavior exactly;
+      // row 1 ("Auto-connect & send") is new, below.
+      g_idleIndex = (g_idleIndex + 1) % kIdleMenuCount;
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnA.wasClicked()) {
+      if (g_idleIndex == 0) {
+        Serial.println("[ui] starting scan");
+        // Review correction (LOW-MEDIUM, independent review of the BtnPWR
+        // change): now that PWR can stop a scan and return here, "back,
+        // then scan again" is a real, expected user action -- clear
+        // whatever was remembered from before so it reads as a fresh
+        // scan, not a list still showing every device ever seen (some
+        // possibly long out of range) with stale RSSI. See
+        // BleClient::clearCandidates()'s own doc comment.
+        karr::BleClient::clearCandidates();
+        karr::BleClient::startScan();
+        g_state = ScreenState::Scan;
+      } else {
+        Serial.println("[ui] opening auto-connect operation picker");
+        g_autoPickIndex = firstSweepableIndex();
+        g_state = ScreenState::AutoPick;
+      }
+      forceRenderNow = true;
+    }
+  } else if (g_state == ScreenState::Scan) {
+    // Review correction (MEDIUM, independent review of the BtnPWR
+    // change): the PWR-back branch and the A/B branches used to be TWO
+    // SEPARATE if/else-if chains below, which meant a single tick could
+    // fire both -- either a genuinely simultaneous press, or (the more
+    // likely real case) a PWR click the AXP192 power chip had been
+    // holding since partway through a blocking handleSelect() call,
+    // surfacing on the very next tick after it returns and racing
+    // whatever button press that same tick also sees. Merged into ONE
+    // if/else-if chain, PWR-back checked first, so only one of these can
+    // ever fire per tick -- matching the mutual exclusivity every other
+    // screen's back gesture already has with that screen's other
+    // actions.
+    //
+    // Review correction: PWR-back is now gated by !ackShowing here too,
+    // reversing this screen's original "a dedicated back control should
+    // always work" reasoning -- that reasoning is correct for the
+    // existing long-A-back gesture on CommandMenu/Response
+    // (those screens can otherwise get stuck with nothing else to do),
+    // but Scan never had a back gesture before this change, so there's
+    // no "stuck" precedent to match, and Scan's own ack overlays
+    // ("Connect failed: ...", "Disconnected: ...") already self-clear in
+    // ~1.2s. Without this gate, a held PWR click surfacing right as a
+    // "Connect failed:" ack appears would silently discard that ack AND
+    // exit Scan to Idle, when the user most likely meant "cancel the
+    // connect that just failed on its own," not "also leave the scan
+    // list."
+    if (!ackShowing && M5.BtnPWR.wasClicked()) {
+      Serial.println("[ui] back: stopping scan");
+      karr::BleClient::stopScan();
+      g_state = ScreenState::Idle;
+      forceRenderNow = true;
+    } else if (M5.BtnA.wasReleasedAfterHold()) {
+      // Long-press (>= kLongPressMs) is reported distinctly from a short
+      // press, per PLAN.md section 9. wasReleasedAfterHold() and
+      // wasClicked() are mutually exclusive by construction (confirmed
+      // in stage 1 against Button_Class.inl's state machine), so this
+      // cannot double-fire against BtnA's own short-press branch below.
+      Serial.println("Button A long-press (no-op in scan list)");
+    } else if (!ackShowing && M5.BtnA.wasClicked()) {
+      Serial.println("Button A released");
+      handleSelect();  // may block for several seconds -- see ui.h.
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnB.wasClicked()) {
+      moveSelectionDown();
+      forceRenderNow = true;
+    }
+  } else if (g_state == ScreenState::CommandMenu) {
+    // Post-stage-6 update (user request): BtnPWR's dedicated "back" (see
+    // ui.h's "Post-stage-6 update" note on BtnPWR) does exactly what
+    // long-A already does here -- reuses handleBackToScan() unchanged,
+    // not a second copy of its logic -- and is checked alongside it, NOT
+    // gated by ackShowing, same exemption long-A already has.
+    if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
+      handleBackToScan();
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnB.wasClicked()) {
+      moveCommandMenuSelectionDown();
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnA.wasClicked()) {
+      Serial.println("Button A released");
+      // handleCommandMenuSelect() -> handleSendCommand(): per a later
+      // explicit user request, EVERY row (read or mutating) sends
+      // immediately on this single press -- there is no longer a Confirm
+      // detour. May block for up to kCommandTimeoutMs when it sends -- see
+      // ui.h.
+      handleCommandMenuSelect();
+      forceRenderNow = true;
+    }
+
+    // Unprompted disconnect while sitting in CommandMenu (PLAN.md section
+    // 6 item 5) -- re-checks g_state since handleBackToScan()/
+    // handleCommandMenuSelect() above may have already left CommandMenu
+    // this same tick (the latter via handleSendCommand()'s own disconnect
+    // handling, which already performs this exact transition -- this
+    // check is for the case where NOTHING was pressed this tick and the
+    // unit simply dropped the connection on its own).
+    if (g_state == ScreenState::CommandMenu && !karr::BleClient::isConnected()) {
+      handleUnpromptedDisconnect();
+      forceRenderNow = true;
+    }
+  } else if (g_state == ScreenState::Response) {
+    // Post-stage-6 update (user request): BtnPWR's dedicated "back" (see
+    // ui.h's "Post-stage-6 update" note on BtnPWR) does exactly what
+    // long-A already does here -- reuses handleBackToScan() unchanged --
+    // and is checked alongside it.
+    if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
+      handleBackToScan();
+      forceRenderNow = true;
+    } else if (M5.BtnA.wasClicked() || M5.BtnB.wasClicked()) {
+      // Either button dismisses the response and returns to the menu --
+      // see ui.h's stage-5 header comment for why this screen doesn't use
+      // the usual B=move/A=act split.
+      g_state = ScreenState::CommandMenu;
+      forceRenderNow = true;
+    }
+
+    // Unprompted disconnect while reading a Response (PLAN.md section 6
+    // item 5) -- same reasoning as the CommandMenu branch above.
+    if (g_state == ScreenState::Response && !karr::BleClient::isConnected()) {
+      handleUnpromptedDisconnect();
+      forceRenderNow = true;
+    }
+  } else if (g_state == ScreenState::AutoPick) {
+    // Auto-connect-&-send feature's operation picker (ui.h's "Post-stage-6
+    // feature" comment). Same B=move/A=select convention as CommandMenu's
+    // own handling just above, over the same kCommandMenu array, just with
+    // this screen's OWN selection index (g_autoPickIndex) -- picking here
+    // never sends anything by itself, it only chooses which operation the
+    // sweep will repeat once AutoSweep actually starts (startAutoSweep()).
+    // Long-A/PWR both cancel back to Idle, nothing started -- same "both
+    // back controls work, and neither is gated by ackShowing" convention
+    // CommandMenu/Response already use (this screen never shows an
+    // ack itself, so the ackShowing guards on the other branches are
+    // technically always false here, but kept anyway for the same
+    // defensive consistency).
+    if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
+      Serial.println("[ui] auto-pick cancelled");
+      g_state = ScreenState::Idle;
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnB.wasClicked()) {
+      // Skips non-sweepable (mode-switch) rows.
+      g_autoPickIndex = nextSweepableIndex(g_autoPickIndex);
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnA.wasClicked()) {
+      Serial.println("[ui] auto-pick operation selected");
+      // sanitizeSweepIndex(): defensive -- never let a non-sweepable row
+      // become the sweep operation, even if g_autoPickIndex somehow lands on one.
+      g_sweepCommandIndex = sanitizeSweepIndex(g_autoPickIndex);
+      startAutoSweep();  // clears cooldowns/stats, clears candidates, starts scanning.
+      forceRenderNow = true;
+    }
+  } else if (g_state == ScreenState::AutoSweep) {
+    // Auto-connect-&-send feature's running sweep (ui.h's "Post-stage-6
+    // feature" comment). Back (long-A or PWR) is checked FIRST, same
+    // "checked before everything else, mutually exclusive" pattern the
+    // Scan/CommandMenu/Response branches above all already use --
+    // stops the sweep and returns to Idle; nothing else on this screen for
+    // a button to do (there's no selection to move, and sending is fully
+    // automatic), so the only other thing this branch does is drive the
+    // sweep loop itself via runSweepTick() (may block for several seconds,
+    // even up to tens of seconds in the worst case -- see
+    // attemptSweepCandidate()'s own doc comment -- exactly when it finds a
+    // candidate to try; a no-op, near-instant call every other tick while
+    // nothing is ready).
+    if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
+      Serial.println("[ui] auto-sweep: back requested");
+      stopAutoSweep();
+      forceRenderNow = true;
+    } else if (runSweepTick()) {
+      forceRenderNow = true;
+    }
+
+    // Independent-review correction: the check above only sees button
+    // state as of THIS tick's own M5.update() call, at the very top of
+    // update() -- it cannot see a press that happened entirely WITHIN
+    // runSweepTick()'s own blocking attempt, just above. g_sweepStopRequested
+    // is how attemptSweepCandidate()'s own cancelRequested lambda (which
+    // DOES call M5.update() repeatedly while that attempt is in flight)
+    // reports such a press back out here, once the attempt it interrupted
+    // has actually unwound -- see attemptSweepCandidate()'s own doc
+    // comment for the full history.
+    if (g_sweepStopRequested) {
+      g_sweepStopRequested = false;
+      Serial.println("[ui] auto-sweep: back requested mid-attempt");
+      stopAutoSweep();
+      forceRenderNow = true;
+    }
+  }
+  // No trailing `else` here -- every ScreenState value is matched by one
+  // of the `if`/`else if` branches above (Logo/Idle/Scan/CommandMenu/
+  // Response/AutoPick/AutoSweep), unlike the render dispatch further down
+  // (which keeps drawScanList() as an intentional catch-all). A bare
+  // `else` here would silently swallow a future ScreenState added without
+  // updating this chain -- independent-review correction, this used to be
+  // `} else { // ScreenState::AutoSweep`.
+
+  const uint32_t now = millis();
+
+  // The acknowledgment screen expiring also needs an immediate redraw, so
+  // the list screen reappears right away rather than after the next
+  // periodic refresh.
+  if (g_ackUntilMs != 0 && now >= g_ackUntilMs) {
+    g_ackUntilMs = 0;
+    forceRenderNow = true;
+  }
+
+  const bool timeToRefresh = (now - g_lastRenderMs) >= kRenderIntervalMs;
+  if (!(forceRenderNow || g_forceRender ||
+        (timeToRefresh && g_state != ScreenState::Logo))) {
+    return;
+  }
+
+  // Poll the live candidate list here (Ui owns this polling, see ui.h) --
+  // only while actually showing the scan list (not during an ack overlay
+  // or the CommandMenu/Response screens), and only on frames that are
+  // actually about to render, so a 10ms loop() tick doesn't copy the
+  // candidate vector 100x/sec for nothing.
+  if (g_state == ScreenState::Scan && g_ackUntilMs == 0) {
+    g_candidates = karr::BleClient::candidates();
+  }
+
+  if (g_ackUntilMs != 0) {
+    drawAckScreen();
+  } else if (g_state == ScreenState::Logo) {
+    drawLogo();
+  } else if (g_state == ScreenState::Idle) {
+    drawIdle();
+  } else if (g_state == ScreenState::CommandMenu) {
+    drawCommandMenu();
+  } else if (g_state == ScreenState::Response) {
+    drawResponse();
+  } else if (g_state == ScreenState::AutoPick) {
+    drawAutoPick();
+  } else if (g_state == ScreenState::AutoSweep) {
+    drawAutoSweep();
+  } else {
+    drawScanList();
+  }
+
+  // Push the just-composed frame to the real panel in ONE call, after
+  // whichever draw*() above actually ran -- see `canvas`'s own
+  // declaration comment for why this, not each draw*() pushing
+  // individually, is what eliminates the flash: the user never sees the
+  // panel mid-redraw, only this one complete frame. drawStatus() is the
+  // one draw function NOT reached through this dispatch (it's called
+  // directly from inside the blocking connectAndAuthenticate() call, see
+  // its own doc comment) -- it pushes itself for that reason.
+  canvas.pushSprite(0, 0);
+
+  g_lastRenderMs = now;
+  g_forceRender = false;
+}
+
+} // namespace Ui
