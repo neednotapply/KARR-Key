@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.filters.SdkSuppress
+import com.karr.key.ble.BleSessionState
 import com.karr.key.core.FeatureCatalog
 import com.karr.key.core.Session
 import com.karr.key.core.UserRole
@@ -288,6 +289,11 @@ class ToolsAccessibilityTest {
                         session = session,
                         selectedOperation = null,
                         deviceAuthenticated = deviceAuthenticated,
+                        bleState = if (deviceAuthenticated) {
+                            BleSessionState.Ready("AA:BB:CC:DD:EE:FF", null, unitModel, unitMode)
+                        } else {
+                            BleSessionState.Idle
+                        },
                         unitModel = unitModel,
                         unitMode = unitMode,
                         query = currentQuery,

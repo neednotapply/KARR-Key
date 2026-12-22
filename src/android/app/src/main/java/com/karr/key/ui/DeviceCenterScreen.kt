@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -65,6 +66,7 @@ internal fun DeviceCenterScreen(
     val karrUnitCount = karrDevices.size
     val nearbyCount = devices.size
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var showOtherDevices by remember { mutableStateOf(false) }
 
     val startScan = {
@@ -72,12 +74,18 @@ internal fun DeviceCenterScreen(
             if (granted) {
                 controller.startScan().onFailure { failure ->
                     scope.launch {
-                        snackbar.showSnackbar(failure.message ?: "BLE scan failed.")
+                        snackbar.showBleFailureSnackbar(
+                            context,
+                            failure.message ?: "BLE scan failed.",
+                        )
                     }
                 }
             } else {
                 scope.launch {
-                    snackbar.showSnackbar("Bluetooth permission was not granted.")
+                    snackbar.showPermissionDeniedSnackbar(
+                        context,
+                        "Bluetooth permission was not granted.",
+                    )
                 }
             }
         }
@@ -100,18 +108,25 @@ internal fun DeviceCenterScreen(
         onStopScan = controller::stopScan,
         onDisconnect = controller::disconnect,
         onRetryReconnect = {
-            controller.retryReconnect().onFailure { failure ->
-                scope.launch {
-                    snackbar.showSnackbar(
-                        failure.message ?: "Automatic reconnect could not be retried.",
-                    )
+            // With the adapter off, a retry is accepted and only fails later inside the reconnect
+            // cycle, so check up front.
+            if (context.isBluetoothDisabled()) {
+                scope.launch { snackbar.showBluetoothOffSnackbar(context) }
+            } else {
+                controller.retryReconnect().onFailure { failure ->
+                    scope.launch {
+                        snackbar.showSnackbar(
+                            failure.message ?: "Automatic reconnect could not be retried.",
+                        )
+                    }
                 }
             }
         },
         onConnect = { device ->
             controller.connect(device.address).onFailure { failure ->
                 scope.launch {
-                    snackbar.showSnackbar(
+                    snackbar.showBleFailureSnackbar(
+                        context,
                         failure.message ?: "Connection failed.",
                     )
                 }
@@ -408,8 +423,8 @@ private fun DiscoveredDeviceCard(
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
-            vulnerability?.takeIf { it != KarrVulnerabilityStatus.UNKNOWN }?.let { status ->
-                VulnerabilityBadge(status)
+            device.vulnerabilityBadgeStatus(vulnerability)?.let { status ->
+                VulnerabilityBadge(status, canConnect = device.manualProbeEligible)
             }
             if (device.classification.isCandidate && !device.connectable) {
                 Text(
@@ -433,10 +448,11 @@ private fun DiscoveredDeviceCard(
 /**
  * A proven-status chip on a scanned unit's card. Both units advertise identically, so this is the
  * only at-a-glance tell between the vulnerable unit and a patched one; it appears once a connection
- * has proved the unit's status (and persists via its stored profile across later scans).
+ * has proved the unit's status (and persists via its stored profile across later scans). Until
+ * then a KARR candidate carries a neutral "unknown" chip.
  */
 @Composable
-private fun VulnerabilityBadge(status: KarrVulnerabilityStatus) {
+private fun VulnerabilityBadge(status: KarrVulnerabilityStatus, canConnect: Boolean) {
     val (label, color) = when (status) {
         KarrVulnerabilityStatus.VULNERABLE ->
             "⚠️ Vulnerable — answers the legacy challenge" to
@@ -444,15 +460,28 @@ private fun VulnerabilityBadge(status: KarrVulnerabilityStatus) {
         KarrVulnerabilityStatus.PATCHED ->
             "🛡️ Patched — refused the legacy handshake" to
                 MaterialTheme.colorScheme.primary
-        KarrVulnerabilityStatus.UNKNOWN -> return
+        KarrVulnerabilityStatus.UNKNOWN ->
+            (if (canConnect) "Status unknown — connect to test" else "Status unknown") to
+                MaterialTheme.colorScheme.onSurfaceVariant
     }
     Text(
         label,
         color = color,
         style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        // Only a proven verdict is announced; every untested card would otherwise speak up.
+        modifier = if (status == KarrVulnerabilityStatus.UNKNOWN) {
+            Modifier
+        } else {
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        },
     )
 }
+
+/** The status chip for a scan result, or null for devices that are not KARR candidates. */
+internal fun DiscoveredDevice.vulnerabilityBadgeStatus(
+    recorded: KarrVulnerabilityStatus?,
+): KarrVulnerabilityStatus? =
+    if (classification.isCandidate) recorded ?: KarrVulnerabilityStatus.UNKNOWN else null
 
 private fun BleSessionState.canDisconnect(): Boolean =
     this is BleSessionState.Ready ||
@@ -498,6 +527,24 @@ internal fun BleSessionState.connectionStatusLabel(): String = when (this) {
         "Patched unit: ${name ?: address} — refused the legacy authentication handshake, so it is " +
             "not vulnerable to this technique. $evidence"
     is BleSessionState.Error -> "Error: $message"
+}
+
+/** Short form of [connectionStatusLabel] for an operation button that cannot run yet. */
+internal fun BleSessionState.blockedActionLabel(): String = when (this) {
+    BleSessionState.Idle -> "Not connected"
+    BleSessionState.Scanning -> "Scanning"
+    is BleSessionState.Reconnecting -> "Reconnecting"
+    is BleSessionState.ReconnectFailed -> "Reconnect failed"
+    is BleSessionState.Connecting,
+    is BleSessionState.DiscoveringUart,
+    -> "Connecting"
+    is BleSessionState.UartSubscribed,
+    is BleSessionState.Authenticating,
+    -> "Authenticating"
+    is BleSessionState.AuthenticationRequired -> "Auth required"
+    is BleSessionState.Ready -> "Ready"
+    is BleSessionState.PatchedUnitDetected -> "Patched unit"
+    is BleSessionState.Error -> "Error"
 }
 
 internal fun scanCountLabel(

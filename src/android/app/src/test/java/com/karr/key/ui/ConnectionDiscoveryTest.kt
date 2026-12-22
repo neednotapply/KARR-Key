@@ -4,8 +4,10 @@ import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.KarrCandidateTier
 import com.karr.key.ble.KarrDeviceClassification
+import com.karr.key.protocol.KarrVulnerabilityStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ConnectionDiscoveryTest {
@@ -75,6 +77,23 @@ class ConnectionDiscoveryTest {
         )
         assertEquals("Probe connection", karr.first().connectionActionLabel())
         assertEquals("1 KARR unit / 4 nearby", scanCountLabel(1, devices.size))
+    }
+
+    @Test
+    fun onlyKarrCandidatesCarryAnUnknownVulnerabilityStatus() {
+        fun badge(tier: KarrCandidateTier, recorded: KarrVulnerabilityStatus? = null) =
+            device("00:00:00:00:00:01", "unit", -40, tier).vulnerabilityBadgeStatus(recorded)
+
+        assertEquals(
+            KarrVulnerabilityStatus.UNKNOWN,
+            badge(KarrCandidateTier.CONFIRMED_FORMAT),
+        )
+        assertEquals(KarrVulnerabilityStatus.UNKNOWN, badge(KarrCandidateTier.POSSIBLE))
+        assertEquals(
+            KarrVulnerabilityStatus.PATCHED,
+            badge(KarrCandidateTier.CONFIRMED_FORMAT, KarrVulnerabilityStatus.PATCHED),
+        )
+        assertNull(badge(KarrCandidateTier.OTHER))
     }
 
     private fun device(

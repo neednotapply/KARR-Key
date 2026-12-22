@@ -391,7 +391,10 @@ internal fun MapScreen(
                     locationGranted = granted
                     if (!granted) {
                         scope.launch {
-                            snackbar.showSnackbar("Location permission was not granted.")
+                            snackbar.showPermissionDeniedSnackbar(
+                                context,
+                                "Location permission was not granted.",
+                            )
                         }
                     }
                 }
@@ -402,12 +405,18 @@ internal fun MapScreen(
                     if (granted) {
                         controller.startScan().onFailure { failure ->
                             scope.launch {
-                                snackbar.showSnackbar(failure.message ?: "BLE scan failed.")
+                                snackbar.showBleFailureSnackbar(
+                                    context,
+                                    failure.message ?: "BLE scan failed.",
+                                )
                             }
                         }
                     } else {
                         scope.launch {
-                            snackbar.showSnackbar("Bluetooth permission was not granted.")
+                            snackbar.showPermissionDeniedSnackbar(
+                                context,
+                                "Bluetooth permission was not granted.",
+                            )
                         }
                     }
                 }

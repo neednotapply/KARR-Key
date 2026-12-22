@@ -308,7 +308,10 @@ fun KarrKeyApp(
             bleController.connect(device.address).onFailure { failure ->
                 KarrTrace.warn(KarrTrace.SWEEP, "connect ${device.address} rejected: ${failure.message}")
                 scope.launch {
-                    snackbar.showSnackbar(failure.message ?: "Auto-connect failed.")
+                    snackbar.showBleFailureSnackbar(
+                        context,
+                        failure.message ?: "Auto-connect failed.",
+                    )
                 }
             }
         }
@@ -524,7 +527,10 @@ fun KarrKeyApp(
                     bleController.disconnect()
                     bleController.startScan().onFailure { failure ->
                         scope.launch {
-                            snackbar.showSnackbar(failure.message ?: "Could not resume scanning.")
+                            snackbar.showBleFailureSnackbar(
+                                context,
+                                failure.message ?: "Could not resume scanning.",
+                            )
                         }
                     }
                 }
@@ -625,6 +631,7 @@ private fun KeyShell(
     operationsListState: androidx.compose.foundation.lazy.LazyListState,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val currentOperation = (navigation.currentRoute as? AppRoute.OperationDetail)
         ?.operationId
         ?.let(RecoveredWorkflowCatalog::operationById)
@@ -727,7 +734,8 @@ private fun KeyShell(
                                                 ) {
                                                     bleController.startScan().onFailure { failure ->
                                                         scope.launch {
-                                                            snackbar.showSnackbar(
+                                                            snackbar.showBleFailureSnackbar(
+                                                                context,
                                                                 failure.message
                                                                     ?: "BLE scan failed.",
                                                             )
@@ -736,7 +744,8 @@ private fun KeyShell(
                                                 }
                                             } else {
                                                 scope.launch {
-                                                    snackbar.showSnackbar(
+                                                    snackbar.showPermissionDeniedSnackbar(
+                                                        context,
                                                         "Bluetooth permission was not granted.",
                                                     )
                                                 }
@@ -901,6 +910,7 @@ private fun OperationsRouteContent(
         session = session,
         selectedOperation = selectedOperation,
         deviceAuthenticated = deviceAuthenticated,
+        bleState = bleState,
         unitModel = unitModel,
         unitMode = unitMode,
         query = query,

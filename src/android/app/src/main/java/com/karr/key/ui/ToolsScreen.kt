@@ -41,13 +41,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.karr.key.R
+import com.karr.key.ble.BleSessionState
 import com.karr.key.core.AuthorizationDecision
 import com.karr.key.core.Session
 import com.karr.key.core.UserRole
@@ -108,6 +111,7 @@ internal fun AdaptiveOperationsScreen(
     session: Session,
     selectedOperation: RecoveredDeviceOperation?,
     deviceAuthenticated: Boolean,
+    bleState: BleSessionState,
     unitModel: KarrUnitModel?,
     unitMode: KarrDeviceMode? = null,
     query: String,
@@ -130,6 +134,7 @@ internal fun AdaptiveOperationsScreen(
                 OperationsCatalogPane(
                     session = session,
                     deviceAuthenticated = deviceAuthenticated,
+                    bleState = bleState,
                     unitModel = unitModel,
                     unitMode = unitMode,
                     query = query,
@@ -161,6 +166,7 @@ internal fun AdaptiveOperationsScreen(
             OperationsCatalogPane(
                 session = session,
                 deviceAuthenticated = deviceAuthenticated,
+                bleState = bleState,
                 unitModel = unitModel,
                 unitMode = unitMode,
                 query = query,
@@ -183,6 +189,7 @@ internal fun AdaptiveOperationsScreen(
 private fun OperationsCatalogPane(
     session: Session,
     deviceAuthenticated: Boolean,
+    bleState: BleSessionState,
     unitModel: KarrUnitModel?,
     unitMode: KarrDeviceMode?,
     query: String,
@@ -263,6 +270,10 @@ private fun OperationsCatalogPane(
                     }
                 }
             }
+        }
+
+        item(key = "connection-status") {
+            ConnectionStatusBanner(bleState)
         }
 
         item(key = "search") {
@@ -450,6 +461,7 @@ private fun OperationsCatalogPane(
                         session = session,
                         operation = operation,
                         deviceAuthenticated = deviceAuthenticated,
+                        bleState = bleState,
                         unitModel = unitModel,
                         unitMode = unitMode,
                         onOpen = { onOpenOperation(operation) },
@@ -526,6 +538,7 @@ private fun OperationListRow(
     session: Session,
     operation: RecoveredDeviceOperation,
     deviceAuthenticated: Boolean,
+    bleState: BleSessionState,
     unitModel: KarrUnitModel?,
     unitMode: KarrDeviceMode?,
     onOpen: () -> Unit,
@@ -563,6 +576,7 @@ private fun OperationListRow(
     val actionLabel = operationActionLabel(
         availability = availability,
         executionAccess = executionAccess,
+        bleState = bleState,
         actionTargetOperationId = operation.id,
         executingOperationId = executingOperationId,
         modeAutoResolvable = modeAutoResolvable,
@@ -681,6 +695,7 @@ private fun OperationListRow(
 internal fun operationActionLabel(
     availability: FeatureAvailability,
     executionAccess: OperationExecutionAccess,
+    bleState: BleSessionState,
     actionTargetOperationId: String,
     executingOperationId: String?,
     modeAutoResolvable: Boolean = false,
@@ -690,7 +705,7 @@ internal fun operationActionLabel(
     // A mode-only block is resolved automatically on send, so it reads as runnable, not blocked.
     executionAccess.canExecute || modeAutoResolvable ->
         if (executionAccess.action.mutating) "Send command" else "Run read"
-    !executionAccess.deviceAuthenticated -> "Not connected"
+    !executionAccess.deviceAuthenticated -> bleState.blockedActionLabel()
     executionAccess.decision is AuthorizationDecision.Denied ->
         "${executionAccess.requiredRole.displayName()} required"
     executionAccess.recoveryStatus?.available == false -> "Blocked"
@@ -736,6 +751,33 @@ internal fun FeatureAvailability.allowsOperationOpen(): Boolean =
         this !is FeatureAvailability.HardwareUnsupported &&
         this !is FeatureAvailability.HardwareUnknown &&
         this !is FeatureAvailability.ModeUnknown
+
+@Composable
+private fun ConnectionStatusBanner(state: BleSessionState) {
+    val failed = state is BleSessionState.Error || state is BleSessionState.ReconnectFailed
+    OutlinedCard(Modifier.fillMaxWidth().testTag("operations-connection-status")) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                "Connection",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                state.connectionStatusLabel(),
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
+        }
+    }
+}
 
 @Composable
 private fun RoleTag(role: UserRole) {

@@ -1,5 +1,6 @@
 package com.karr.key.ui
 
+import com.karr.key.ble.BleSessionState
 import com.karr.key.core.FeatureCatalog
 import com.karr.key.core.Session
 import com.karr.key.core.UserRole
@@ -258,6 +259,7 @@ class DeviceOperationBindingTest {
             operationActionLabel(
                 availability = FeatureAvailability.Available,
                 executionAccess = disconnected,
+                bleState = BleSessionState.Idle,
                 actionTargetOperationId = lock.id,
                 executingOperationId = null,
             ),
@@ -267,6 +269,7 @@ class DeviceOperationBindingTest {
             operationActionLabel(
                 availability = FeatureAvailability.Available,
                 executionAccess = wrongRole,
+                bleState = BleSessionState.Idle,
                 actionTargetOperationId = lock.id,
                 executingOperationId = null,
             ),
@@ -276,6 +279,7 @@ class DeviceOperationBindingTest {
             operationActionLabel(
                 availability = FeatureAvailability.Available,
                 executionAccess = allowed,
+                bleState = BleSessionState.Idle,
                 actionTargetOperationId = lock.id,
                 executingOperationId = null,
             ),
@@ -285,10 +289,45 @@ class DeviceOperationBindingTest {
             operationActionLabel(
                 availability = FeatureAvailability.Available,
                 executionAccess = allowed,
+                bleState = BleSessionState.Idle,
                 actionTargetOperationId = lock.id,
                 executingOperationId = lock.id,
             ),
         )
+    }
+
+    @Test
+    fun operationActionLabelNamesTheConnectionStageBeforeReady() {
+        val lock = operation(QtCommand.LOCK_DOORS, listOf(0))
+        val access = lock.executionAccess(
+            session = session(UserRole.CUSTOMER),
+            deviceAuthenticated = false,
+            unitModel = null,
+            unitMode = null,
+        )
+        val address = "AA:BB:CC:DD:EE:FF"
+
+        mapOf(
+            BleSessionState.Idle to "Not connected",
+            BleSessionState.Scanning to "Scanning",
+            BleSessionState.Connecting(address) to "Connecting",
+            BleSessionState.DiscoveringUart(address) to "Connecting",
+            BleSessionState.UartSubscribed(address, null) to "Authenticating",
+            BleSessionState.AuthenticationRequired(address, null, 8) to "Auth required",
+            BleSessionState.Authenticating(address, null, "step") to "Authenticating",
+            BleSessionState.Error("boom") to "Error",
+        ).forEach { (state, expected) ->
+            assertEquals(
+                expected,
+                operationActionLabel(
+                    availability = FeatureAvailability.Available,
+                    executionAccess = access,
+                    bleState = state,
+                    actionTargetOperationId = lock.id,
+                    executingOperationId = null,
+                ),
+            )
+        }
     }
 
     @Test
@@ -315,6 +354,7 @@ class DeviceOperationBindingTest {
                     hardwareBlocked.blockingReason.orEmpty(),
                 ),
                 executionAccess = hardwareBlocked,
+                bleState = BleSessionState.Idle,
                 actionTargetOperationId = learnedRemotes.id,
                 executingOperationId = null,
             ),
@@ -326,6 +366,7 @@ class DeviceOperationBindingTest {
                     modeBlocked.blockingReason.orEmpty(),
                 ),
                 executionAccess = modeBlocked,
+                bleState = BleSessionState.Idle,
                 actionTargetOperationId = bumpTest.id,
                 executingOperationId = null,
             ),
