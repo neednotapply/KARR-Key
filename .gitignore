@@ -55,6 +55,7 @@ assemblies.blob
 # Only the written findings of the three reviewed research projects come back
 # through the broad ignores above: the notes, not the evidence binaries.
 !research/README.md
+!research/OPERATION_COVERAGE.md
 !research/karr_bt_dealer_v3.131/
 !research/karr_bt_v2.15/
 !research/karr_installer_v1.39/

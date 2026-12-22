@@ -22,6 +22,7 @@ carrying them here made every clone and every CI checkout pay for them.
 
 | File | Contents |
 |---|---|
+| `OPERATION_COVERAGE.md` | Recovered command space vs. the operations the apps expose, and what each unexposed command still needs |
 | `dr1_field_compatibility.md` | Observed `DR` field behaviour and compatibility notes |
 | `karr_*/KNOWN_DATA.md` | Per-app known-data document |
 | `karr_*/manifest.json` | Per-app integrity and coverage manifest, including the hashes identifying each retained binary |
