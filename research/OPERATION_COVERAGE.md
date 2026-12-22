@@ -100,10 +100,17 @@ decision, not parity work:
 `READ_VIOLATIONS`, `READ_VIOLATION_INHIBIT`, `READ_FIRMWARE_VERSION`,
 `READ_VEHICLE_BATTERY_VOLTAGE`). Other exposed reads (`READ_SERIAL`,
 `READ_RESET_CAUSE`, `READ_IO_PROTECTION`, `GET_TILT_SENSITIVITY`, the CAN reads,
-`GMLAN_TIMING_READ`) are shown raw. The M5Stick firmware mirrors 5 of the 9
-(`decodeModeResponse`/`State`/`Battery`/`Firmware`/`Violations`); porting
-`decodeVin` and `decodeViolationInhibit` is the next byte-exact parity step for
-the firmware and requires no new provenance (the decoders already exist).
+`GMLAN_TIMING_READ`) are shown raw. The M5Stick firmware now mirrors **7 of the 9**
+(`decodeModeResponse`/`State`/`Battery`/`Firmware`/`Violations`, plus
+`decodeViolationInhibit` and `decodeSettings`, added for the firmware's
+`READ_VIOLATION_INHIBIT` (opcode 40) and `READ_ALL_SETTINGS` (opcode 1) reads).
+The two not ported as structured decoders are `decodeVin` and
+`decodeSpecificSetting`, but neither is a meaningful gap: the firmware already
+surfaces VIN as ASCII plus its own offline make/model/year decode (Kotlin's
+`decodeVin` leans on the online NHTSA vPIC service the device cannot reach), and
+`READ_SPECIFIC_SETTING` is selector-driven — a poor fit for the two-button UI,
+where `READ_ALL_SETTINGS` already shows the same data. Firmware decoder parity
+is thus effectively complete for this device's purpose.
 
 ## Rule for closing any Section-A/B item
 
