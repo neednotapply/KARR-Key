@@ -86,6 +86,17 @@ desktop implementations of the same contracts the Android app satisfies:
   location persists across tab switches (hoisted to the shell). The Terminal dock
   is hidden by default and toggled from the top bar.
 
+**Packaging.** jpackage builds native installers: Windows `.msi`/`.exe` and
+mainline-Linux `.deb` (Debian/Ubuntu) and `.rpm` (Fedora/RHEL). jpackage only
+emits the formats of the OS it runs on, so `desktop-ci.yml` builds them on a
+`windows` + `ubuntu` matrix (the Linux job first installs `fakeroot` + `rpm`),
+and `stable-release.yml` attaches the per-OS installers to the GitHub release
+(`-PkarrDesktopVersion=<v>` stamps the released version onto them). The Linux
+package name is lowercase `karr-key`; the RPM is marked proprietary since the
+project ships no OSI license. macOS (`.dmg`/`.pkg`) is omitted until a
+signing-capable macOS build host exists. Build locally with
+`./gradlew :desktop:app:packageDistributionForCurrentOS`.
+
 Operation screens do not own long-lived BLE callbacks or secret material.
 Transport state is the source of device readiness. Provisioned Customer
 material exposes the Customer catalog; provisioned Dealer material exposes
