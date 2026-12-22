@@ -10,6 +10,7 @@
 
 #include "ble_client.h"
 #include "assets/logo.h"
+#include "response_decode.h"
 #include "vin_decode.h"
 
 namespace {
@@ -229,6 +230,10 @@ const CommandMenuItem kCommandMenu[] = {
     {"State", karr::QtCommand::ReadState, false, {}, true},
     {"Mode", karr::QtCommand::ReadMode, false, {}, true},
     {"VIN", karr::QtCommand::ReadVin, false, {}, true},
+    {"Serial", karr::QtCommand::ReadSerial, false, {}, true},
+    {"Battery", karr::QtCommand::ReadVehicleBatteryVoltage, false, {}, true},
+    {"Firmware", karr::QtCommand::ReadFirmwareVersion, false, {}, true},
+    {"Violations", karr::QtCommand::ReadViolations, false, {}, true},
     {"Lock", karr::QtCommand::LockDoors, true, {0x00}, true},
     {"Unlock", karr::QtCommand::UnlockDoors, true, {0x00}, true},
     {"Trunk", karr::QtCommand::VehicleControl, true, {0x0A}, true},
@@ -334,6 +339,14 @@ std::vector<uint8_t> g_responsePayload;
 // True when the current response came from QtCommand::ReadVin -- lets
 // drawResponse() show the offline VIN decode (vin_decode.h) as an extra line.
 bool g_responseIsVin = false;
+// Which read produced the current response, so drawResponse() can show a
+// decoded view (response_decode.h) instead of raw hex. Generic falls back to
+// the text/VIN/hex rendering.
+enum class ResponseKind : uint8_t { Generic, Mode, State, Battery, Firmware, Violations };
+ResponseKind g_responseKind = ResponseKind::Generic;
+// First visible display row of the decoded Response view (see
+// responseDecodedRows()); reset to 0 whenever a new Response is shown.
+int g_responseScroll = 0;
 
 // How many hex byte-pairs ("FF ") drawResponse() puts on one line. Originally
 // chosen conservatively, not computed from exact font metrics: the display
@@ -781,6 +794,76 @@ size_t maxColsAt(int32_t x, int size) {
       std::max<int32_t>(1, (canvas.width() - x - kMargin) / (kGlyphW * size)));
 }
 
+// ----- Response decoded view helpers --------------------------------------
+// Decoded lines (Mode/State/Battery/Firmware/Violations) are drawn at the
+// primary size (kTextBody = 2), which is only ~10 columns wide on this 135px
+// display, so each decoded line is word-wrapped into display rows; scrolling
+// moves over those rows.
+constexpr int32_t kResponseBodyTop = 44;
+constexpr int32_t kResponseRowPitch = kTextH2 + 6;
+
+std::vector<std::string> wrapToCols(const std::string& line, size_t cols) {
+  std::vector<std::string> rows;
+  std::string cur;
+  size_t i = 0;
+  while (i < line.size()) {
+    size_t j = line.find(' ', i);
+    if (j == std::string::npos) j = line.size();
+    std::string word = line.substr(i, j - i);
+    i = j + 1;
+    if (word.empty()) continue;
+    while (word.size() > cols) {  // hard-split an over-long word
+      if (!cur.empty()) {
+        rows.push_back(cur);
+        cur.clear();
+      }
+      rows.push_back(word.substr(0, cols));
+      word = word.substr(cols);
+    }
+    if (cur.empty()) {
+      cur = word;
+    } else if (cur.size() + 1 + word.size() <= cols) {
+      cur += ' ' + word;
+    } else {
+      rows.push_back(cur);
+      cur = word;
+    }
+  }
+  if (!cur.empty() || rows.empty()) rows.push_back(cur);
+  return rows;
+}
+
+std::vector<std::string> decodeForKind() {
+  switch (g_responseKind) {
+    case ResponseKind::Mode: return karr::decodeModeResponse(g_responsePayload);
+    case ResponseKind::State: return karr::decodeStateResponse(g_responsePayload);
+    case ResponseKind::Battery: return karr::decodeBatteryResponse(g_responsePayload);
+    case ResponseKind::Firmware: return karr::decodeFirmwareResponse(g_responsePayload);
+    case ResponseKind::Violations: return karr::decodeViolationsResponse(g_responsePayload);
+    case ResponseKind::Generic: break;
+  }
+  return {};
+}
+
+std::vector<std::string> responseDecodedRows() {
+  const std::vector<std::string> lines = decodeForKind();
+  const size_t cols = maxColsAt(kMargin, kTextBody);
+  std::vector<std::string> rows;
+  for (const std::string& l : lines) {
+    const std::vector<std::string> w = wrapToCols(l, cols);
+    rows.insert(rows.end(), w.begin(), w.end());
+  }
+  return rows;
+}
+
+int responseRowCapacity() {
+  return std::max<int32_t>(1, (canvas.height() - 28 - kResponseBodyTop) / kResponseRowPitch);
+}
+
+int responseMaxScroll(size_t rowCount) {
+  return std::max<int>(0, static_cast<int>(rowCount) - responseRowCapacity());
+}
+
 bool startsWith(const std::string& s, const char* prefix) {
   return s.rfind(prefix, 0) == 0;
 }
@@ -869,7 +952,12 @@ Icon iconForCommand(const CommandMenuItem& item) {
     case karr::QtCommand::ReadMode:
       return Icon::Gear;
     case karr::QtCommand::ReadVin:
+    case karr::QtCommand::ReadSerial:
       return Icon::Tag;
+    case karr::QtCommand::ReadFirmwareVersion:
+      return Icon::Gear;
+    case karr::QtCommand::ReadViolations:
+      return Icon::Alarm;
     case karr::QtCommand::LockDoors:
       return Icon::Lock;
     case karr::QtCommand::UnlockDoors:
@@ -1207,7 +1295,27 @@ void drawResponse() {
   constexpr int32_t kBodyTop = 44;
   const int32_t footerTop = canvas.height() - 28;
 
-  if (g_responsePayload.empty()) {
+  bool scrollable = false;
+  if (g_responseKind != ResponseKind::Generic) {
+    const std::vector<std::string> rows = responseDecodedRows();
+    const int capacity = responseRowCapacity();
+    const int maxScroll = responseMaxScroll(rows.size());
+    g_responseScroll = std::min(std::max(g_responseScroll, 0), maxScroll);
+    scrollable = maxScroll > 0;
+    const size_t first = static_cast<size_t>(g_responseScroll);
+    for (int r = 0; r < capacity && first + static_cast<size_t>(r) < rows.size(); ++r) {
+      drawTextAt(kMargin, kBodyTop + r * kResponseRowPitch,
+                 fitText(rows[first + static_cast<size_t>(r)], maxColsAt(kMargin, kTextBody)),
+                 kTextBody, TFT_WHITE, TFT_BLACK);
+    }
+    if (scrollable) {
+      // Compact position indicator, right-aligned on the byte-count row.
+      const int last = std::min<int>(static_cast<int>(rows.size()), g_responseScroll + capacity);
+      const std::string pos = std::to_string(last) + "/" + std::to_string(rows.size());
+      drawTextAt(canvas.width() - kMargin - static_cast<int32_t>(pos.size()) * kGlyphW, 28, pos,
+                 kTextSmall, TFT_WHITE, TFT_BLACK);
+    }
+  } else if (g_responsePayload.empty()) {
     drawTextAt(kMargin, kBodyTop, "(empty)", kTextBody, TFT_WHITE, TFT_BLACK);
   } else if (isObviouslyText(g_responsePayload)) {
     const std::string text(g_responsePayload.begin(), g_responsePayload.end());
@@ -1255,14 +1363,17 @@ void drawResponse() {
     }
   }
 
-  // Footer: [check] A/B (dismiss to menu)   [back] PWR (disconnect).
-  //   check x=4..21, "A/B" x=24..41, back x=56..73, "PWR" x=76..93; y=216.
+  // Footer: [check] A (dismiss to menu)   [back] PWR (disconnect)   and, when
+  // the decoded view scrolls, "B:v" (B scrolls down, wrapping to the top).
+  //   check x=4..21, "A" x=24..29, back x=56..73, "PWR" x=76..93,
+  //   "B:v" x=100..117; y=216.
   canvas.drawFastHLine(0, footerTop, canvas.width(), TFT_WHITE);
   const int32_t fy = footerTop + 4;
   drawIcon(Icon::Check, kMargin, fy, kIconBox, TFT_GREEN, TFT_BLACK);
-  drawTextAt(24, fy + 5, "A/B", kTextSmall, TFT_WHITE, TFT_BLACK);
+  drawTextAt(24, fy + 5, "A", kTextSmall, TFT_WHITE, TFT_BLACK);
   drawIcon(Icon::Back, 56, fy, kIconBox, TFT_WHITE, TFT_BLACK);
   drawTextAt(76, fy + 5, "PWR", kTextSmall, TFT_WHITE, TFT_BLACK);
+  if (scrollable) drawTextAt(100, fy + 5, "B:v", kTextSmall, TFT_WHITE, TFT_BLACK);
 }
 
 // ----- AutoSweep -----------------------------------------------------------
@@ -1657,7 +1768,15 @@ void stopAutoSweep() {
 // with an empty payload instead of their real command bytes.
 void handleSendCommand() {
   const CommandMenuItem& item = kCommandMenu[g_commandMenuIndex];
-  Serial.printf("[ui] sending %s\n", item.label);
+  // DIAG (temporary): log command code + payload bytes so a serial capture
+  // shows exactly what went out. Remove before release.
+  Serial.printf("[ui] sending %s cmd=%u payload=[",
+                item.label,
+                static_cast<unsigned>(item.command));
+  for (size_t i = 0; i < item.payload.size(); ++i) {
+    Serial.printf("%s%02X", i ? " " : "", item.payload[i]);
+  }
+  Serial.printf("]\n");
 
   const karr::CommandResult result =
       karr::BleClient::sendCommand(item.command, karr::kCommandTimeoutMs, item.payload);
@@ -1682,9 +1801,26 @@ void handleSendCommand() {
     g_responseLabel = item.label;
     g_responsePayload = result.responsePayload;
     g_responseIsVin = (item.command == karr::QtCommand::ReadVin);
+    switch (item.command) {
+      case karr::QtCommand::ReadMode: g_responseKind = ResponseKind::Mode; break;
+      case karr::QtCommand::ReadState: g_responseKind = ResponseKind::State; break;
+      case karr::QtCommand::ReadVehicleBatteryVoltage:
+        g_responseKind = ResponseKind::Battery;
+        break;
+      case karr::QtCommand::ReadFirmwareVersion: g_responseKind = ResponseKind::Firmware; break;
+      case karr::QtCommand::ReadViolations: g_responseKind = ResponseKind::Violations; break;
+      default: g_responseKind = ResponseKind::Generic; break;
+    }
+    g_responseScroll = 0;
     g_state = ScreenState::Response;
-    Serial.printf("[ui] response: %u byte(s)\n",
+    // DIAG (temporary): dump the read payload bytes (e.g. the mode byte from
+    // a ReadMode, the state bytes from a ReadState). Remove before release.
+    Serial.printf("[ui] response: %u byte(s) [",
                    static_cast<unsigned>(result.responsePayload.size()));
+    for (size_t i = 0; i < result.responsePayload.size(); ++i) {
+      Serial.printf("%s%02X", i ? " " : "", result.responsePayload[i]);
+    }
+    Serial.printf("] (genericAck=%d)\n", result.wasGenericAck ? 1 : 0);
     return;
   }
 
@@ -2026,12 +2162,22 @@ void update() {
     if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
       handleBackToScan();
       forceRenderNow = true;
-    } else if (M5.BtnA.wasClicked() || M5.BtnB.wasClicked()) {
-      // Either button dismisses the response and returns to the menu --
-      // see ui.h's stage-5 header comment for why this screen doesn't use
-      // the usual B=move/A=act split.
+    } else if (M5.BtnA.wasClicked()) {
+      // A dismisses the response and returns to the menu.
       g_state = ScreenState::CommandMenu;
       forceRenderNow = true;
+    } else if (M5.BtnB.wasClicked() && g_responseKind != ResponseKind::Generic) {
+      // B scrolls the decoded Mode/State view down one page (overlapping by
+      // one row), wrapping to the top once already at the bottom. A no-op
+      // when everything fits on one screen.
+      const int maxScroll = responseMaxScroll(responseDecodedRows().size());
+      if (maxScroll > 0) {
+        g_responseScroll = g_responseScroll >= maxScroll
+                               ? 0
+                               : std::min(maxScroll, g_responseScroll +
+                                                         std::max(1, responseRowCapacity() - 1));
+        forceRenderNow = true;
+      }
     }
 
     // Unprompted disconnect while reading a Response (PLAN.md section 6

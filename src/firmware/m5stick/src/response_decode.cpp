@@ -1,0 +1,261 @@
+#include "response_decode.h"
+
+#include <algorithm>
+#include <cstdio>
+
+#include "auth.h"
+
+namespace karr {
+
+namespace {
+
+constexpr size_t kModeResponseBytes = 3;
+constexpr uint8_t kModeArmedMask = 0x08;
+
+constexpr uint8_t kFrontDriverMask = 0x01;
+constexpr uint8_t kFrontPassengerMask = 0x02;
+constexpr uint8_t kRearDriverMask = 0x04;
+constexpr uint8_t kRearPassengerMask = 0x08;
+constexpr uint8_t kHoodMask = 0x10;
+constexpr uint8_t kTrunkMask = 0x20;
+constexpr uint8_t kIgnitionMask = 0x40;
+constexpr uint8_t kTrunkShuntMask = 0x80;
+
+constexpr uint8_t kSecondaryArmedMask = 0x04;
+constexpr uint8_t kArmInhibitMask = 0x08;
+constexpr uint8_t kDisarmInhibitMask = 0x10;
+
+constexpr size_t kStateBatteryOffset = 2;
+constexpr size_t kExtendedStateBytes = 23;
+constexpr size_t kLatOffset = 15;
+constexpr size_t kLonOffset = 19;
+constexpr double kPositionScale = 1e6;
+constexpr double kLatOffsetDeg = 90.0;
+constexpr double kLonOffsetDeg = 180.0;
+
+const char* modeFriendlyLabel(KarrDeviceMode mode) {
+  switch (mode) {
+    case KarrDeviceMode::Installer: return "Installer";
+    case KarrDeviceMode::Dealer: return "Dealer";
+    case KarrDeviceMode::User: return "User";
+    case KarrDeviceMode::NoSale: return "No sale";
+    case KarrDeviceMode::Bca: return "BCA";
+    case KarrDeviceMode::Valet: return "Valet";
+    case KarrDeviceMode::Bootload: return "Bootload";
+    case KarrDeviceMode::Unconfigured: return "Unconfigured";
+  }
+  return "Unknown";
+}
+
+std::string unitTypeName(uint8_t typeByte) {
+  const uint8_t t = typeByte & 0x0F;
+  switch (t) {
+    case 0: return "QT6 CAN";
+    case 1: return "QT6 BLUE";
+    case 2: return "QT6 GREEN";
+    case 3: return "QT6 RED";
+    case 4: return "DR1 CAN";
+    case 5: return "VW programmer";
+    case 6: return "CIU";
+    case 7: return "DR2 ESP";
+    case 8: return "QT7 GREEN";
+    default: break;
+  }
+  char buf[24];
+  snprintf(buf, sizeof(buf), "Unknown type 0x%X", static_cast<unsigned>(t));
+  return buf;
+}
+
+std::string openClosed(const char* label, bool open) {
+  return std::string(label) + (open ? ": Open" : ": Closed");
+}
+
+std::string yesNo(const char* label, bool yes) {
+  return std::string(label) + (yes ? ": Yes" : ": No");
+}
+
+uint32_t u32le(const std::vector<uint8_t>& p, size_t off) {
+  return static_cast<uint32_t>(p[off]) | (static_cast<uint32_t>(p[off + 1]) << 8) |
+         (static_cast<uint32_t>(p[off + 2]) << 16) | (static_cast<uint32_t>(p[off + 3]) << 24);
+}
+
+// Violation history layout (QtResponseDecoder.decodeViolations): a four-byte
+// little-endian unit clock followed by up to twelve five-byte slots, each a
+// four-byte event timestamp plus a one-byte trigger source. Source 0xFF marks
+// an empty slot.
+constexpr size_t kViolationHeaderBytes = 4;
+constexpr size_t kViolationSlotBytes = 5;
+constexpr size_t kMaxViolationSlots = 12;
+constexpr uint8_t kNoViolationSource = 0xFF;
+constexpr uint32_t kSecondsPerMinute = 60u;
+constexpr uint32_t kSecondsPerHour = 60u * kSecondsPerMinute;
+constexpr uint32_t kSecondsPerDay = 24u * kSecondsPerHour;
+
+std::string triggerSourceName(uint8_t source) {
+  switch (source) {
+    case 0: return "Shock";
+    case 1: return "Door";
+    case 2: return "Hood";
+    case 3: return "Trunk";
+    case 4: return "Driver door";
+    case 5: return "Front passenger door";
+    case 6: return "Rear driver door";
+    case 7: return "Rear passenger door";
+    case 8: return "Tilt";
+    case 9: return "App";
+    case 10: return "Panic";
+    case 11: return "Server";
+    case 12: return "Crash";
+    default: break;
+  }
+  char buf[28];
+  snprintf(buf, sizeof(buf), "Unknown trigger 0x%02X", static_cast<unsigned>(source));
+  return buf;
+}
+
+std::string formatElapsed(uint32_t totalSeconds) {
+  const uint32_t days = totalSeconds / kSecondsPerDay;
+  const uint32_t hours = (totalSeconds % kSecondsPerDay) / kSecondsPerHour;
+  const uint32_t minutes = (totalSeconds % kSecondsPerHour) / kSecondsPerMinute;
+  // Cast to unsigned int for the format: uint32_t is `unsigned long` on the
+  // ESP32 target (a `%u`/`%lu` mismatch warning there) but `unsigned int`
+  // natively. Every formatted value is small here (the bare-seconds branch
+  // only runs when totalSeconds < 60), so the cast never truncates.
+  char buf[24];
+  if (days > 0) {
+    snprintf(buf, sizeof(buf), "%ud %uh", static_cast<unsigned>(days), static_cast<unsigned>(hours));
+  } else if (hours > 0) {
+    snprintf(buf, sizeof(buf), "%uh %um", static_cast<unsigned>(hours),
+             static_cast<unsigned>(minutes));
+  } else if (minutes > 0) {
+    snprintf(buf, sizeof(buf), "%um", static_cast<unsigned>(minutes));
+  } else {
+    snprintf(buf, sizeof(buf), "%us", static_cast<unsigned>(totalSeconds));
+  }
+  return buf;
+}
+
+}  // namespace
+
+std::vector<std::string> decodeModeResponse(const std::vector<uint8_t>& payload) {
+  if (payload.size() < kModeResponseBytes) {
+    return {"Unable to decode: expected mode, unit type, and version bytes; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  const bool armed = (payload[0] & kModeArmedMask) != 0;
+  return {
+      std::string("Mode: ") + modeFriendlyLabel(modeFromStatusByte(payload[0])),
+      armed ? "Security: Armed" : "Security: Disarmed",
+      "Unit type: " + unitTypeName(payload[1]),
+      "Unit version: " + std::to_string(static_cast<unsigned>(payload[2])),
+  };
+}
+
+std::vector<std::string> decodeStateResponse(const std::vector<uint8_t>& payload) {
+  if (payload.empty()) {
+    return {"Unable to decode: expected at least one state byte; received 0 payload bytes."};
+  }
+  const uint8_t primary = payload[0];
+  const bool hasSecondary = payload.size() >= 2;
+  const uint8_t secondary = hasSecondary ? payload[1] : 0;
+
+  std::vector<std::string> lines;
+  lines.push_back((primary & kIgnitionMask) ? "Ignition: On" : "Ignition: Off");
+  if (hasSecondary) {
+    lines.push_back((secondary & kSecondaryArmedMask) ? "Security: Armed" : "Security: Disarmed");
+  } else {
+    lines.push_back("Security: Not returned");
+  }
+  lines.push_back(openClosed("Front driver / wired doors", primary & kFrontDriverMask));
+  lines.push_back(openClosed("Front passenger door", primary & kFrontPassengerMask));
+  lines.push_back(openClosed("Rear driver door", primary & kRearDriverMask));
+  lines.push_back(openClosed("Rear passenger door", primary & kRearPassengerMask));
+  lines.push_back(openClosed("Hood", primary & kHoodMask));
+  lines.push_back(openClosed("Trunk", primary & kTrunkMask));
+  lines.push_back(openClosed("Trunk shunt input", primary & kTrunkShuntMask));
+  if (hasSecondary) {
+    lines.push_back(yesNo("Arm inhibit", secondary & kArmInhibitMask));
+    lines.push_back(yesNo("Disarm inhibit", secondary & kDisarmInhibitMask));
+  }
+  if (payload.size() >= kStateBatteryOffset + 2) {
+    const unsigned mv = static_cast<unsigned>(payload[kStateBatteryOffset]) |
+                        (static_cast<unsigned>(payload[kStateBatteryOffset + 1]) << 8);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "Battery: %u.%03u V", mv / 1000, mv % 1000);
+    lines.push_back(buf);
+  }
+  if (payload.size() == kExtendedStateBytes) {
+    const double lat = u32le(payload, kLatOffset) / kPositionScale - kLatOffsetDeg;
+    const double lon = u32le(payload, kLonOffset) / kPositionScale - kLonOffsetDeg;
+    if (lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0) {
+      char buf[48];
+      snprintf(buf, sizeof(buf), "Position: %.6f, %.6f", lat, lon);
+      lines.push_back(buf);
+    }
+  }
+  return lines;
+}
+
+std::vector<std::string> decodeBatteryResponse(const std::vector<uint8_t>& payload) {
+  if (payload.size() < 2) {
+    return {"Unable to decode: expected two voltage bytes; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  const unsigned mv =
+      static_cast<unsigned>(payload[0]) | (static_cast<unsigned>(payload[1]) << 8);
+  char volts[24];
+  snprintf(volts, sizeof(volts), "Battery: %u.%03u V", mv / 1000, mv % 1000);
+  return {volts, "Raw: " + std::to_string(mv) + " mV"};
+}
+
+std::vector<std::string> decodeFirmwareResponse(const std::vector<uint8_t>& payload) {
+  if (payload.size() < 2) {
+    return {"Unable to decode: expected a firmware selector and version byte; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  char selector[20];
+  snprintf(selector, sizeof(selector), "Selector: 0x%02X", static_cast<unsigned>(payload[0]));
+  return {"Firmware version: " + std::to_string(static_cast<unsigned>(payload[1])), selector};
+}
+
+std::vector<std::string> decodeViolationsResponse(const std::vector<uint8_t>& payload) {
+  if (payload.size() < kViolationHeaderBytes) {
+    return {"Unable to decode: expected a four-byte unit timestamp; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  const uint32_t nowStamp = u32le(payload, 0);
+  const size_t availableSlots = (payload.size() - kViolationHeaderBytes) / kViolationSlotBytes;
+  const size_t slotCount = std::min(availableSlots, kMaxViolationSlots);
+
+  std::vector<std::string> events;
+  for (size_t slot = 0; slot < slotCount; ++slot) {
+    const size_t offset = kViolationHeaderBytes + slot * kViolationSlotBytes;
+    const uint32_t eventStamp = u32le(payload, offset);
+    const uint8_t sourceCode = payload[offset + 4];
+    if (sourceCode == kNoViolationSource) {
+      continue;
+    }
+    std::string line = "Slot " + std::to_string(slot + 1) + ": " + triggerSourceName(sourceCode);
+    if (nowStamp >= eventStamp) {
+      line += " - " + formatElapsed(nowStamp - eventStamp) + " ago";
+    } else {
+      line += " - timestamp is ahead of the unit clock";
+    }
+    events.push_back(line);
+  }
+
+  std::vector<std::string> lines;
+  lines.push_back("Stored triggers: " + std::to_string(events.size()));
+  if (events.empty()) {
+    lines.push_back("No triggers are stored in the returned history.");
+  } else {
+    lines.insert(lines.end(), events.begin(), events.end());
+  }
+  if (availableSlots < kMaxViolationSlots) {
+    lines.push_back("Partial history: " + std::to_string(availableSlots) + " of " +
+                    std::to_string(kMaxViolationSlots) + " slots returned.");
+  }
+  return lines;
+}
+
+}  // namespace karr

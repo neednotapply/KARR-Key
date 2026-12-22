@@ -102,15 +102,15 @@
 //     is detected on the next update() tick, same as stage 4's Ready
 //     screen did, and handled the same way: a brief "Disconnected: ..."
 //     acknowledgment, then back to the scan list with scanning resumed.
-//   Response (stage 5, a successful command's hex-dumped payload):
-//   - Button A OR Button B short press: either one dismisses the response
-//     and returns to CommandMenu. Chosen over requiring a specific button
-//     because this screen has nothing else to select or confirm -- unlike
-//     everywhere else in this UI, there's no asymmetry between A and B to
-//     preserve here, and not requiring the user to remember which one
-//     this one time seemed friendlier than consistency with the rest of
-//     the menu's B=move/A=act split for its own sake. Flagged for a
-//     reviewer to reconsider if that reasoning doesn't hold up.
+//   Response (stage 5, a successful command's payload; Mode, State,
+//   Battery, Firmware, and Violations are decoded to readable lines at the
+//   primary font size via response_decode.h, Serial/VIN show as text, and
+//   everything else is shown as hex):
+//   - Button A short press: dismisses the response and returns to
+//     CommandMenu.
+//   - Button B short press: scrolls the decoded view down one page
+//     (wrapping to the top from the bottom); a no-op for undecoded
+//     responses and when everything already fits on one screen.
 //   - Button A long press: disconnect and return to the scan list, same
 //     as from CommandMenu -- so a user isn't stuck unable to back all the
 //     way out from this screen.
