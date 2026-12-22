@@ -8,8 +8,11 @@ protocol provenance the retained notes do not support.
 
 This is written findings only. It names commands and classifications; it does
 not contain payloads, keys, captures, or reconstructed source. Exact caller
-payloads live in the evidence repository (`neednotapply/KARR-Key-research`),
-not here.
+payloads live in the evidence repository (`neednotapply/KARR-Key-research`) and,
+once exposed, in the code's `source`-cited catalog actions and decoders — not
+here. As of the 2026-12-22 update below, those callers are read first-hand from
+that repo's decompiled managed assemblies rather than inferred from retained
+notes.
 
 ## Sources
 
@@ -41,6 +44,63 @@ The raw command console can additionally send **any** classified command with
 its risk/layer tag; this audit is about the *guided* operation surface, which is
 deliberately narrower (caller-backed only).
 
+## Update 2026-12-22 — evidence-repo callers decompiled first-hand
+
+The evidence-repo APKs (`FRMSWTBLEInstaller` 1.39, `FRMBLEDealerApp` 3.131,
+`QTAP` 2.15) are Xamarin/Mono: their C# logic ships AOT in `libxamarin-app.so`
+and as managed assemblies packed in a Xamarin `XABA` AssemblyStore blob. Those
+assemblies were extracted from the blob and decompiled, so send call-sites and
+response parsers are now read first-hand rather than inferred. The packet framer
+(`Generate`) was re-read in all three apps and matches
+`QtProtocolCodec.generateOriginal`/`parseOriginal` exactly, including that the
+`0xAA` start byte is excluded from the two's-complement checksum.
+
+**Caller + payload now confirmed** (ready to expose or decode; the bytes live in
+the code's `source`-cited actions and decoders, not in this doc):
+
+- **`LEARN_DOORS` (43)** — distinct installer learn steps, each a one-byte
+  selector confirmed at its own button handler (learn wired doors, learn trunk,
+  dome-light-fade confirm, dealer arm/disarm learn). The meaning is the enclosing
+  handler, **not** `EnumQTDoorId` — that door-id enum does not apply here.
+  Closes the Section B `LEARN_DOORS` item.
+- **`SNOW_MODE` (71)** — dealer "snow mode": a set call carrying a duration in
+  hours plus an empty-payload query. Closes the Section B snow-mode item.
+  `ELITE_MODE` (73) was **not** found in these three apps and stays pending.
+- **`VEHICLE_CONTROL` (24) output family** — a one-byte output selector confirmed
+  across six installer "Test &lt;output&gt;" buttons (OEM disarm, horn, immobilizer,
+  park lights, OEM trigger, trunk pop) and the customer trunk-pop button; widens
+  the currently-experimental alarm/immobilizer tests into the full recovered
+  named-output set.
+- **`CHANGE_MODE` (5)**, **`BUMP_TEST` (48)**, **`REMOTE_TEST_MODE` (58)**,
+  **`REMOTE_LEARN` (53)**, **`RESET_TO_DEFAULT` (23)** — each a fixed one-byte or
+  empty payload confirmed at a user-facing control.
+
+**Response layouts now recovered** (decoder candidates):
+
+- **`READ_STATE` (33)** — the dealer parses a 23-byte variant whose trailing
+  bytes carry a little-endian GPS position (scaled latitude/longitude) alongside
+  the door/ignition/armed bit flags. Backing for a "vehicle position" surface.
+- **`CHECK_CAN_ERRORS` (42)** — four independent bus-health flag bytes (bus-off,
+  RX-passive, TX-passive, transmit-error).
+- **`CAN_READ_FLAG` (19)** — a single flag byte.
+- **`READ_REMOTES` (57)** — eight fixed-size 5-byte remote records.
+- **`VEHICLE_EVENT` (13)** — an unsolicited push: byte 0 is an `EnumQTInputs`
+  event source (ignition, doors, arm/disarm, bump, valet, …), with an
+  event-specific second byte (e.g. ignition on/off).
+
+**Confirmed, deliberately still out of scope:** **`SET_SECURE_KEY` (78)** sends
+the unit's stored encryption key (Base64-decoded) right after `AuthSuccess` when
+encrypted mode is off — key material; it stays out of the guided surface and the
+console, as Section C already holds. `WRITE_VIOLATION_INHIBIT` (41, a per-door
+inhibit bitmask) and `WRITE_VIN` (36, a UTF-8 VIN string) now have confirmed
+payload shapes but remain Section C writes — exposable only as a separately
+reviewed, confirm-gated decision.
+
+**Still no caller found** in these three apps (stay pending, not exposed):
+`ELITE_MODE` (73), `SET_TILT_SENSITIVITY` (49), `SET_MOVEMENT_SENSITIVITY` (76),
+`GET_MOVEMENT_SENSITIVITY` (77), `SECURE_ARM` (68), `SECURE_DISARM` (69),
+`DOOR_CHANGE` (51), `READ_GPIO` (9), `READ_MODE_HISTORY` (70).
+
 ## The gap
 
 Commands that are classified in `QtCommandProfile` and, per the per-app
@@ -48,6 +108,10 @@ Commands that are classified in `QtCommandProfile` and, per the per-app
 exposed as guided operations. Grouped by what is still needed. None is a code
 defect — each is an intentional omission pending evidence, recorded here so the
 decision is visible rather than forgotten.
+
+> Several items below are now caller-confirmed — see the **2026-12-22 update**
+> above. `LEARN_DOORS` and `SNOW_MODE` are closed; the rest stay pending because
+> no caller was found in the three decompiled apps.
 
 ### A. Safe reads — low risk, likely empty payload, strong candidates
 
@@ -100,7 +164,10 @@ decision, not parity work:
 `READ_VIOLATIONS`, `READ_VIOLATION_INHIBIT`, `READ_FIRMWARE_VERSION`,
 `READ_VEHICLE_BATTERY_VOLTAGE`). Other exposed reads (`READ_SERIAL`,
 `READ_RESET_CAUSE`, `READ_IO_PROTECTION`, `GET_TILT_SENSITIVITY`, the CAN reads,
-`GMLAN_TIMING_READ`) are shown raw. The M5Stick firmware now mirrors **7 of the 9**
+`GMLAN_TIMING_READ`) are shown raw. The 2026-12-22 update recovers response
+layouts for `READ_STATE`'s GPS-bearing 23-byte variant and for `CHECK_CAN_ERRORS`,
+`CAN_READ_FLAG`, `READ_REMOTES`, and the unsolicited `VEHICLE_EVENT` push, so
+those can now be decoded to fields rather than shown raw. The M5Stick firmware now mirrors **7 of the 9**
 (`decodeModeResponse`/`State`/`Battery`/`Firmware`/`Violations`, plus
 `decodeViolationInhibit` and `decodeSettings`, added for the firmware's
 `READ_VIOLATION_INHIBIT` (opcode 40) and `READ_ALL_SETTINGS` (opcode 1) reads).
