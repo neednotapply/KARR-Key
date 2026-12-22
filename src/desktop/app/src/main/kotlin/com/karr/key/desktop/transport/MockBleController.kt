@@ -168,6 +168,33 @@ class MockBleController(
         scope.cancel()
     }
 
+    /**
+     * Test-only hook: forces an immediate [BleSessionState.Error], as if the in-flight connect
+     * attempt failed before reaching Ready. There is no simulated failure path through [connect]
+     * itself (the mock always succeeds), so tests that need to exercise the sweep's `Error` branch
+     * drive it directly via this method instead.
+     */
+    internal fun emitErrorForTest(message: String) {
+        connectJob?.cancel()
+        connectJob = null
+        _state.value = BleSessionState.Error(message)
+    }
+
+    /**
+     * Test-only hook: forces an immediate [BleSessionState.PatchedUnitDetected], as if the unit
+     * refused the legacy handshake. Mirrors [emitErrorForTest] — the mock has no real patched-unit
+     * signature to trigger this organically.
+     */
+    internal fun emitPatchedUnitDetectedForTest(address: String, name: String? = MOCK_NAME) {
+        connectJob?.cancel()
+        connectJob = null
+        _state.value = BleSessionState.PatchedUnitDetected(
+            address = address,
+            name = name,
+            evidence = "forced for test",
+        )
+    }
+
     private companion object {
         const val MOCK_ADDRESS = "AA:BB:CC:DD:EE:01"
         const val MOCK_NAME = "DR 1A2B3C4"

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
+import com.karr.key.core.KarrTrace
 import com.karr.key.core.ResearchAccess
 import com.karr.key.core.Session
 import com.karr.key.data.KeyRepository
@@ -122,6 +123,11 @@ fun KarrDesktopApp(
     val operationsListState = rememberLazyListState()
 
     val vulnerabilityBadges = remember { mutableStateMapOf<String, KarrVulnerabilityStatus>() }
+    // Dedup guards for the status-recorder effect below, matching Android's KarrKeyApp.kt: without
+    // them, a Ready re-emission (per READ_MODE heartbeat, far more frequent once the hands-free
+    // sweep is active) would unconditionally rewrite the profile store on every emission.
+    val lastVulnerability = remember { mutableMapOf<String, KarrVulnerabilityStatus>() }
+    val lastModelWrite = remember { mutableMapOf<String, Int?>() }
     LaunchedEffect(deviceProfileStore) {
         withContext(Dispatchers.IO) { deviceProfileStore.all() }.forEach { (address, profile) ->
             if (profile.vulnerability != KarrVulnerabilityStatus.UNKNOWN) {
@@ -143,6 +149,9 @@ fun KarrDesktopApp(
                         vulnerabilityBadges[key] != vulnerability
                     ) {
                         vulnerabilityBadges[key] = vulnerability
+                    }
+                    if (lastVulnerability[key] != vulnerability) {
+                        lastVulnerability[key] = vulnerability
                         withContext(Dispatchers.IO) {
                             deviceProfileStore.record(current.address, null, vulnerability)
                         }
@@ -151,16 +160,83 @@ fun KarrDesktopApp(
                 is BleSessionState.Ready -> {
                     val key = current.address.uppercase()
                     vulnerabilityBadges[key] = KarrVulnerabilityStatus.VULNERABLE
-                    withContext(Dispatchers.IO) {
-                        deviceProfileStore.record(
-                            current.address,
-                            current.unitModel?.code,
-                            KarrVulnerabilityStatus.VULNERABLE,
-                        )
+                    val modelCode = current.unitModel?.code
+                    if (lastModelWrite[key] != modelCode) {
+                        lastModelWrite[key] = modelCode
+                        withContext(Dispatchers.IO) {
+                            deviceProfileStore.record(
+                                current.address,
+                                modelCode,
+                                KarrVulnerabilityStatus.VULNERABLE,
+                            )
+                        }
+                    }
+                }
+                is BleSessionState.PatchedUnitDetected -> {
+                    // The unit refused the legacy handshake (no REQUEST_AUTH before it dropped the
+                    // link): patched against this technique. Record it so the map and the Device-list
+                    // badge label it, and it survives out of range as a stored profile.
+                    val key = current.address.uppercase()
+                    if (vulnerabilityBadges[key] != KarrVulnerabilityStatus.PATCHED) {
+                        vulnerabilityBadges[key] = KarrVulnerabilityStatus.PATCHED
+                    }
+                    if (lastVulnerability[key] != KarrVulnerabilityStatus.PATCHED) {
+                        lastVulnerability[key] = KarrVulnerabilityStatus.PATCHED
+                        withContext(Dispatchers.IO) {
+                            deviceProfileStore.record(
+                                current.address,
+                                null,
+                                KarrVulnerabilityStatus.PATCHED,
+                            )
+                        }
                     }
                 }
                 else -> Unit
             }
+        }
+    }
+
+    // Lives here rather than on the Device screen so it keeps sweeping regardless of which tab is
+    // currently visible, instead of being cancelled the moment the user navigates away — matching
+    // Android. The decision/drive logic itself lives in DesktopAutoConnectSweep so it is unit
+    // testable; these two effects just collect the relevant flows and delegate to it.
+    val autoConnectSweep = remember(controller, session, deviceReadStore, mapHistoryStore, snackbar, scope) {
+        DesktopAutoConnectSweep(
+            controller = controller,
+            session = session,
+            deviceReadStore = deviceReadStore,
+            mapHistoryStore = mapHistoryStore,
+            vulnerabilityBadges = vulnerabilityBadges,
+            snackbar = snackbar,
+            scope = scope,
+        )
+    }
+
+    LaunchedEffect(autoConnectReadEnabled, controller) {
+        if (!autoConnectReadEnabled) return@LaunchedEffect
+        controller.scanObservations.collect { observation ->
+            autoConnectSweep.onScanObservation(observation)
+        }
+    }
+
+    LaunchedEffect(autoConnectReadEnabled, autoConnectSendOperationId, controller) {
+        if (!autoConnectReadEnabled) return@LaunchedEffect
+        // Resolve against the auto-connect list so only valid, non-experimental operations are ever
+        // auto-sent; fall back to READ_STATE if the stored id is missing or no longer offered.
+        val operation = RecoveredWorkflowCatalog.autoConnectOperations
+            .firstOrNull { it.id == autoConnectSendOperationId }
+            ?: RecoveredWorkflowCatalog.operationById("read-state")
+        if (operation == null) {
+            KarrTrace.warn(KarrTrace.SWEEP, "auto-connect operation unavailable; sweep cannot send")
+            return@LaunchedEffect
+        }
+        // This effect restarts whenever the auto-connect operation/toggle changes, independently of
+        // autoConnectSweep's own lifetime (that `remember` isn't keyed on them) — reset the
+        // connection-tracking fields so a restart mid-onReady doesn't strand the sweep connected
+        // with a stale handledCurrentReady/pendingAddress. The cooldown/GPS maps are untouched.
+        autoConnectSweep.resetConnectionTracking()
+        controller.state.collect { current ->
+            autoConnectSweep.onSessionState(current, operation)
         }
     }
 
