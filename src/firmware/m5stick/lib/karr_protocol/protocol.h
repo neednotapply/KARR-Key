@@ -22,6 +22,7 @@ namespace karr {
 // Subset of QtCommand.kt's ~70 entries: PLAN.md section 8's v1 command catalog
 // (READ_STATE, READ_MODE, READ_FIRMWARE_VERSION,
 // READ_VEHICLE_BATTERY_VOLTAGE, READ_VIN, READ_SERIAL, READ_VIOLATIONS,
+// READ_VIOLATION_INHIBIT,
 // LOCK_DOORS, UNLOCK_DOORS) plus the auth-handshake commands (REQUEST_AUTH,
 // READ_MODE, PROVIDE_AUTH, AUTH_SUCCESS, AUTH_FAILED). ACK_OK/ACK_ERROR/NONE
 // are kept too since they're used by the framing known-answer vectors and are
@@ -42,6 +43,7 @@ enum class QtCommand : uint8_t {
   ReadMode = 34,
   ReadVin = 35,
   ReadSerial = 39,
+  ReadViolationInhibit = 40,
   ReadVehicleBatteryVoltage = 44,
   AlarmTrigger = 75,
   None = 254,

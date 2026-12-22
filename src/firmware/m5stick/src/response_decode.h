@@ -4,7 +4,8 @@
 // Human-readable decode of KARR read-response payloads.
 //
 // Port of QtResponseDecoder.kt (decodeMode / decodeState / decodeBattery /
-// decodeFirmware / decodeViolations) and the type-byte -> name map of
+// decodeFirmware / decodeViolations /
+// decodeViolationInhibit) and the type-byte -> name map of
 // KarrUnitModel.kt. Each function returns display lines in the same order as
 // the Kotlin decoder; a payload too short to decode yields a single
 // "Unable to decode: ..." line.
@@ -28,6 +29,10 @@ std::vector<std::string> decodeStateResponse(const std::vector<uint8_t>& payload
 std::vector<std::string> decodeBatteryResponse(const std::vector<uint8_t>& payload);
 std::vector<std::string> decodeFirmwareResponse(const std::vector<uint8_t>& payload);
 std::vector<std::string> decodeViolationsResponse(const std::vector<uint8_t>& payload);
+// hasUnitModel/unitModel are the auth handshake's raw type byte: QT6 CAN
+// reports the door inhibit on a different bit than every other unit.
+std::vector<std::string> decodeViolationInhibitResponse(const std::vector<uint8_t>& payload,
+                                                        bool hasUnitModel, uint8_t unitModel);
 
 }  // namespace karr
 

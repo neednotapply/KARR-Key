@@ -11,6 +11,7 @@ using karr::decodeBatteryResponse;
 using karr::decodeFirmwareResponse;
 using karr::decodeModeResponse;
 using karr::decodeStateResponse;
+using karr::decodeViolationInhibitResponse;
 using karr::decodeViolationsResponse;
 
 void setUp(void) {}
@@ -155,6 +156,44 @@ void test_violations_empty_slot_skipped_and_future(void) {
                "Partial history: 2 of 12 slots returned."});
 }
 
+void test_violation_inhibit_too_short(void) {
+  assertLines(decodeViolationInhibitResponse({0x01}, false, 0),
+              {"Unable to decode: expected a two-byte inhibit mask; received 1 payload bytes."});
+}
+
+void test_violation_inhibit_empty_mask(void) {
+  assertLines(decodeViolationInhibitResponse({0x00, 0x00}, true, 4),
+              {"Inhibited triggers: None"});
+}
+
+void test_violation_inhibit_known_mask(void) {
+  // 0x0105: bits 0, 2, 8.
+  assertLines(decodeViolationInhibitResponse({0x05, 0x01}, true, 4),
+              {"Inhibited triggers: Shock sensor, Hood, Tilt sensor"});
+  // 0x01EF: every bit mapped for a non-QT6-CAN unit.
+  assertLines(decodeViolationInhibitResponse({0xEF, 0x01}, true, 4),
+              {"Inhibited triggers: Shock sensor, Door input, Hood, Trunk, "
+               "Front passenger door, Rear driver door, Rear passenger door, Tilt sensor"});
+}
+
+void test_violation_inhibit_door_bit_by_model(void) {
+  // 0x0012: bits 1 and 4. QT6 CAN (type nibble 0) maps bit 4, others bit 1;
+  // the other bit of the pair is reported as unmapped.
+  assertLines(decodeViolationInhibitResponse({0x12, 0x00}, true, 0x10),
+              {"Inhibited triggers: Driver door", "Unmapped inhibit flags: 0x0002"});
+  assertLines(decodeViolationInhibitResponse({0x12, 0x00}, true, 4),
+              {"Inhibited triggers: Door input", "Unmapped inhibit flags: 0x0010"});
+  // Unknown model behaves like a non-QT6-CAN unit.
+  assertLines(decodeViolationInhibitResponse({0x12, 0x00}, false, 0),
+              {"Inhibited triggers: Door input", "Unmapped inhibit flags: 0x0010"});
+}
+
+void test_violation_inhibit_unmapped_and_extra_bytes(void) {
+  assertLines(decodeViolationInhibitResponse({0x00, 0xAA, 0x00}, false, 0),
+              {"Inhibited triggers: None", "Unmapped inhibit flags: 0xAA00",
+               "1 additional payload bytes were not mapped."});
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
@@ -176,5 +215,10 @@ int main(int argc, char** argv) {
   RUN_TEST(test_violations_empty_history);
   RUN_TEST(test_violations_one_event);
   RUN_TEST(test_violations_empty_slot_skipped_and_future);
+  RUN_TEST(test_violation_inhibit_too_short);
+  RUN_TEST(test_violation_inhibit_empty_mask);
+  RUN_TEST(test_violation_inhibit_known_mask);
+  RUN_TEST(test_violation_inhibit_door_bit_by_model);
+  RUN_TEST(test_violation_inhibit_unmapped_and_extra_bytes);
   return UNITY_END();
 }

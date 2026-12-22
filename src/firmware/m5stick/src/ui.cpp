@@ -131,14 +131,13 @@ std::string g_ackMessage;
 uint32_t g_ackUntilMs = 0;
 
 // Set by handleSelect() on a successful karr::ConnectStatus::Authenticated
-// result; displayed by drawCommandMenu()'s header line. Stage 4 also kept
-// g_readyHasModel/g_readyModel (the unit's model byte, if present) for its
-// Ready screen's second line -- dropped here, not carried forward: the
-// command menu doesn't show it (see drawCommandMenu()'s doc comment on
-// why that row was reclaimed for the menu itself), and this stage's UI
-// never acts on the model byte either, so there was nothing left for
-// those two fields to do.
+// result; g_readyMode is displayed by drawCommandMenu()'s header line.
+// g_readyHasModel/g_readyModel (the unit's model byte, if present) are not
+// shown; the violation-inhibit decode needs them (the door bit differs by
+// model).
 karr::KarrDeviceMode g_readyMode = karr::KarrDeviceMode::Unconfigured;
+bool g_readyHasModel = false;
+uint8_t g_readyModel = 0;
 
 // PLAN.md section 8's full v1 command catalog -- ONE flat menu of all
 // EIGHT rows (six reads + two mutating), in the table's own order, per
@@ -234,6 +233,7 @@ const CommandMenuItem kCommandMenu[] = {
     {"Battery", karr::QtCommand::ReadVehicleBatteryVoltage, false, {}, true},
     {"Firmware", karr::QtCommand::ReadFirmwareVersion, false, {}, true},
     {"Violations", karr::QtCommand::ReadViolations, false, {}, true},
+    {"Inhibits", karr::QtCommand::ReadViolationInhibit, false, {}, true},
     {"Lock", karr::QtCommand::LockDoors, true, {0x00}, true},
     {"Unlock", karr::QtCommand::UnlockDoors, true, {0x00}, true},
     {"Trunk", karr::QtCommand::VehicleControl, true, {0x0A}, true},
@@ -342,7 +342,15 @@ bool g_responseIsVin = false;
 // Which read produced the current response, so drawResponse() can show a
 // decoded view (response_decode.h) instead of raw hex. Generic falls back to
 // the text/VIN/hex rendering.
-enum class ResponseKind : uint8_t { Generic, Mode, State, Battery, Firmware, Violations };
+enum class ResponseKind : uint8_t {
+  Generic,
+  Mode,
+  State,
+  Battery,
+  Firmware,
+  Violations,
+  ViolationInhibit,
+};
 ResponseKind g_responseKind = ResponseKind::Generic;
 // First visible display row of the decoded Response view (see
 // responseDecodedRows()); reset to 0 whenever a new Response is shown.
@@ -840,6 +848,9 @@ std::vector<std::string> decodeForKind() {
     case ResponseKind::Battery: return karr::decodeBatteryResponse(g_responsePayload);
     case ResponseKind::Firmware: return karr::decodeFirmwareResponse(g_responsePayload);
     case ResponseKind::Violations: return karr::decodeViolationsResponse(g_responsePayload);
+    case ResponseKind::ViolationInhibit:
+      return karr::decodeViolationInhibitResponse(g_responsePayload, g_readyHasModel,
+                                                  g_readyModel);
     case ResponseKind::Generic: break;
   }
   return {};
@@ -957,6 +968,7 @@ Icon iconForCommand(const CommandMenuItem& item) {
     case karr::QtCommand::ReadFirmwareVersion:
       return Icon::Gear;
     case karr::QtCommand::ReadViolations:
+    case karr::QtCommand::ReadViolationInhibit:
       return Icon::Alarm;
     case karr::QtCommand::LockDoors:
       return Icon::Lock;
@@ -1470,6 +1482,8 @@ void handleSelect() {
   switch (result.status) {
     case karr::ConnectStatus::Authenticated:
       g_readyMode = result.unitMode;
+      g_readyHasModel = result.hasUnitModel;
+      g_readyModel = result.unitModel;
       g_state = ScreenState::CommandMenu;
       // Start every fresh session at the top of the menu, rather than
       // carrying over whatever index a PREVIOUS session happened to leave
@@ -1809,6 +1823,9 @@ void handleSendCommand() {
         break;
       case karr::QtCommand::ReadFirmwareVersion: g_responseKind = ResponseKind::Firmware; break;
       case karr::QtCommand::ReadViolations: g_responseKind = ResponseKind::Violations; break;
+      case karr::QtCommand::ReadViolationInhibit:
+        g_responseKind = ResponseKind::ViolationInhibit;
+        break;
       default: g_responseKind = ResponseKind::Generic; break;
     }
     g_responseScroll = 0;

@@ -135,6 +135,17 @@ std::string formatElapsed(uint32_t totalSeconds) {
   return buf;
 }
 
+// Violation inhibit mask (QtResponseDecoder.decodeViolationInhibit): a
+// little-endian 16-bit mask. The door entry depends on the unit model.
+constexpr size_t kViolationInhibitBytes = 2;
+constexpr uint8_t kUnitTypeMask = 0x0F;
+constexpr uint8_t kUnitTypeQt6Can = 0;
+
+struct InhibitFlag {
+  unsigned bit;
+  const char* label;
+};
+
 }  // namespace
 
 std::vector<std::string> decodeModeResponse(const std::vector<uint8_t>& payload) {
@@ -254,6 +265,53 @@ std::vector<std::string> decodeViolationsResponse(const std::vector<uint8_t>& pa
   if (availableSlots < kMaxViolationSlots) {
     lines.push_back("Partial history: " + std::to_string(availableSlots) + " of " +
                     std::to_string(kMaxViolationSlots) + " slots returned.");
+  }
+  return lines;
+}
+
+std::vector<std::string> decodeViolationInhibitResponse(const std::vector<uint8_t>& payload,
+                                                        bool hasUnitModel, uint8_t unitModel) {
+  if (payload.size() < kViolationInhibitBytes) {
+    return {"Unable to decode: expected a two-byte inhibit mask; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  const unsigned mask =
+      static_cast<unsigned>(payload[0]) | (static_cast<unsigned>(payload[1]) << 8);
+  const bool qt6Can = hasUnitModel && (unitModel & kUnitTypeMask) == kUnitTypeQt6Can;
+  const InhibitFlag flags[] = {
+      {0, "Shock sensor"},
+      qt6Can ? InhibitFlag{4, "Driver door"} : InhibitFlag{1, "Door input"},
+      {2, "Hood"},
+      {3, "Trunk"},
+      {5, "Front passenger door"},
+      {6, "Rear driver door"},
+      {7, "Rear passenger door"},
+      {8, "Tilt sensor"},
+  };
+
+  std::string inhibited;
+  unsigned knownMask = 0;
+  for (const InhibitFlag& flag : flags) {
+    knownMask |= 1u << flag.bit;
+    if (mask & (1u << flag.bit)) {
+      if (!inhibited.empty()) {
+        inhibited += ", ";
+      }
+      inhibited += flag.label;
+    }
+  }
+
+  std::vector<std::string> lines;
+  lines.push_back("Inhibited triggers: " + (inhibited.empty() ? std::string("None") : inhibited));
+  const unsigned unmapped = mask & ~knownMask & 0xFFFFu;
+  if (unmapped != 0) {
+    char buf[40];
+    snprintf(buf, sizeof(buf), "Unmapped inhibit flags: 0x%04X", unmapped);
+    lines.push_back(buf);
+  }
+  if (payload.size() > kViolationInhibitBytes) {
+    lines.push_back(std::to_string(payload.size() - kViolationInhibitBytes) +
+                    " additional payload bytes were not mapped.");
   }
   return lines;
 }
