@@ -180,3 +180,86 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "${KARR_RELEASE_KEYSTORE:-${RUNNER_TEMP}/karr-key-release.p12}"
+
+  # Build the Compose Desktop installers on each target OS and attach them to the
+  # release created above. jpackage only emits native installers for its own OS,
+  # so this is a matrix: windows-latest -> MSI, ubuntu-latest -> Deb + Rpm. These
+  # hosts are unsigned research builds (unlike the signed Android APK); they are
+  # added as extra assets and never gate the APK release.
+  desktop:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            binaries: msi
+          - os: ubuntu-latest
+            binaries: deb rpm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.ref }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot rpm
+
+      - name: Package the desktop installers
+        working-directory: src
+        shell: bash
+        run: >-
+          ./gradlew --no-daemon
+          -PkarrDesktopVersion="${GITHUB_REF_NAME#v}"
+          :desktop:app:packageDistributionForCurrentOS
+
+      - name: Collect and attach installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${GITHUB_REF_NAME#v}"
+          out="${RUNNER_TEMP}/desktop-assets"
+          mkdir -p "${out}"
+          bindir="src/desktop/app/build/compose/binaries/main"
+
+          # Rename each built installer to a stable, descriptive asset name that
+          # carries the released version and the platform, then upload it to the
+          # existing release. jpackage names Linux packages for the arch already.
+          for fmt in ${{ matrix.binaries }}; do
+            for file in "${bindir}/${fmt}"/*."${fmt}"; do
+              [ -e "${file}" ] || { echo "No ${fmt} produced in ${bindir}/${fmt}" >&2; exit 1; }
+              case "${fmt}" in
+                msi) asset="KARR-Key-${version}-windows-x64.msi" ;;
+                deb) asset="KARR-Key-${version}-linux-amd64.deb" ;;
+                rpm) asset="KARR-Key-${version}-linux-x86_64.rpm" ;;
+                *)   asset="$(basename "${file}")" ;;
+              esac
+              cp "${file}" "${out}/${asset}"
+              echo "Prepared ${asset}"
+            done
+          done
+
+          # --clobber so a re-run of the job replaces rather than errors on an
+          # asset that is already attached.
+          gh release upload "${GITHUB_REF_NAME}" "${out}"/* --clobber

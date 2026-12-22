@@ -49,9 +49,20 @@ compose.desktop {
     application {
         mainClass = "com.karr.key.desktop.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            // Windows installers (Msi/Exe) and mainline-Linux packages (Deb for
+            // Debian/Ubuntu, Rpm for Fedora/RHEL). jpackage only emits the
+            // formats matching the build host's OS, so the actual artifacts come
+            // from the matching CI job (Windows runner -> Msi/Exe, Linux runner
+            // -> Deb/Rpm); listing all four here is harmless on any one host.
+            // macOS (Dmg/Pkg) is intentionally omitted until a macOS build host
+            // exists to produce and sign it.
+            targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Rpm)
             packageName = "KARR Key"
-            packageVersion = "1.0.7"
+            // Release CI passes -PkarrDesktopVersion=<tag> so installers carry the
+            // released version; local/dev builds use the default below.
+            packageVersion = (findProperty("karrDesktopVersion") as String?)
+                ?.takeIf { it.isNotBlank() }
+                ?: "1.0.7"
             description = "KARR Key desktop research host"
             vendor = "KARR Key"
             // Bundles app-resources/common/* (the bleak BLE helper) into the app
@@ -60,6 +71,23 @@ compose.desktop {
             windows {
                 iconFile.set(project.file("icon.ico"))
                 menuGroup = "KARR Key"
+                shortcut = true
+            }
+            linux {
+                // Linux package names must be lowercase with no spaces; the UI
+                // name stays "KARR Key" via the .desktop entry's menuGroup.
+                packageName = "karr-key"
+                iconFile.set(project.file("src/main/composeResources/drawable/app_icon.png"))
+                menuGroup = "KARR Key"
+                appCategory = "Utility"
+                // Debian requires a maintainer and RPM a license field. The
+                // project ships no OSI license, so the RPM is marked proprietary
+                // (default all-rights-reserved) rather than claiming an open one.
+                // debMaintainer is the email only — Compose prepends `vendor`, so
+                // the control file reads "KARR Key <noreply@…>" (a non-personal
+                // project address), not a doubled name.
+                debMaintainer = "noreply@users.noreply.github.com"
+                rpmLicenseType = "Proprietary"
                 shortcut = true
             }
         }

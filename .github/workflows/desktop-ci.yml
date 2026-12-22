@@ -1,9 +1,11 @@
 name: Desktop CI
 
-# Builds, tests, and packages the Compose Desktop host. Runs on Windows because
-# the release artifact is a Windows installer (jpackage MSI/EXE needs the target
-# OS). Kept separate from android-ci.yml so a desktop/Windows/WiX hiccup never
-# blocks the Android build.
+# Builds, tests, and packages the Compose Desktop host on each target OS.
+# jpackage only emits native installers for the OS it runs on, so this is a
+# matrix: windows-latest produces the MSI/EXE (WiX is preinstalled) and
+# ubuntu-latest produces the Deb/Rpm (after installing fakeroot + rpm). Kept
+# separate from android-ci.yml so a desktop packaging hiccup never blocks the
+# Android build.
 
 on:
   push:
@@ -40,7 +42,24 @@ concurrency:
 
 jobs:
   desktop:
-    runs-on: windows-latest
+    strategy:
+      # Build every OS even if one fails, so a Linux-only packaging issue still
+      # lets the Windows installer build (and vice versa).
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows
+            # MSI only — the EXE is a second ~60 MB copy of the same app image.
+            artifact_path: src/desktop/app/build/compose/binaries/main/msi/*.msi
+          - os: ubuntu-latest
+            label: linux
+            # Deb and Rpm are distinct distro packages, not duplicates, so keep
+            # both.
+            artifact_path: |
+              src/desktop/app/build/compose/binaries/main/deb/*.deb
+              src/desktop/app/build/compose/binaries/main/rpm/*.rpm
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
 
     steps:
@@ -58,12 +77,18 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      # jpackage's Deb target needs fakeroot and its Rpm target needs rpmbuild;
+      # fakeroot is preinstalled on ubuntu-latest but rpm is not.
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot rpm
+
       # The desktop module depends only on shared/*, but the Gradle build also
-      # configures the android/* modules, so the Windows runner's preinstalled
-      # Android SDK is relied on the same way android-ci.yml relies on it.
-      # packageDistributionForCurrentOS builds the MSI + EXE via jpackage (WiX is
-      # preinstalled on windows-latest); :desktop:app:test covers the desktop
-      # logic (transport handshake, persistence, map estimation/overlay).
+      # configures the android/* modules, so each runner's preinstalled Android
+      # SDK is relied on the same way android-ci.yml relies on it.
+      # packageDistributionForCurrentOS builds whichever formats match the host
+      # OS (MSI+EXE on Windows, Deb+Rpm on Linux); :desktop:app:test covers the
+      # desktop logic (transport handshake, persistence, map estimation/overlay).
       - name: Test and package the desktop app
         working-directory: src
         shell: bash
@@ -74,16 +99,14 @@ jobs:
       - name: Upload desktop installer
         # The packaging step above is the gate; this upload is best-effort. Only
         # on main pushes (PRs don't need a stored installer), and never fails the
-        # build when the artifact-storage quota is full. MSI only — the EXE is a
-        # second ~60 MB copy of the same app image, so uploading both wastes the
-        # quota.
+        # build when the artifact-storage quota is full.
         if: github.event_name == 'push'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: KARR-Key-desktop-${{ github.sha }}
-          path: src/desktop/app/build/compose/binaries/main/msi/*.msi
+          name: KARR-Key-desktop-${{ matrix.label }}-${{ github.sha }}
+          path: ${{ matrix.artifact_path }}
           if-no-files-found: error
           retention-days: 7
-          # An MSI is already compressed; recompressing wastes time.
+          # The installers are already compressed; recompressing wastes time.
           compression-level: 0
