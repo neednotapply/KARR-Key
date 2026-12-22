@@ -6,10 +6,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * Covers the Android `org.json` wrapper ([parseResearchKeyFile]); the normalization, hex decoding,
+ * and validation themselves are covered by the shared `ResearchKeyFileTest` in `shared/protocol`.
+ */
 class ResearchKeyFileTest {
     @Test
     fun parsesKeyDeliveryFile() {
-        val file = ResearchKeyFile.parse(
+        val file = parseResearchKeyFile(
             """{"Customer_Key": "00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff",
                 "Dealer_Key": "ff ee dd cc bb aa 99 88 77 66 55 44 33 22 11 00"}""",
         ).getOrThrow()
@@ -21,7 +25,7 @@ class ResearchKeyFileTest {
 
     @Test
     fun acceptsOneKeyAndLooseKeyNames() {
-        val dealerOnly = ResearchKeyFile.parse(
+        val dealerOnly = parseResearchKeyFile(
             """{"dealer_key": "ff ee dd cc bb aa 99 88 77 66 55 44 33 22 11 00"}""",
         ).getOrThrow()
         assertNull(dealerOnly.customer)
@@ -29,10 +33,18 @@ class ResearchKeyFileTest {
     }
 
     @Test
+    fun stripsLeadingByteOrderMark() {
+        val file = parseResearchKeyFile(
+            "\uFEFF{\"Customer_Key\": \"00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff\"}",
+        ).getOrThrow()
+        assertNotNull(file.customer)
+    }
+
+    @Test
     fun rejectsBadInput() {
-        assertTrue(ResearchKeyFile.parse("not json").isFailure)
-        assertTrue(ResearchKeyFile.parse("{}").isFailure)
-        assertTrue(ResearchKeyFile.parse("""{"Customer_Key": "00 11"}""").isFailure)
-        assertTrue(ResearchKeyFile.parse("""{"Customer_Key": 5}""").isFailure)
+        assertTrue(parseResearchKeyFile("not json").isFailure)
+        assertTrue(parseResearchKeyFile("{}").isFailure)
+        assertTrue(parseResearchKeyFile("""{"Customer_Key": "00 11"}""").isFailure)
+        assertTrue(parseResearchKeyFile("""{"Customer_Key": 5}""").isFailure)
     }
 }

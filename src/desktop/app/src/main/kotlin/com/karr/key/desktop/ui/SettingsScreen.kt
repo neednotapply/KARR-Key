@@ -67,6 +67,7 @@ internal fun SettingsScreen(
     onProvisioningChanged: () -> Unit,
     requestMapHistoryExport: (((Result<Int>) -> Unit) -> Unit),
     requestMapHistoryImport: (((Result<MapHistoryImportSummary>) -> Unit) -> Unit),
+    requestKeyFileImport: (((Result<String>) -> Unit) -> Unit),
     snackbar: SnackbarHostState,
     modifier: Modifier = Modifier,
 ) {
@@ -74,6 +75,7 @@ internal fun SettingsScreen(
     val state by controller.state.collectAsState()
 
     var historyCount by remember { mutableStateOf<Int?>(null) }
+    var pasteKeyFileOpen by remember { mutableStateOf(false) }
 
     // Credential text intentionally uses remember, never rememberSaveable.
     var customerKeyInput by remember { mutableStateOf("") }
@@ -125,6 +127,55 @@ internal fun SettingsScreen(
                     failure.message ?: "The key could not be stored.",
                 )
             }
+        }
+    }
+
+    // Mirrors the Android key-file import: parse the delivery JSON with the shared core, provision
+    // whichever of Customer/Dealer it carries, then wipe the key material. The file's text is never
+    // retained — only the encrypted keys are stored.
+    fun importKeyFile(content: String) {
+        val file = parseResearchKeyFile(content).getOrElse { failure ->
+            scope.launch {
+                snackbar.showSnackbar(failure.message ?: "The key file is invalid.")
+            }
+            return
+        }
+        val imported = mutableListOf<String>()
+        var failureMessage: String? = null
+        try {
+            file.customer?.let { key ->
+                deviceKeys.provision(DeviceKeyPurpose.CUSTOMER, key)
+                    .onSuccess {
+                        customerKeyInput = ""
+                        customerSaveAttempted = false
+                        customerKeyProvisioned = true
+                        imported += "Customer"
+                    }
+                    .onFailure { failureMessage = it.message }
+            }
+            file.dealer?.let { key ->
+                deviceKeys.provision(DeviceKeyPurpose.DEALER, key)
+                    .onSuccess {
+                        dealerKeyInput = ""
+                        dealerSaveAttempted = false
+                        dealerKeyProvisioned = true
+                        imported += "Dealer"
+                    }
+                    .onFailure { failureMessage = it.message }
+            }
+        } finally {
+            file.wipe()
+        }
+        if (imported.isNotEmpty()) onProvisioningChanged()
+        scope.launch {
+            snackbar.showSnackbar(
+                when {
+                    imported.isEmpty() -> failureMessage ?: "The key could not be stored."
+                    failureMessage != null ->
+                        "Imported ${imported.joinToString(" and ")} key; the other could not be stored."
+                    else -> "${imported.joinToString(" and ")} key encrypted locally."
+                },
+            )
         }
     }
 
@@ -184,6 +235,16 @@ internal fun SettingsScreen(
                 TextButton(onClick = { pendingClear = null }) {
                     Text("Cancel")
                 }
+            },
+        )
+    }
+
+    if (pasteKeyFileOpen) {
+        PasteKeyFileDialog(
+            onDismiss = { pasteKeyFileOpen = false },
+            onImport = { text ->
+                pasteKeyFileOpen = false
+                importKeyFile(text)
             },
         )
     }
@@ -289,6 +350,19 @@ internal fun SettingsScreen(
                 },
                 onClearCustomer = { pendingClear = DeviceKeyPurpose.CUSTOMER },
                 onClearDealer = { pendingClear = DeviceKeyPurpose.DEALER },
+                onChooseKeyFile = {
+                    requestKeyFileImport { result ->
+                        result.onSuccess { importKeyFile(it) }
+                            .onFailure { failure ->
+                                scope.launch {
+                                    snackbar.showSnackbar(
+                                        failure.message ?: "The key file could not be read.",
+                                    )
+                                }
+                            }
+                    }
+                },
+                onPasteKeyFile = { pasteKeyFileOpen = true },
                 modifier = sectionModifier,
             )
             SettingsSection.MAP -> MapSettingsSection(
@@ -501,6 +575,52 @@ private fun MapHistoryImportSummary.toSnackbarMessage(): String {
     return "Imported: ${parts.joinToString(", ")}."
 }
 
+/**
+ * A dialog for pasting a key-delivery JSON document directly (the desktop counterpart of dropping
+ * the file in). The pasted text is held only for the dialog's lifetime — it is cleared when the
+ * dialog closes and never hoisted into the screen's own state.
+ */
+@Composable
+private fun PasteKeyFileDialog(
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Paste key file") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Paste the JSON delivered with your keys, for example " +
+                        "{\"Customer_Key\": \"…\", \"Dealer_Key\": \"…\"}.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Key file JSON") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onImport(text) },
+                enabled = text.isNotBlank(),
+            ) {
+                Text("Import")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
 @Composable
 private fun AccessKeysSection(
     customerInput: String,
@@ -515,6 +635,8 @@ private fun AccessKeysSection(
     onSaveDealer: () -> Unit,
     onClearCustomer: () -> Unit,
     onClearDealer: () -> Unit,
+    onChooseKeyFile: () -> Unit,
+    onPasteKeyFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val customerValid = customerInput.isBlank() ||
@@ -532,6 +654,26 @@ private fun AccessKeysSection(
             bottom = 32.dp,
         ),
     ) {
+        item {
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Import from JSON", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Load a key file containing Customer_Key and/or Dealer_Key as 16-byte " +
+                            "hex strings. Keys are encrypted locally and the file is not retained.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = onChooseKeyFile) { Text("Choose key file") }
+                        OutlinedButton(onClick = onPasteKeyFile) { Text("Paste key file") }
+                    }
+                }
+            }
+        }
         item {
             KeyProvisioningCard(
                 title = "Customer",

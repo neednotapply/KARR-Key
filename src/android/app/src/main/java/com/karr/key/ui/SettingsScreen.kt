@@ -130,7 +130,7 @@ internal fun SettingsScreen(
     }
 
     fun importKeyFile(content: String) {
-        val file = ResearchKeyFile.parse(content).getOrElse { failure ->
+        val file = parseResearchKeyFile(content).getOrElse { failure ->
             scope.launch {
                 snackbar.showSnackbar(failure.message ?: "The key file is invalid.")
             }
@@ -166,8 +166,7 @@ internal fun SettingsScreen(
         scope.launch {
             snackbar.showSnackbar(
                 when {
-                    failureMessage != null && imported.isEmpty() ->
-                        failureMessage ?: "The key could not be stored."
+                    imported.isEmpty() -> failureMessage ?: "The key could not be stored."
                     failureMessage != null ->
                         "Imported ${imported.joinToString(" and ")} key; the other could not be stored."
                     else -> "${imported.joinToString(" and ")} key encrypted locally."

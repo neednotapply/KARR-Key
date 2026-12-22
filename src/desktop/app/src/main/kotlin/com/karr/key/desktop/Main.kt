@@ -94,6 +94,9 @@ fun main() {
                     requestMapHistoryImport = { onResult ->
                         importMapHistory(mapHistoryStore, deviceReadStore, deviceProfileStore, onResult)
                     },
+                    requestKeyFileImport = { onResult ->
+                        importResearchKeyFile(onResult)
+                    },
                 )
             }
         }
@@ -209,6 +212,36 @@ private fun importMapHistory(
         )
     }
 }
+
+/**
+ * Opens a research key-delivery file (`{"Customer_Key": ..., "Dealer_Key": ...}`) through a native
+ * file dialog and returns its raw text; the caller parses and provisions it. The file itself is
+ * never copied or retained — only the keys it yields are stored, encrypted, by the provisioning
+ * layer. Reads at most [KEY_FILE_READ_LIMIT] bytes so a stray large selection can't be slurped
+ * whole into memory.
+ */
+private fun importResearchKeyFile(onResult: (Result<String>) -> Unit) {
+    thread(name = "key-file-import") {
+        val dialog = FileDialog(null as Frame?, "Import research key file", FileDialog.LOAD).apply {
+            isVisible = true
+        }
+        val dir = dialog.directory
+        val name = dialog.file
+        if (dir == null || name == null) return@thread
+        onResult(
+            runCatching {
+                val path = Paths.get(dir, name)
+                val size = Files.size(path)
+                require(size <= KEY_FILE_READ_LIMIT) {
+                    "That file is too large to be a key file."
+                }
+                Files.readString(path)
+            },
+        )
+    }
+}
+
+private const val KEY_FILE_READ_LIMIT = 64L * 1024L
 
 /** WiGLE exports are gzip-compressed; detect that from the magic bytes rather than the name. */
 private fun openCsvReader(path: String): BufferedReader {

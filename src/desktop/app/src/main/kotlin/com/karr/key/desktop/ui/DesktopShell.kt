@@ -92,6 +92,7 @@ fun KarrDesktopApp(
     traceLog: TraceLog,
     requestMapHistoryExport: (((Result<Int>) -> Unit) -> Unit),
     requestMapHistoryImport: (((Result<MapHistoryImportSummary>) -> Unit) -> Unit),
+    requestKeyFileImport: (((Result<String>) -> Unit) -> Unit),
 ) {
     var provisioningRevision by remember { mutableIntStateOf(0) }
     val session = remember(repository, deviceKeys, provisioningRevision) {
@@ -288,6 +289,7 @@ fun KarrDesktopApp(
                                 onProvisioningChanged = { provisioningRevision++ },
                                 requestMapHistoryExport = requestMapHistoryExport,
                                 requestMapHistoryImport = requestMapHistoryImport,
+                                requestKeyFileImport = requestKeyFileImport,
                                 snackbar = snackbar,
                                 modifier = Modifier.fillMaxSize(),
                             )
