@@ -501,6 +501,14 @@ private fun CommandConsoleEntryCard(onOpen: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // The console carries destructive commands and applies no role gating, so the
+                // hazard is named at the door rather than only on the rows inside.
+                Text(
+                    "Includes destructive commands — firmware, secure keys, factory reset. Each " +
+                        "is tagged Destructive and confirms before it sends.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }

@@ -355,23 +355,6 @@ private fun DesktopTopBar(
 }
 
 @Composable
-private fun MapPlaceholder() {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Map", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "The desktop map (OpenStreetMap tiles, RSSI estimation, WiGLE import/export) is ported " +
-                "in the next milestone.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
 private fun DesktopDashboard(
     session: Session,
     bleState: BleSessionState,
