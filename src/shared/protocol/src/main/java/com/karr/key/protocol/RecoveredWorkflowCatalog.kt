@@ -106,6 +106,14 @@ data class RecoveredDeviceOperation(
 
     val experimental: Boolean
         get() = bindings.any { binding -> binding.action.experimental }
+
+    /**
+     * Whether a UI must confirm before sending this operation, or before arming an auto-connect
+     * sweep with it: its command is confirmation-gated by the same [QtCommandProfile] the console
+     * uses, or the operation is experimental. Derived, so it cannot drift from the classification.
+     */
+    val requiresSendConfirmation: Boolean
+        get() = command.profile.requiresConfirmation || experimental
 }
 
 /**

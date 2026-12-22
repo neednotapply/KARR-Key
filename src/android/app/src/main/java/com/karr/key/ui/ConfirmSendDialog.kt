@@ -6,6 +6,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtCommandRisk
 import com.karr.key.protocol.RecoveredDeviceAction
 import com.karr.key.protocol.profile
@@ -59,5 +60,47 @@ internal fun ConfirmActionDialog(
             "${profile.layer.label} layer. $detail Send it to the connected unit?",
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+    )
+}
+
+/**
+ * Confirmation for arming an auto-connect sweep whose selected operation
+ * [com.karr.key.protocol.RecoveredDeviceOperation.requiresSendConfirmation]. Unlike a one-shot send,
+ * an armed sweep sends the operation to every confirmed unit it finds, so the wording names that
+ * repeated reach rather than a single connected unit.
+ */
+@Composable
+internal fun ConfirmArmSweepDialog(
+    operationLabel: String,
+    command: QtCommand,
+    payload: List<Int>,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val profile = command.profile
+    val payloadText = if (payload.isEmpty()) {
+        ""
+    } else {
+        payload.joinToString(" ", prefix = " with payload ") { value ->
+            value.toString(16).uppercase().padStart(2, '0')
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Arm auto-connect sweep?") },
+        text = {
+            Text(
+                "While armed, this sends \"$operationLabel\" — a ${profile.risk.label.lowercase()} " +
+                    "command (${command.name}$payloadText) — to every confirmed KARR unit it finds, " +
+                    "then disconnects and scans for the next. It repeats on each unit until you turn " +
+                    "it off.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("sweep-confirm-arm")) {
+                Text("Arm")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

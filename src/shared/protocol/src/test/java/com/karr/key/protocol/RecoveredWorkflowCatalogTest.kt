@@ -539,6 +539,17 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
+    fun autoConnectSweepConfirmsOnlyDestructiveOperationsAtArmTime() {
+        val sweep = RecoveredWorkflowCatalog.autoConnectOperations
+        // Reads and benign state-changes stay one-tap; the arm gate fires only for destructive ops.
+        assertTrue(sweep.filterNot { it.mutating }.none { it.requiresSendConfirmation })
+        assertEquals(
+            setOf("clear-remotes"),
+            sweep.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
+        )
+    }
+
+    @Test
     fun destructiveServiceActionsRequireConfirmationMetadata() {
         val destructiveActions = listOf(
             "dealer.remotes",

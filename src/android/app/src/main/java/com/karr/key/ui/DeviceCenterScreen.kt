@@ -44,6 +44,7 @@ import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.KarrCandidateTier
 import com.karr.key.protocol.KarrVulnerabilityStatus
+import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import kotlinx.coroutines.launch
 
@@ -144,12 +145,12 @@ private fun AutoConnectCard(
     onOperationSelected: (String) -> Unit,
 ) {
     val operations = remember { RecoveredWorkflowCatalog.autoConnectOperations }
-    val selectedLabel = remember(selectedOperationId, operations) {
-        operations.firstOrNull { it.id == selectedOperationId }?.label
-            ?: operations.firstOrNull()?.label
-            ?: "Read unit state"
+    val selectedOperation = remember(selectedOperationId, operations) {
+        operations.firstOrNull { it.id == selectedOperationId } ?: operations.firstOrNull()
     }
+    val selectedLabel = selectedOperation?.label ?: "Read unit state"
     var expanded by remember { mutableStateOf(false) }
+    var pendingArm by remember { mutableStateOf<PendingSweepArm?>(null) }
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -180,7 +181,14 @@ private fun AutoConnectCard(
                 }
                 Switch(
                     checked = enabled,
-                    onCheckedChange = onEnabledChange,
+                    onCheckedChange = { want ->
+                        val operation = selectedOperation
+                        if (want && operation != null && operation.requiresSendConfirmation) {
+                            pendingArm = PendingSweepArm(operation) { onEnabledChange(true) }
+                        } else {
+                            onEnabledChange(want)
+                        }
+                    },
                 )
             }
             Box(Modifier.fillMaxWidth()) {
@@ -201,8 +209,14 @@ private fun AutoConnectCard(
                         DropdownMenuItem(
                             text = { Text(operation.label) },
                             onClick = {
-                                onOperationSelected(operation.id)
                                 expanded = false
+                                if (enabled && operation.requiresSendConfirmation) {
+                                    pendingArm = PendingSweepArm(operation) {
+                                        onOperationSelected(operation.id)
+                                    }
+                                } else {
+                                    onOperationSelected(operation.id)
+                                }
                             },
                             modifier = Modifier.testTag("auto-connect-operation:${operation.id}"),
                         )
@@ -211,7 +225,25 @@ private fun AutoConnectCard(
             }
         }
     }
+
+    pendingArm?.let { arm ->
+        ConfirmArmSweepDialog(
+            operationLabel = arm.operation.label,
+            command = arm.operation.command,
+            payload = arm.operation.payload,
+            onConfirm = {
+                pendingArm = null
+                arm.commit()
+            },
+            onDismiss = { pendingArm = null },
+        )
+    }
 }
+
+private class PendingSweepArm(
+    val operation: RecoveredDeviceOperation,
+    val commit: () -> Unit,
+)
 
 @Composable
 private fun ConnectionSection(
