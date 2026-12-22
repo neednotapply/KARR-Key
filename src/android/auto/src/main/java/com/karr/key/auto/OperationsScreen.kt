@@ -1,7 +1,6 @@
 package com.karr.key.auto
 
 import androidx.car.app.CarContext
-import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
@@ -143,23 +142,11 @@ internal class OperationsScreen(
                 unitModel = unitModel,
                 unitMode = unitMode,
             )
-            CarToast.makeText(carContext, readResultMessage(operation, outcome), CarToast.LENGTH_LONG)
-                .show()
+            // Show the decoded detail on its own screen (also saved to phone read history), rather
+            // than a transient toast that hid everything the read returned.
+            screenManager.push(
+                CarReadResultScreen(carContext, outcome.readResult(operation.label)),
+            )
         }
-    }
-
-    private fun readResultMessage(
-        operation: RecoveredDeviceOperation,
-        outcome: CarOperationOutcome,
-    ): String = when (outcome) {
-        // Reaching ReadCompleted means the unit answered — the read round-trip succeeded. The
-        // decoded payload (if any) is saved to the phone's read history; here we just confirm.
-        is CarOperationOutcome.ReadCompleted ->
-            if (outcome.decoded != null) {
-                "${operation.label}: read successful"
-            } else {
-                "${operation.label}: response received, nothing to decode"
-            }
-        else -> outcome.summary()
     }
 }

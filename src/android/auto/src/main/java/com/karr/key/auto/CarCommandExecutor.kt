@@ -42,6 +42,29 @@ internal fun CarOperationOutcome.summary(): String = when (this) {
     is CarOperationOutcome.Failed -> reason
 }
 
+/** A read's title and body for the car result screen. */
+internal data class CarReadResult(val title: String, val body: String)
+
+/**
+ * The full result of a tapped read, for display on its own car screen rather than a transient
+ * toast: a successful read shows the decoded heading and every decoded line (unit state, battery,
+ * VIN, …) so the detail is actually visible on the head unit, not just saved to phone history. A
+ * block or failure shows its reason under the operation's label. Pure so it is unit-tested.
+ */
+internal fun CarOperationOutcome.readResult(operationLabel: String): CarReadResult = when (this) {
+    is CarOperationOutcome.ReadCompleted ->
+        if (decoded != null && decoded.lines.isNotEmpty()) {
+            CarReadResult(decoded.heading, decoded.lines.joinToString("\n"))
+        } else {
+            CarReadResult(operationLabel, "The unit responded, but there was nothing to decode.")
+        }
+    is CarOperationOutcome.CommandAcknowledged -> CarReadResult(operationLabel, message)
+    is CarOperationOutcome.ModeConfirmed ->
+        CarReadResult(operationLabel, "Unit reports ${targetMode.displayName} mode.")
+    is CarOperationOutcome.Blocked -> CarReadResult(operationLabel, reason)
+    is CarOperationOutcome.Failed -> CarReadResult(operationLabel, reason)
+}
+
 /**
  * Sends a car-visible operation and logs it, built directly on the same platform-free
  * primitives [com.karr.key.ui.DeviceOperationExecutor] uses on the phone
