@@ -89,6 +89,7 @@ internal fun SettingsScreen(
     }
     var pendingClear by remember { mutableStateOf<DeviceKeyPurpose?>(null) }
     var pendingMapHistoryClear by remember { mutableStateOf(false) }
+    var pasteKeyFileOpen by remember { mutableStateOf(false) }
 
     var lastNotification by remember { mutableStateOf<String?>(null) }
     var selfTest by remember { mutableStateOf<String?>(null) }
@@ -190,6 +191,16 @@ internal fun SettingsScreen(
                 is PacketParseResult.Failure -> "${bytes.toHex()} → ${parsed.reason}"
             }
         }
+    }
+
+    if (pasteKeyFileOpen) {
+        PasteKeyFileDialog(
+            onDismiss = { pasteKeyFileOpen = false },
+            onImport = { text ->
+                pasteKeyFileOpen = false
+                importKeyFile(text)
+            },
+        )
     }
 
     pendingClear?.let { purpose ->
@@ -348,6 +359,7 @@ internal fun SettingsScreen(
                             }
                     }
                 },
+                onPasteKeyFile = { pasteKeyFileOpen = true },
                 modifier = sectionModifier,
             )
             SettingsSection.MAP -> MapSettingsSection(
@@ -560,6 +572,51 @@ private fun MapHistoryImportSummary.toSnackbarMessage(): String {
     return "Imported: ${parts.joinToString(", ")}."
 }
 
+/**
+ * Paste-in alternative to the file picker. The pasted text is held only for the dialog's
+ * lifetime (plain [remember], never saveable) and is dropped when the dialog closes.
+ */
+@Composable
+private fun PasteKeyFileDialog(
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Paste key file") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Paste the JSON delivered with your keys, for example " +
+                        "{\"Customer_Key\": \"…\", \"Dealer_Key\": \"…\"}.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Key file JSON") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onImport(text) },
+                enabled = text.isNotBlank(),
+            ) {
+                Text("Import")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
 @Composable
 private fun AccessKeysSection(
     customerInput: String,
@@ -575,6 +632,7 @@ private fun AccessKeysSection(
     onClearCustomer: () -> Unit,
     onClearDealer: () -> Unit,
     onImportKeyFile: () -> Unit,
+    onPasteKeyFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val customerValid = customerInput.isBlank() ||
@@ -609,8 +667,13 @@ private fun AccessKeysSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    Button(onClick = onImportKeyFile) {
-                        Text("Choose key file")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = onImportKeyFile) {
+                            Text("Choose key file")
+                        }
+                        OutlinedButton(onClick = onPasteKeyFile) {
+                            Text("Paste key file")
+                        }
                     }
                 }
             }
