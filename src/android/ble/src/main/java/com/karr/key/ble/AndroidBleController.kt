@@ -302,6 +302,13 @@ class AndroidBleController(
             if (status == BluetoothGatt.GATT_SUCCESS &&
                 newState == BluetoothProfile.STATE_CONNECTED
             ) {
+                // Ask for the fastest connection interval the stack will grant
+                // (CONNECTION_PRIORITY_HIGH is ~11-15ms vs the default ~30-50ms). connect ->
+                // auth handshake -> command send is a chain of sequential round-trips, each
+                // gated on one connection interval, so a tighter interval speeds the whole
+                // flow. Best-effort: the peer/stack may decline it and the link still works at
+                // the default, so a failure here is non-fatal.
+                runCatching { callbackGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     runCatching { callbackGatt.readPhy() }
                 }

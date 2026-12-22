@@ -207,6 +207,19 @@ ScanCallbacks g_scanCallbacks;
 constexpr uint32_t kConnectTimeoutMs = 10000;
 constexpr uint32_t kAuthTimeoutMs = 15000;
 
+// Connection parameters requested before connect()
+// (NimBLEClient::setConnectionParams()). Intervals are in 1.25ms units, the
+// supervision timeout in 10ms units. NimBLE's default interval is 30-50ms;
+// connect + discovery + auth + command send are sequential round-trips, so a
+// shorter interval speeds up the whole flow. Only the interval is tightened;
+// the supervision timeout stays at NimBLE's default so a dropped link is still
+// noticed as quickly as before. Deliberately conservative, and PENDING
+// ON-HARDWARE VALIDATION like the rest of the BLE timing.
+constexpr uint16_t kConnIntervalMin = 12;          // 15ms
+constexpr uint16_t kConnIntervalMax = 24;          // 30ms
+constexpr uint16_t kConnLatency = 0;               // no skipped events
+constexpr uint16_t kConnSupervisionTimeout = 256;  // 2.56s (NimBLE default)
+
 // How often the auth wait loop polls the notify queue (xQueueReceive's
 // block time) -- short enough that cancelRequested()/the overall deadline
 // are checked promptly, long enough not to spin the CPU for nothing.
@@ -609,6 +622,9 @@ ConnectResult BleClient::connectAndAuthenticate(
   // object, not something NimBLEClient should ever try to delete.
   client->setClientCallbacks(&g_clientCallbacks, /*deleteCallbacks=*/false);
   client->setConnectTimeout(kConnectTimeoutMs);
+  // Faster round-trips for connect + auth + send; see the constants' comment.
+  client->setConnectionParams(kConnIntervalMin, kConnIntervalMax, kConnLatency,
+                              kConnSupervisionTimeout);
   // Review correction round 2 (LOW, independent stage-4 review of the
   // round-1 comment below): NimBLEClient's default connectFailRetries is
   // 2, and connect()'s actual internal wait is

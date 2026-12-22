@@ -9,10 +9,15 @@ in the JVM `WindowsBleController`, which is unit-tested against a fake transport
 
 ## Build
 
-Requires the **.NET 8 SDK** and **Windows 10 build 19041+** (for the BLE APIs).
+Building requires the **.NET 8 SDK** and the **Windows 11 (10.0.22000) SDK
+projection** (the helper references the preferred-connection-parameters API).
+The built helper still *runs* on **Windows 10 build 19041+**; the faster-connection
+request is skipped below build 22000. The project is framework-dependent
+(`<SelfContained>false</SelfContained>`), so it builds against the installed
+.NET 8 runtime rather than bundling one.
 
 ```
-dotnet publish src/desktop/blebridge/KarrBleBridge.csproj -c Release -r win-x64 --self-contained false
+dotnet publish src/desktop/blebridge/KarrBleBridge.csproj -c Release -r win-x64
 ```
 
 Place the resulting `KarrBleBridge.exe` in a `blebridge/` folder next to the

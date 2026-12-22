@@ -36,6 +36,9 @@ internal static class Program
     private static BluetoothLEAdvertisementWatcher? _watcher;
     private static BluetoothLEDevice? _device;
     private static GattCharacteristic? _uart;
+    // Preferred connection parameters stay in effect only while this request is
+    // alive and undisposed, so it is held as long as _device.
+    private static BluetoothLEPreferredConnectionParametersRequest? _connectionRequest;
 
     private static async Task<int> Main()
     {
@@ -129,7 +132,29 @@ internal static class Program
         characteristic.ValueChanged += OnValueChanged;
         await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
             GattClientCharacteristicConfigurationDescriptorValue.Notify);
+        RequestFastConnection(device);
         Emit(new { @event = "uartReady" });
+    }
+
+    // Best effort: a tighter connection interval shortens the auth/send round-trips.
+    // Windows decides the actual interval; failure leaves the default in place.
+    private static void RequestFastConnection(BluetoothLEDevice device)
+    {
+        // The API arrived in build 22000 (Windows 11).
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        try
+        {
+            _connectionRequest = device.RequestPreferredConnectionParameters(
+                BluetoothLEPreferredConnectionParameters.ThroughputOptimized);
+            if (_connectionRequest.Status != BluetoothLEPreferredConnectionParametersRequestStatus.Success)
+            {
+                Console.Error.WriteLine($"Preferred connection parameters not applied: {_connectionRequest.Status}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Preferred connection parameters unavailable: {ex.Message}");
+        }
     }
 
     private static void OnConnectionStatusChanged(BluetoothLEDevice sender, object args)
@@ -156,6 +181,7 @@ internal static class Program
 
     private static void Disconnect()
     {
+        if (_connectionRequest != null) { _connectionRequest.Dispose(); _connectionRequest = null; }
         if (_uart != null) { _uart.ValueChanged -= OnValueChanged; _uart = null; }
         if (_device != null)
         {

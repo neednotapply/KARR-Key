@@ -3,18 +3,25 @@
   <!--
     Windows-native BLE helper for the KARR Key desktop host. It performs raw BLE
     transport over WinRT (Windows.Devices.Bluetooth) and speaks a line-delimited
-    JSON protocol on stdio to the JVM WindowsBleTransport. Build:
+    JSON protocol on stdio to the JVM WindowsBleTransport. Build (framework-
+    dependent is enforced by SelfContained=false below, so no runtime is bundled):
 
-      dotnet publish -c Release -r win-x64 --self-contained false
+      dotnet publish -c Release -r win-x64
 
     Output KarrBleBridge.exe is placed next to the desktop app under blebridge/,
-    or pointed at with the KARR_BLE_HELPER environment variable. Requires the
-    .NET 8 SDK and Windows 10 build 19041+ for the BLE APIs.
+    or pointed at with the KARR_BLE_HELPER environment variable. Building requires
+    the .NET 8 SDK and the Windows 11 (10.0.22000) SDK projection; the result runs
+    on Windows 10 build 19041+ (the preferred-connection request is skipped below
+    build 22000).
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <!-- 22000 exposes the preferred connection parameters API; it still runs on 19041. -->
+    <TargetFramework>net8.0-windows10.0.22000.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- Framework-dependent: build against the installed .NET 8 runtime, not a bundled copy. -->
+    <SelfContained>false</SelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>KarrBleBridge</AssemblyName>
