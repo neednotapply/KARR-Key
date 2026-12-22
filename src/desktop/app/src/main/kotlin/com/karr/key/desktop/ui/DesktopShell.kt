@@ -282,7 +282,15 @@ fun KarrDesktopApp(
                                 deviceAuthenticated = deviceAuthenticated,
                                 onOpenDevice = {
                                     navigation.openDevice()
-                                    if (bleState.shouldStartHomeScan()) controller.startScan()
+                                    if (bleState.shouldStartHomeScan()) {
+                                        controller.startScan().onFailure { failure ->
+                                            scope.launch {
+                                                snackbar.showSnackbar(
+                                                    failure.message ?: "BLE scan could not be started.",
+                                                )
+                                            }
+                                        }
+                                    }
                                 },
                                 onOpenAccessKeys = { navigation.openSettings(SettingsSection.ACCESS_KEYS) },
                             )
