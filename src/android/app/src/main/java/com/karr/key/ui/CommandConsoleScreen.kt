@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -26,7 +25,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -739,31 +737,22 @@ private fun ConfirmSendDialog(
     onDismiss: () -> Unit,
 ) {
     val note = command.profile.note
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Send ${command.name}?") },
-        text = {
-            Text(
-                buildString {
-                    append("This is a ")
-                    append(command.profile.risk.label.lowercase())
-                    append(" command on the ")
-                    append(command.profile.layer.label)
-                    append(" layer.")
-                    if (note != null) {
-                        append(" ")
-                        append(note)
-                    }
-                    append(" Send it to the connected unit?")
-                },
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm, modifier = Modifier.testTag("command-confirm-send")) {
-                Text("Send")
+    SendConfirmationDialog(
+        title = "Send ${command.name}?",
+        message = buildString {
+            append("This is a ")
+            append(command.profile.risk.label.lowercase())
+            append(" command on the ")
+            append(command.profile.layer.label)
+            append(" layer.")
+            if (note != null) {
+                append(" ")
+                append(note)
             }
+            append(" Send it to the connected unit?")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 

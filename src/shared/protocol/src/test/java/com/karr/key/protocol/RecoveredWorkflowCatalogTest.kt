@@ -526,6 +526,19 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
+    fun onlyDestructiveOrExperimentalActionsRequireSendConfirmation() {
+        val actions = RecoveredWorkflowCatalog.operations
+            .flatMap { operation -> operation.bindings }
+            .map { binding -> binding.action }
+
+        assertEquals(
+            setOf("clear-remotes", "test-alarm-output", "test-immobilizer-output"),
+            actions.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
+        )
+        assertTrue(actions.filterNot { it.mutating }.none { it.requiresSendConfirmation })
+    }
+
+    @Test
     fun destructiveServiceActionsRequireConfirmationMetadata() {
         val destructiveActions = listOf(
             "dealer.remotes",

@@ -952,6 +952,7 @@ private fun OperationsRouteContent(
             }
         },
         executingOperationId = executingOperationId,
+        connectedUnit = (bleState as? BleSessionState.Ready)?.address,
         detailContent = { operation ->
             DeviceOperationScreen(
                 session = session,

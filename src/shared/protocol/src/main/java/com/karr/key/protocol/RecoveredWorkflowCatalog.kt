@@ -40,6 +40,14 @@ data class RecoveredDeviceAction(
         }
     }
 
+    /**
+     * Whether a UI must get an explicit confirmation before sending this action: its command is
+     * confirmation-gated by the same [QtCommandProfile] the raw console uses, or the action is an
+     * experimental candidate. Derived, so it cannot drift from the command classification.
+     */
+    val requiresSendConfirmation: Boolean
+        get() = command.profile.requiresConfirmation || experimental
+
     fun packet(): ByteArray = QtProtocolCodec.generateOriginal(
         command = command,
         payload = ByteArray(payload.size) { index -> payload[index].toByte() },

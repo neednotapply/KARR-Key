@@ -32,7 +32,11 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -114,6 +118,7 @@ internal fun AdaptiveOperationsScreen(
     onOpenOperation: (RecoveredDeviceOperation) -> Unit,
     onExecuteOperation: (RecoveredDeviceOperation) -> Unit,
     executingOperationId: String? = null,
+    connectedUnit: String? = null,
     onOpenCommandConsole: () -> Unit = {},
     detailContent: @Composable (RecoveredDeviceOperation) -> Unit,
     modifier: Modifier = Modifier,
@@ -135,6 +140,7 @@ internal fun AdaptiveOperationsScreen(
                     onOpenOperation = onOpenOperation,
                     onExecuteOperation = onExecuteOperation,
                     executingOperationId = executingOperationId,
+                    connectedUnit = connectedUnit,
                     onOpenCommandConsole = onOpenCommandConsole,
                     modifier = Modifier
                         .weight(0.43f)
@@ -165,6 +171,7 @@ internal fun AdaptiveOperationsScreen(
                 onOpenOperation = onOpenOperation,
                 onExecuteOperation = onExecuteOperation,
                 executingOperationId = executingOperationId,
+                connectedUnit = connectedUnit,
                 onOpenCommandConsole = onOpenCommandConsole,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -186,6 +193,7 @@ private fun OperationsCatalogPane(
     onOpenOperation: (RecoveredDeviceOperation) -> Unit,
     onExecuteOperation: (RecoveredDeviceOperation) -> Unit,
     executingOperationId: String?,
+    connectedUnit: String?,
     onOpenCommandConsole: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -447,6 +455,7 @@ private fun OperationsCatalogPane(
                         onOpen = { onOpenOperation(operation) },
                         onExecute = onExecuteOperation,
                         executingOperationId = executingOperationId,
+                        connectedUnit = connectedUnit,
                     )
                 }
             }
@@ -522,6 +531,7 @@ private fun OperationListRow(
     onOpen: () -> Unit,
     onExecute: (RecoveredDeviceOperation) -> Unit,
     executingOperationId: String?,
+    connectedUnit: String?,
 ) {
     val availability = operationModelAvailability(
         session = session,
@@ -558,6 +568,25 @@ private fun OperationListRow(
         modeAutoResolvable = modeAutoResolvable,
     )
     val showBlockedIcon = !executionAccess.canExecute && !modeAutoResolvable
+    // A pending confirmation never carries over to another connected unit.
+    var confirmingSend by remember(operation.id, deviceAuthenticated, connectedUnit) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(actionEnabled) {
+        if (!actionEnabled) confirmingSend = false
+    }
+    if (confirmingSend) {
+        ConfirmActionDialog(
+            action = executionAccess.action,
+            onConfirm = {
+                if (confirmingSend) {
+                    confirmingSend = false
+                    if (actionEnabled) onExecute(operation)
+                }
+            },
+            onDismiss = { confirmingSend = false },
+        )
+    }
     val actionStateDescription = when {
         executionAccess.canExecute -> null
         modeAutoResolvable ->
@@ -590,7 +619,13 @@ private fun OperationListRow(
                 )
                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                     Button(
-                        onClick = { onExecute(operation) },
+                        onClick = {
+                            if (executionAccess.action.requiresSendConfirmation) {
+                                confirmingSend = true
+                            } else {
+                                onExecute(operation)
+                            }
+                        },
                         enabled = actionEnabled,
                         modifier = Modifier
                             .width(144.dp)

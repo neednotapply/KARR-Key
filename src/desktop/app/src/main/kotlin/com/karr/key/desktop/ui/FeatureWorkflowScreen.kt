@@ -640,6 +640,26 @@ fun DeviceOperationScreen(
         }
     }
 
+    // A mode-only block no longer disables Send — the drive resolves it on tap.
+    val modeReady = modeAutoResolvable ||
+        selectedAction.compatibilityWith(unitModel, unitMode) == RecoveredModelCompatibility.Supported
+    val canSendMutation = decision == AuthorizationDecision.Allowed &&
+        deviceAuthenticated &&
+        modeReady &&
+        recoveryStatus?.available != false &&
+        !sending
+    // A pending confirmation never carries over to another operation or connected unit.
+    var pendingConfirm by remember(
+        operation.id,
+        deviceAuthenticated,
+        (bleState as? BleSessionState.Ready)?.address,
+    ) {
+        mutableStateOf<RecoveredDeviceAction?>(null)
+    }
+    LaunchedEffect(canSendMutation) {
+        if (!canSendMutation) pendingConfirm = null
+    }
+
     ResponsiveContent(
         modifier = Modifier.fillMaxSize(),
         contentMaxWidth = 920.dp,
@@ -715,18 +735,16 @@ fun DeviceOperationScreen(
                             }
                         }
                     }
-                    // A mode-only block no longer disables Send — the drive resolves it on tap.
-                    val modeReady =
-                        compatibility == RecoveredModelCompatibility.Supported || modeAutoResolvable
                     if (action.mutating) {
                         Button(
-                            onClick = { execute(selectedAction) },
-                            enabled =
-                                decision == AuthorizationDecision.Allowed &&
-                                    deviceAuthenticated &&
-                                    modeReady &&
-                                    recoveryStatus?.available != false &&
-                                    !sending,
+                            onClick = {
+                                if (selectedAction.requiresSendConfirmation) {
+                                    pendingConfirm = selectedAction
+                                } else {
+                                    execute(selectedAction)
+                                }
+                            },
+                            enabled = canSendMutation,
                         ) {
                             Text(
                                 if (action.experimental) {
@@ -1027,6 +1045,20 @@ fun DeviceOperationScreen(
                 }
             }
         }
+    }
+
+    pendingConfirm?.let { pending ->
+        ConfirmActionDialog(
+            action = pending,
+            onConfirm = {
+                // Read the live state so a second tap before recomposition cannot send twice.
+                if (pendingConfirm != null) {
+                    pendingConfirm = null
+                    if (canSendMutation) execute(pending)
+                }
+            },
+            onDismiss = { pendingConfirm = null },
+        )
     }
 }
 
