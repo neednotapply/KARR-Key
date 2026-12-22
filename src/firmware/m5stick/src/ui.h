@@ -103,7 +103,8 @@
 //     screen did, and handled the same way: a brief "Disconnected: ..."
 //     acknowledgment, then back to the scan list with scanning resumed.
 //   Response (stage 5, a successful command's payload; Mode, State,
-//   Battery, Firmware, Violations, and Inhibits are decoded to readable lines at the
+//   Battery, Firmware, Violations, Inhibits, and Settings are decoded to readable
+//   lines at the
 //   primary font size via response_decode.h, Serial/VIN show as text, and
 //   everything else is shown as hex):
 //   - Button A short press: dismisses the response and returns to

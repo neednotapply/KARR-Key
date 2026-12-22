@@ -10,6 +10,7 @@
 using karr::decodeBatteryResponse;
 using karr::decodeFirmwareResponse;
 using karr::decodeModeResponse;
+using karr::decodeSettingsResponse;
 using karr::decodeStateResponse;
 using karr::decodeViolationInhibitResponse;
 using karr::decodeViolationsResponse;
@@ -194,6 +195,118 @@ void test_violation_inhibit_unmapped_and_extra_bytes(void) {
                "1 additional payload bytes were not mapped."});
 }
 
+// The ten lines every model gets, for an all-zero payload.
+#define COMMON_ZERO_LINES                                                              \
+  "Auto-lock with ignition: Off", "Auto-unlock with ignition: Off",                    \
+      "Passive arm locks doors: No", "Lock / unlock pulse: 3.5 seconds",               \
+      "Short pulse duration: 600 ms", "Confirmation chirp duration: 35 ms",            \
+      "Shock sensor sensitivity: Level 0",                                             \
+      "Borrowed Car Agreement (BCA) mode duration: 0 days",                            \
+      "Dealer arming: Passive after doors", "Auto-lock on Bluetooth disconnect: Off"
+
+void test_settings_too_short(void) {
+  assertLines(decodeSettingsResponse({}, true, 0),
+              {"Unable to decode: expected at least 22 settings bytes; received 0 payload bytes."});
+  assertLines(decodeSettingsResponse(std::vector<uint8_t>(21, 0), true, 0),
+              {"Unable to decode: expected at least 22 settings bytes; received 21 payload bytes."});
+}
+
+void test_settings_qt6_can_and_dr1(void) {
+  // Each byte differs where it can, so a wrong offset shows up.
+  const std::vector<uint8_t> payload = {1, 0, 1, 2, 2, 1, 1, 0, 0, 0, 2,
+                                        3, 1, 1, 1, 0, 0, 7, 30, 2, 1, 1};
+  assertLines(decodeSettingsResponse(payload, true, 0x10),
+              {"Auto-lock with ignition: On", "Auto-unlock with ignition: Off",
+               "Passive arm locks doors: Yes", "Lock / unlock pulse: Double unlock",
+               "Short pulse duration: 400 ms", "Confirmation chirp duration: 55 ms",
+               "Shock sensor sensitivity: Level 7",
+               "Borrowed Car Agreement (BCA) mode duration: 30 days",
+               "Dealer arming: Passive after timer", "Auto-lock on Bluetooth disconnect: On",
+               "User arming: Passive after timer", "Arm / disarm tones: On",
+               "Parking lights as OEM trigger: Off",
+               "Factory-alarm output duration: Not available",
+               "Arm / disarm trigger polarity: Active high", "User factory-alarm inhibit: On",
+               "Alarm output: Horn", "Unlock in user mode: Off", "Alarm color: Red"});
+  assertLines(decodeSettingsResponse(std::vector<uint8_t>(22, 0), true, 4),
+              {COMMON_ZERO_LINES, "User arming: Passive after doors", "Arm / disarm tones: Off",
+               "Parking-light OEM trigger: Off", "Factory-alarm output duration: 2 seconds",
+               "Arm / disarm trigger polarity: Active low", "User factory-alarm inhibit: Off",
+               "Alarm output: Siren", "Unlock in user mode: Off", "Alarm color: Green"});
+}
+
+void test_settings_qt6_blue_optional_byte(void) {
+  std::vector<uint8_t> payload(22, 0);
+  payload[8] = 1;
+  payload[11] = 3;
+  payload[13] = 1;
+  payload[15] = 2;
+  payload[19] = 3;
+  std::vector<std::string> expected = {
+      COMMON_ZERO_LINES,
+      "User arming: Passive after doors",
+      "Arm / disarm tones: Off",
+      "Active-low trunk input: Off",
+      "Trunk shunt trigger: Negative",
+      "Active-low door inputs: Off",
+      "Arm / disarm sensitivity: 6",
+      "Arm / disarm trigger polarity: Active low",
+      "Inhibit input mode: Active ground",
+      "Alarm output: Siren",
+      "Dome-light fade: Learn",
+      "Unlock in user mode: Off",
+      "OEM trigger duration: Not available"};
+  assertLines(decodeSettingsResponse(payload, true, 1), expected);
+  // A 23rd byte adds one line; anything after it is ignored.
+  payload.push_back(1);
+  payload.push_back(0xAA);
+  expected.push_back("Parking lights as OEM trigger: On");
+  assertLines(decodeSettingsResponse(payload, true, 1), expected);
+}
+
+void test_settings_qt6_green_and_red(void) {
+  std::vector<uint8_t> payload(22, 0);
+  payload[8] = 1;
+  payload[9] = 1;
+  payload[11] = 1;
+  assertLines(decodeSettingsResponse(payload, true, 2),
+              {COMMON_ZERO_LINES, "Active-low door inputs: On",
+               "Factory-alarm output duration: 1 second"});
+  assertLines(decodeSettingsResponse(payload, true, 3),
+              {COMMON_ZERO_LINES, "User arming: Passive after doors", "Arm / disarm tones: Off",
+               "Active-low trunk input: Off", "Step unlock: On", "Active-low door inputs: On",
+               "Alarm output: Siren", "Dome-light fade: Off"});
+}
+
+void test_settings_unconfirmed_model(void) {
+  const std::vector<uint8_t> payload(22, 0);
+  const std::string note =
+      "Some model-specific fields are hidden because this settings layout "
+      "has not been confirmed for ";
+  assertLines(decodeSettingsResponse(payload, false, 0),
+              {COMMON_ZERO_LINES, note + "this unit."});
+  assertLines(decodeSettingsResponse(payload, true, 7),
+              {COMMON_ZERO_LINES, note + "DR2 ESP."});
+  assertLines(decodeSettingsResponse(payload, true, 0x1F),
+              {COMMON_ZERO_LINES, note + "Unknown type 0xF."});
+}
+
+void test_settings_unknown_values(void) {
+  std::vector<uint8_t> payload(22, 0xFF);
+  assertLines(decodeSettingsResponse(payload, true, 2),
+              {"Auto-lock with ignition: Unknown value 255",
+               "Auto-unlock with ignition: Unknown value 255",
+               "Passive arm locks doors: Unknown value 255",
+               "Lock / unlock pulse: Unknown value 255",
+               "Short pulse duration: Unknown value 255",
+               "Confirmation chirp duration: Unknown value 255",
+               "Shock sensor sensitivity: Level 255",
+               "Borrowed Car Agreement (BCA) mode duration: 255 days",
+               "Dealer arming: Unknown value 255",
+               "Auto-lock on Bluetooth disconnect: Unknown value 255",
+               "Active-low door inputs: Unknown value 255",
+               "Factory-alarm output duration: Unknown value 255"});
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
@@ -220,5 +333,11 @@ int main(int argc, char** argv) {
   RUN_TEST(test_violation_inhibit_known_mask);
   RUN_TEST(test_violation_inhibit_door_bit_by_model);
   RUN_TEST(test_violation_inhibit_unmapped_and_extra_bytes);
+  RUN_TEST(test_settings_too_short);
+  RUN_TEST(test_settings_qt6_can_and_dr1);
+  RUN_TEST(test_settings_qt6_blue_optional_byte);
+  RUN_TEST(test_settings_qt6_green_and_red);
+  RUN_TEST(test_settings_unconfirmed_model);
+  RUN_TEST(test_settings_unknown_values);
   return UNITY_END();
 }

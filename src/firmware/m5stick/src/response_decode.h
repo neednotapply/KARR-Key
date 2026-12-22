@@ -5,7 +5,7 @@
 //
 // Port of QtResponseDecoder.kt (decodeMode / decodeState / decodeBattery /
 // decodeFirmware / decodeViolations /
-// decodeViolationInhibit) and the type-byte -> name map of
+// decodeViolationInhibit / decodeSettings) and the type-byte -> name map of
 // KarrUnitModel.kt. Each function returns display lines in the same order as
 // the Kotlin decoder; a payload too short to decode yields a single
 // "Unable to decode: ..." line.
@@ -33,6 +33,10 @@ std::vector<std::string> decodeViolationsResponse(const std::vector<uint8_t>& pa
 // reports the door inhibit on a different bit than every other unit.
 std::vector<std::string> decodeViolationInhibitResponse(const std::vector<uint8_t>& payload,
                                                         bool hasUnitModel, uint8_t unitModel);
+// READ_ALL_SETTINGS: the common fields, then the fields of the layout the unit
+// model selects (or a note that the model's layout is not confirmed).
+std::vector<std::string> decodeSettingsResponse(const std::vector<uint8_t>& payload,
+                                                bool hasUnitModel, uint8_t unitModel);
 
 }  // namespace karr
 

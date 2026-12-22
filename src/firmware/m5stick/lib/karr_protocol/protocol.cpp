@@ -86,6 +86,7 @@ bool qtCommandFromCode(uint8_t code, QtCommand& out) {
     case QtCommand::ReadVin:
     case QtCommand::ReadSerial:
     case QtCommand::ReadViolationInhibit:
+    case QtCommand::ReadAllSettings:
     case QtCommand::ReadVehicleBatteryVoltage:
     case QtCommand::AlarmTrigger:
     case QtCommand::None:

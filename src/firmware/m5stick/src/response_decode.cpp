@@ -140,11 +140,116 @@ std::string formatElapsed(uint32_t totalSeconds) {
 constexpr size_t kViolationInhibitBytes = 2;
 constexpr uint8_t kUnitTypeMask = 0x0F;
 constexpr uint8_t kUnitTypeQt6Can = 0;
+constexpr uint8_t kUnitTypeQt6Blue = 1;
+constexpr uint8_t kUnitTypeQt6Green = 2;
+constexpr uint8_t kUnitTypeQt6Red = 3;
+constexpr uint8_t kUnitTypeDr1Can = 4;
 
 struct InhibitFlag {
   unsigned bit;
   const char* label;
 };
+
+// Settings layout (QtResponseDecoder.decodeSettings): one byte per setting at a
+// fixed offset. Offset 22 is optional and only read for QT6 BLUE.
+constexpr size_t kSettingsResponseBytes = 22;
+constexpr size_t kBlueParkingLightOffset = 22;
+
+// A value's display text is its index into labels.
+template <size_t N>
+std::string choice(uint8_t value, const char* const (&labels)[N]) {
+  if (value < N) {
+    return labels[value];
+  }
+  return "Unknown value " + std::to_string(static_cast<unsigned>(value));
+}
+
+constexpr const char* kOnOff[] = {"Off", "On"};
+constexpr const char* kNoYes[] = {"No", "Yes"};
+constexpr const char* kUserArming[] = {"Passive after doors", "Active", "Passive after timer"};
+constexpr const char* kLockPulse[] = {"3.5 seconds", "Short pulse", "Double unlock"};
+constexpr const char* kShortPulse[] = {"600 ms", "400 ms", "800 ms"};
+constexpr const char* kChirp[] = {"35 ms", "14 ms", "55 ms"};
+constexpr const char* kDealerArming[] = {"Passive after doors", "Passive after timer"};
+constexpr const char* kFactoryOutput[] = {"2 seconds", "1 second", "3 seconds", "Not available"};
+constexpr const char* kPolarity[] = {"Active low", "Active high"};
+constexpr const char* kAlarmOutput[] = {"Siren", "Horn"};
+constexpr const char* kAlarmColor[] = {"Green", "Blue", "Red"};
+constexpr const char* kShuntTrigger[] = {"Positive", "Negative"};
+constexpr const char* kSensitivity[] = {"1.5", "3", "4.5", "6"};
+constexpr const char* kInhibitInput[] = {"Automatic", "Active ground"};
+constexpr const char* kDomeFade[] = {"Off", "5 seconds", "Learn"};
+constexpr const char* kOemTrigger[] = {"1 second", "2 seconds", "3 seconds", "Not available"};
+
+// Appends "label: value" for the byte at offset. The caller has checked that
+// the payload reaches offset.
+template <size_t N>
+void addSetting(std::vector<std::string>& lines, const std::vector<uint8_t>& payload,
+                size_t offset, const char* label, const char* const (&labels)[N]) {
+  lines.push_back(std::string(label) + ": " + choice(payload[offset], labels));
+}
+
+void addCommonSettings(std::vector<std::string>& lines, const std::vector<uint8_t>& p) {
+  addSetting(lines, p, 0, "Auto-lock with ignition", kOnOff);
+  addSetting(lines, p, 1, "Auto-unlock with ignition", kOnOff);
+  addSetting(lines, p, 2, "Passive arm locks doors", kNoYes);
+  addSetting(lines, p, 4, "Lock / unlock pulse", kLockPulse);
+  addSetting(lines, p, 5, "Short pulse duration", kShortPulse);
+  addSetting(lines, p, 10, "Confirmation chirp duration", kChirp);
+  lines.push_back("Shock sensor sensitivity: Level " +
+                  std::to_string(static_cast<unsigned>(p[17])));
+  lines.push_back("Borrowed Car Agreement (BCA) mode duration: " +
+                  std::to_string(static_cast<unsigned>(p[18])) + " days");
+  addSetting(lines, p, 20, "Dealer arming", kDealerArming);
+  addSetting(lines, p, 21, "Auto-lock on Bluetooth disconnect", kOnOff);
+}
+
+// Shared by QT6 CAN and DR1 CAN, which word offset 7 differently.
+void addCanOrDrSettings(std::vector<std::string>& lines, const std::vector<uint8_t>& p,
+                        const char* parkLightLabel) {
+  addSetting(lines, p, 3, "User arming", kUserArming);
+  addSetting(lines, p, 6, "Arm / disarm tones", kOnOff);
+  addSetting(lines, p, 7, parkLightLabel, kOnOff);
+  addSetting(lines, p, 11, "Factory-alarm output duration", kFactoryOutput);
+  addSetting(lines, p, 12, "Arm / disarm trigger polarity", kPolarity);
+  addSetting(lines, p, 13, "User factory-alarm inhibit", kOnOff);
+  addSetting(lines, p, 14, "Alarm output", kAlarmOutput);
+  addSetting(lines, p, 16, "Unlock in user mode", kOnOff);
+  addSetting(lines, p, 19, "Alarm color", kAlarmColor);
+}
+
+void addBlueSettings(std::vector<std::string>& lines, const std::vector<uint8_t>& p) {
+  addSetting(lines, p, 3, "User arming", kUserArming);
+  addSetting(lines, p, 6, "Arm / disarm tones", kOnOff);
+  addSetting(lines, p, 7, "Active-low trunk input", kOnOff);
+  addSetting(lines, p, 8, "Trunk shunt trigger", kShuntTrigger);
+  addSetting(lines, p, 9, "Active-low door inputs", kOnOff);
+  addSetting(lines, p, 11, "Arm / disarm sensitivity", kSensitivity);
+  addSetting(lines, p, 12, "Arm / disarm trigger polarity", kPolarity);
+  addSetting(lines, p, 13, "Inhibit input mode", kInhibitInput);
+  addSetting(lines, p, 14, "Alarm output", kAlarmOutput);
+  addSetting(lines, p, 15, "Dome-light fade", kDomeFade);
+  addSetting(lines, p, 16, "Unlock in user mode", kOnOff);
+  addSetting(lines, p, 19, "OEM trigger duration", kOemTrigger);
+  if (p.size() > kBlueParkingLightOffset) {
+    addSetting(lines, p, kBlueParkingLightOffset, "Parking lights as OEM trigger", kOnOff);
+  }
+}
+
+void addGreenSettings(std::vector<std::string>& lines, const std::vector<uint8_t>& p) {
+  addSetting(lines, p, 9, "Active-low door inputs", kOnOff);
+  addSetting(lines, p, 11, "Factory-alarm output duration", kFactoryOutput);
+}
+
+void addRedSettings(std::vector<std::string>& lines, const std::vector<uint8_t>& p) {
+  addSetting(lines, p, 3, "User arming", kUserArming);
+  addSetting(lines, p, 6, "Arm / disarm tones", kOnOff);
+  addSetting(lines, p, 7, "Active-low trunk input", kOnOff);
+  addSetting(lines, p, 8, "Step unlock", kOnOff);
+  addSetting(lines, p, 9, "Active-low door inputs", kOnOff);
+  addSetting(lines, p, 14, "Alarm output", kAlarmOutput);
+  addSetting(lines, p, 15, "Dome-light fade", kDomeFade);
+}
 
 }  // namespace
 
@@ -312,6 +417,38 @@ std::vector<std::string> decodeViolationInhibitResponse(const std::vector<uint8_
   if (payload.size() > kViolationInhibitBytes) {
     lines.push_back(std::to_string(payload.size() - kViolationInhibitBytes) +
                     " additional payload bytes were not mapped.");
+  }
+  return lines;
+}
+
+std::vector<std::string> decodeSettingsResponse(const std::vector<uint8_t>& payload,
+                                                bool hasUnitModel, uint8_t unitModel) {
+  if (payload.size() < kSettingsResponseBytes) {
+    return {"Unable to decode: expected at least " + std::to_string(kSettingsResponseBytes) +
+            " settings bytes; received " + std::to_string(payload.size()) + " payload bytes."};
+  }
+
+  std::vector<std::string> lines;
+  addCommonSettings(lines, payload);
+
+  const std::string unconfirmed =
+      "Some model-specific fields are hidden because this settings layout "
+      "has not been confirmed for ";
+  if (!hasUnitModel) {
+    lines.push_back(unconfirmed + "this unit.");
+    return lines;
+  }
+  switch (unitModel & kUnitTypeMask) {
+    case kUnitTypeQt6Can:
+      addCanOrDrSettings(lines, payload, "Parking lights as OEM trigger");
+      break;
+    case kUnitTypeDr1Can:
+      addCanOrDrSettings(lines, payload, "Parking-light OEM trigger");
+      break;
+    case kUnitTypeQt6Blue: addBlueSettings(lines, payload); break;
+    case kUnitTypeQt6Green: addGreenSettings(lines, payload); break;
+    case kUnitTypeQt6Red: addRedSettings(lines, payload); break;
+    default: lines.push_back(unconfirmed + unitTypeName(unitModel) + "."); break;
   }
   return lines;
 }

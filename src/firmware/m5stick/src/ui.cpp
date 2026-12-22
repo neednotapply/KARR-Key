@@ -133,8 +133,8 @@ uint32_t g_ackUntilMs = 0;
 // Set by handleSelect() on a successful karr::ConnectStatus::Authenticated
 // result; g_readyMode is displayed by drawCommandMenu()'s header line.
 // g_readyHasModel/g_readyModel (the unit's model byte, if present) are not
-// shown; the violation-inhibit decode needs them (the door bit differs by
-// model).
+// shown; the violation-inhibit and settings decodes need them (the door bit
+// and the settings layout differ by model).
 karr::KarrDeviceMode g_readyMode = karr::KarrDeviceMode::Unconfigured;
 bool g_readyHasModel = false;
 uint8_t g_readyModel = 0;
@@ -234,6 +234,7 @@ const CommandMenuItem kCommandMenu[] = {
     {"Firmware", karr::QtCommand::ReadFirmwareVersion, false, {}, true},
     {"Violations", karr::QtCommand::ReadViolations, false, {}, true},
     {"Inhibits", karr::QtCommand::ReadViolationInhibit, false, {}, true},
+    {"Settings", karr::QtCommand::ReadAllSettings, false, {}, true},
     {"Lock", karr::QtCommand::LockDoors, true, {0x00}, true},
     {"Unlock", karr::QtCommand::UnlockDoors, true, {0x00}, true},
     {"Trunk", karr::QtCommand::VehicleControl, true, {0x0A}, true},
@@ -350,6 +351,7 @@ enum class ResponseKind : uint8_t {
   Firmware,
   Violations,
   ViolationInhibit,
+  Settings,
 };
 ResponseKind g_responseKind = ResponseKind::Generic;
 // First visible display row of the decoded Response view (see
@@ -851,6 +853,8 @@ std::vector<std::string> decodeForKind() {
     case ResponseKind::ViolationInhibit:
       return karr::decodeViolationInhibitResponse(g_responsePayload, g_readyHasModel,
                                                   g_readyModel);
+    case ResponseKind::Settings:
+      return karr::decodeSettingsResponse(g_responsePayload, g_readyHasModel, g_readyModel);
     case ResponseKind::Generic: break;
   }
   return {};
@@ -966,6 +970,7 @@ Icon iconForCommand(const CommandMenuItem& item) {
     case karr::QtCommand::ReadSerial:
       return Icon::Tag;
     case karr::QtCommand::ReadFirmwareVersion:
+    case karr::QtCommand::ReadAllSettings:
       return Icon::Gear;
     case karr::QtCommand::ReadViolations:
     case karr::QtCommand::ReadViolationInhibit:
@@ -1826,6 +1831,7 @@ void handleSendCommand() {
       case karr::QtCommand::ReadViolationInhibit:
         g_responseKind = ResponseKind::ViolationInhibit;
         break;
+      case karr::QtCommand::ReadAllSettings: g_responseKind = ResponseKind::Settings; break;
       default: g_responseKind = ResponseKind::Generic; break;
     }
     g_responseScroll = 0;
