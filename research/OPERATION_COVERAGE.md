@@ -170,12 +170,21 @@ byte plus per-source detail: ignition, doors, bump, valet, arm/disarm, bus
 state). The CAN, remotes and event layouts were all confirmed first-hand in the
 recovered handlers — `VEHICLE_EVENT` in the installer's `HandleVehicleEvents`
 dispatcher, with its framing (`Data[0]` source, ignition `Data[1]` state)
-corroborated in the customer app. Other exposed reads (`READ_SERIAL`,
-`READ_RESET_CAUSE`, `READ_IO_PROTECTION`, `GET_TILT_SENSITIVITY`, `CAN_FILENAME`,
-`CAN_FILE_VERSION`, `BUS_STATE`, `GMLAN_TIMING_READ`) are still shown raw.
-`READ_STATE`'s GPS position is already decoded. Because `VEHICLE_EVENT` is an
-unsolicited push, the decoder is in place but a transport observer and an
-event-feed UI are still needed to surface these events live. The M5Stick firmware now mirrors **7 of the 9**
+corroborated in the customer app. Because `VEHICLE_EVENT` is an unsolicited
+push, it is now surfaced end to end: a shared `vehicleEvents` observer filters
+the live notification stream and both apps show a "Recent vehicle events" feed
+on the dashboard. `READ_STATE`'s GPS position is already decoded.
+
+The remaining exposed reads shown raw (`READ_SERIAL`, `READ_RESET_CAUSE`,
+`READ_IO_PROTECTION`, `GET_TILT_SENSITIVITY`, `CAN_FILENAME`, `CAN_FILE_VERSION`,
+`BUS_STATE`, `GMLAN_TIMING_READ`) stay raw by evidence, not omission: a
+first-hand sweep of all three decompiled apps (2026-12-22) found them
+**enum-only** — no caller sends or parses them — as are `READ_GPIO` (9),
+`CONFIGURE_GPIO` (10) and `DOOR_CHANGE` (51). With no recovered caller a decoder
+would have to invent a byte layout, which the closing rule below forbids. Every
+read that *does* have a recovered caller is now decoded.
+
+The M5Stick firmware now mirrors **7 of the 9**
 (`decodeModeResponse`/`State`/`Battery`/`Firmware`/`Violations`, plus
 `decodeViolationInhibit` and `decodeSettings`, added for the firmware's
 `READ_VIOLATION_INHIBIT` (opcode 40) and `READ_ALL_SETTINGS` (opcode 1) reads).
