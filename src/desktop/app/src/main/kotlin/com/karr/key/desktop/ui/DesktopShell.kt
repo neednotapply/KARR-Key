@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
@@ -298,6 +300,7 @@ fun KarrDesktopApp(
                                 bleState = bleState,
                                 deviceAuthenticated = deviceAuthenticated,
                                 vehicleEventLog = vehicleEventLog,
+                                onClearVehicleEvents = { vehicleEventLog.clear() },
                                 onOpenDevice = {
                                     navigation.openDevice()
                                     if (bleState.shouldStartHomeScan()) {
@@ -464,6 +467,7 @@ private fun DesktopDashboard(
     onOpenDevice: () -> Unit,
     onOpenAccessKeys: () -> Unit,
     vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
+    onClearVehicleEvents: () -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
     ResponsiveContent(Modifier.fillMaxSize()) { contentModifier ->
@@ -537,6 +541,12 @@ private fun DesktopDashboard(
                                 }.trim(),
                                 contentDescription = "Copy vehicle events",
                             )
+                            TextButton(
+                                onClick = onClearVehicleEvents,
+                                modifier = Modifier.semantics { contentDescription = "Clear vehicle events" },
+                            ) {
+                                Text("Clear")
+                            }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             vehicleEventLog.forEach { event ->

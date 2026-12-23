@@ -39,6 +39,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
@@ -66,6 +67,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -590,6 +592,7 @@ fun KarrKeyApp(
         deviceProfileStore = deviceProfileStore,
         vulnerabilityByAddress = vulnerabilityBadges,
         vehicleEventLog = vehicleEventLog,
+        onClearVehicleEvents = { vehicleEventLog.clear() },
         autoConnectReadEnabled = autoConnectReadEnabled,
         onAutoConnectReadEnabledChanged = { enabled ->
             autoConnectReadEnabled = enabled
@@ -632,6 +635,7 @@ private fun KeyShell(
     deviceProfileStore: LocalDeviceProfileStore,
     vulnerabilityByAddress: Map<String, KarrVulnerabilityStatus>,
     vehicleEventLog: List<TimedVehicleEvent>,
+    onClearVehicleEvents: () -> Unit = {},
     autoConnectReadEnabled: Boolean,
     onAutoConnectReadEnabledChanged: (Boolean) -> Unit,
     autoConnectSendOperationId: String,
@@ -743,6 +747,7 @@ private fun KeyShell(
                                 bleState = bleState,
                                 deviceAuthenticated = deviceAuthenticated,
                                 vehicleEventLog = vehicleEventLog,
+                                onClearVehicleEvents = onClearVehicleEvents,
                                 onOpenDevice = {
                                     navigation.openDevice()
                                     if (bleController.state.value.shouldStartHomeScan()) {
@@ -1010,6 +1015,7 @@ internal fun DashboardScreen(
     onOpenDevice: () -> Unit,
     onOpenAccessKeys: () -> Unit,
     vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
+    onClearVehicleEvents: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -1158,6 +1164,12 @@ internal fun DashboardScreen(
                                 }.trim(),
                                 contentDescription = "Copy vehicle events",
                             )
+                            TextButton(
+                                onClick = onClearVehicleEvents,
+                                modifier = Modifier.semantics { contentDescription = "Clear vehicle events" },
+                            ) {
+                                Text("Clear")
+                            }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             vehicleEventLog.forEach { event ->
