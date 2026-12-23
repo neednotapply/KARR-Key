@@ -100,6 +100,7 @@ import com.karr.key.protocol.DeviceKeyProvisioning
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.KarrVulnerabilityStatus
+import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.QtResponseDecoder
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
@@ -232,6 +233,15 @@ fun KarrKeyApp(
                 vehicleEventLog.removeAt(vehicleEventLog.size - 1)
             }
         }
+    }
+
+    // Last-known unit status (armed/battery/unit version), accumulated from decoded responses as
+    // operations are run — see [LiveUnitStatus]. Static: no polling, no extra BLE traffic. Reset
+    // whenever the session leaves Ready or the connected address changes, so one unit's status is
+    // never carried onto another.
+    var liveUnitStatus by remember { mutableStateOf(LiveUnitStatus()) }
+    LaunchedEffect(readyState?.address) {
+        liveUnitStatus = LiveUnitStatus()
     }
 
     // Records every KARR sighting to map history during ANY scan, on ANY tab. Hoisted here (like
@@ -501,6 +511,7 @@ fun KarrKeyApp(
                         )
                         if (result is BleCommandExchangeResult.Acknowledged) {
                             val decoded = QtResponseDecoder.decode(result.response, ready.unitModel)
+                            liveUnitStatus = liveUnitStatus.mergedWith(decoded)
                             deviceReadStore.recordReadIfApplicable(
                                 controller = bleController,
                                 command = action.command,
@@ -593,6 +604,8 @@ fun KarrKeyApp(
         vulnerabilityByAddress = vulnerabilityBadges,
         vehicleEventLog = vehicleEventLog,
         onClearVehicleEvents = { vehicleEventLog.clear() },
+        liveUnitStatus = liveUnitStatus,
+        onOperationDecodedResponse = { decoded -> liveUnitStatus = liveUnitStatus.mergedWith(decoded) },
         autoConnectReadEnabled = autoConnectReadEnabled,
         onAutoConnectReadEnabledChanged = { enabled ->
             autoConnectReadEnabled = enabled
@@ -636,6 +649,8 @@ private fun KeyShell(
     vulnerabilityByAddress: Map<String, KarrVulnerabilityStatus>,
     vehicleEventLog: List<TimedVehicleEvent>,
     onClearVehicleEvents: () -> Unit = {},
+    liveUnitStatus: LiveUnitStatus = LiveUnitStatus(),
+    onOperationDecodedResponse: (com.karr.key.protocol.QtDecodedResponse?) -> Unit = {},
     autoConnectReadEnabled: Boolean,
     onAutoConnectReadEnabledChanged: (Boolean) -> Unit,
     autoConnectSendOperationId: String,
@@ -746,6 +761,8 @@ private fun KeyShell(
                                 session = session,
                                 bleState = bleState,
                                 deviceAuthenticated = deviceAuthenticated,
+                                unitMode = unitMode,
+                                liveUnitStatus = liveUnitStatus,
                                 vehicleEventLog = vehicleEventLog,
                                 onClearVehicleEvents = onClearVehicleEvents,
                                 onOpenDevice = {
@@ -806,6 +823,7 @@ private fun KeyShell(
                                     latestOperationExecutionResult = it
                                 },
                                 onOpenCommandConsole = navigation::openCommandConsole,
+                                onDecodedResponse = onOperationDecodedResponse,
                             )
                         }
                         entry<AppRoute.CommandConsole> {
@@ -888,6 +906,7 @@ private fun KeyShell(
                                         latestOperationExecutionResult = it
                                     },
                                     onOpenCommandConsole = navigation::openCommandConsole,
+                                    onDecodedResponse = onOperationDecodedResponse,
                                 )
                             }
                         }
@@ -920,6 +939,7 @@ private fun OperationsRouteContent(
     latestExecutionResult: OperationExecutionResult?,
     onLatestExecutionResultChanged: (OperationExecutionResult) -> Unit,
     onOpenCommandConsole: () -> Unit = {},
+    onDecodedResponse: (com.karr.key.protocol.QtDecodedResponse?) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val executor = remember(controller, operationStore, deviceReadStore, snackbar) {
@@ -957,14 +977,19 @@ private fun OperationsRouteContent(
                             unitModel = unitModel,
                             unitMode = unitMode,
                             callbacks = if (operation.mutating) {
-                                OperationExecutionCallbacks()
+                                OperationExecutionCallbacks(
+                                    onDecodedResponse = onDecodedResponse,
+                                )
                             } else {
                                 var status: String? = null
                                 var decodedResponse: com.karr.key.protocol.QtDecodedResponse? = null
                                 var rawResponse: String? = null
                                 OperationExecutionCallbacks(
                                     onStatus = { value -> status = value },
-                                    onDecodedResponse = { value -> decodedResponse = value },
+                                    onDecodedResponse = { value ->
+                                        decodedResponse = value
+                                        onDecodedResponse(value)
+                                    },
                                     onRawResponse = { value -> rawResponse = value },
                                     onSucceeded = {
                                         onLatestExecutionResultChanged(
@@ -1014,6 +1039,8 @@ internal fun DashboardScreen(
     deviceAuthenticated: Boolean,
     onOpenDevice: () -> Unit,
     onOpenAccessKeys: () -> Unit,
+    unitMode: KarrDeviceMode? = null,
+    liveUnitStatus: LiveUnitStatus = LiveUnitStatus(),
     vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
     onClearVehicleEvents: () -> Unit = {},
 ) {
@@ -1119,6 +1146,13 @@ internal fun DashboardScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+            if (deviceAuthenticated) {
+                UnitStatusCard(
+                    unitMode = unitMode,
+                    liveUnitStatus = liveUnitStatus,
+                    mostRecentVehicleEvent = vehicleEventLog.firstOrNull(),
+                )
             }
             if (vehicleEventLog.isNotEmpty()) {
                 // Gentle ticker so the age labels stay fresh without a new event.
@@ -1366,6 +1400,90 @@ internal fun DashboardScreen(
             }
         }
     }
+}
+
+/**
+ * Last-known status of the connected unit — armed state, mode, battery, unit version, and the most
+ * recent vehicle event — as last decoded from the unit's own responses. This is a STATIC "last
+ * known" snapshot, not a live feed: nothing here polls or re-reads the unit, and a field with no
+ * value yet is shown as a placeholder rather than a guessed or zeroed value.
+ */
+@Composable
+private fun UnitStatusCard(
+    unitMode: KarrDeviceMode?,
+    liveUnitStatus: LiveUnitStatus,
+    mostRecentVehicleEvent: TimedVehicleEvent?,
+) {
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home-unit-status-card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Unit status (last known)",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            UnitStatusRow(
+                label = "Armed",
+                value = liveUnitStatus.armed?.displayName ?: "Not yet read",
+                testTag = "home-unit-status-armed",
+            )
+            UnitStatusRow(
+                label = "Mode",
+                value = unitMode?.displayName ?: "Not yet read",
+                testTag = "home-unit-status-mode",
+            )
+            UnitStatusRow(
+                label = "Battery",
+                value = liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read",
+                testTag = "home-unit-status-battery",
+            )
+            UnitStatusRow(
+                label = "Unit version",
+                value = liveUnitStatus.unitVersion?.toString() ?: "Not yet read",
+                testTag = "home-unit-status-unit-version",
+            )
+            UnitStatusRow(
+                label = "Last vehicle event",
+                value = mostRecentVehicleEvent?.record?.description ?: "No vehicle events yet",
+                testTag = "home-unit-status-last-event",
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnitStatusRow(label: String, value: String, testTag: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+/** Mirrors [com.karr.key.protocol.QtResponseDecoder]'s millivolt formatting, from whole volts. */
+private fun formatBatteryVolts(volts: Double): String {
+    val millivolts = Math.round(volts * 1000).toInt()
+    return "${millivolts / 1000}.${(millivolts % 1000).toString().padStart(3, '0')} V"
 }
 
 @Composable

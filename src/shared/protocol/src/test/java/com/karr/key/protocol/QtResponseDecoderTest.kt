@@ -36,6 +36,7 @@ class QtResponseDecoderTest {
         assertEquals("Vehicle battery", decoded.heading)
         assertTrue(decoded.lines.contains("Voltage: 12.461 V"))
         assertTrue(decoded.lines.contains("Raw measurement: 12461 mV"))
+        assertEquals(12.461, decoded.batteryVolts!!, 1e-9)
     }
 
     @Test
@@ -143,6 +144,7 @@ class QtResponseDecoderTest {
         assertTrue(decoded.lines.contains("Security: Armed"))
         assertTrue(decoded.lines.contains("Unit type: DR1 CAN"))
         assertTrue(decoded.lines.contains("Unit version: 42"))
+        assertEquals(42, decoded.unitVersion)
     }
 
     @Test

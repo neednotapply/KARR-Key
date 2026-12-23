@@ -12,6 +12,7 @@ import com.karr.key.core.Session
 import com.karr.key.desktop.data.DesktopDeviceReadStore
 import com.karr.key.desktop.data.DesktopMapHistoryStore
 import com.karr.key.protocol.KarrVulnerabilityStatus
+import com.karr.key.protocol.QtDecodedResponse
 import com.karr.key.protocol.QtResponseDecoder
 import com.karr.key.protocol.RecoveredDeviceOperation
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,7 @@ internal class DesktopAutoConnectSweep(
     private val snackbar: SnackbarHostState,
     private val scope: CoroutineScope,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val onDecodedResponse: (QtDecodedResponse?) -> Unit = {},
 ) {
     private val readExchange = BleCommandExchange(controller)
     private val modeChangeExchange = BleModeChangeExchange(controller)
@@ -231,6 +233,7 @@ internal class DesktopAutoConnectSweep(
             )
             if (result is BleCommandExchangeResult.Acknowledged) {
                 val decoded = QtResponseDecoder.decode(result.response, ready.unitModel)
+                onDecodedResponse(decoded)
                 deviceReadStore.recordReadIfApplicable(
                     controller = controller,
                     command = action.command,

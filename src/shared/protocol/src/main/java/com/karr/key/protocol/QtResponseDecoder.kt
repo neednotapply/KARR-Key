@@ -15,6 +15,17 @@ data class QtDecodedResponse(
      * a recovered layout; null otherwise. Lets a UI seed a no-hex settings editor from a live read.
      */
     val editableSettings: QtUnitSettings? = null,
+    /**
+     * Vehicle battery voltage from a READ_VEHICLE_BATTERY_VOLTAGE response (command 44): the
+     * little-endian u16 of bytes[0..1], scaled to volts. Null unless this is that response; the
+     * existing [lines] "Voltage:"/"Raw measurement:" text is unchanged.
+     */
+    val batteryVolts: Double? = null,
+    /**
+     * The READ_MODE unit-version byte (payload[2]), as shown in [lines] as "Unit version: <n>".
+     * Null unless this is that response. Not the READ_FIRMWARE_VERSION value.
+     */
+    val unitVersion: Int? = null,
 )
 
 /** A labeled presentation section of decoded unit settings; [lines] repeat the flat response lines. */
@@ -131,6 +142,7 @@ object QtResponseDecoder {
                 "Voltage: ${formatMillivolts(millivolts)}",
                 "Raw measurement: $millivolts mV",
             ),
+            batteryVolts = millivolts / 1000.0,
         )
     }
 
@@ -793,6 +805,7 @@ object QtResponseDecoder {
             ),
             securityState = securityState,
             unitModel = unitModel,
+            unitVersion = payload[2].unsigned(),
         )
     }
 

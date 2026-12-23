@@ -71,6 +71,7 @@ import com.karr.key.protocol.DeviceKeyPurpose
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.KarrVulnerabilityStatus
+import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import kotlinx.coroutines.Dispatchers
@@ -155,6 +156,14 @@ fun KarrDesktopApp(
         }
     }
 
+    // Last-known unit status (armed/battery/unit version), accumulated from decoded responses as
+    // operations are run — see [LiveUnitStatus]. Static: no polling, no extra BLE traffic. Reset
+    // whenever the session leaves Ready or the connected address changes, matching Android.
+    var liveUnitStatus by remember { mutableStateOf(LiveUnitStatus()) }
+    LaunchedEffect(readyState?.address) {
+        liveUnitStatus = LiveUnitStatus()
+    }
+
     // Record what each connection reveals — vulnerability (challenge width) and, once Ready, the
     // model — for the Device badges and the map profile, matching the Android behaviour.
     LaunchedEffect(controller) {
@@ -228,6 +237,7 @@ fun KarrDesktopApp(
             vulnerabilityBadges = vulnerabilityBadges,
             snackbar = snackbar,
             scope = scope,
+            onDecodedResponse = { decoded -> liveUnitStatus = liveUnitStatus.mergedWith(decoded) },
         )
     }
 
@@ -299,6 +309,8 @@ fun KarrDesktopApp(
                                 session = session,
                                 bleState = bleState,
                                 deviceAuthenticated = deviceAuthenticated,
+                                unitMode = unitMode,
+                                liveUnitStatus = liveUnitStatus,
                                 vehicleEventLog = vehicleEventLog,
                                 onClearVehicleEvents = { vehicleEventLog.clear() },
                                 onOpenDevice = {
@@ -349,6 +361,9 @@ fun KarrDesktopApp(
                                 onQueryChanged = { operationsQuery = it },
                                 onFiltersChanged = { operationsFilters = it },
                                 listState = operationsListState,
+                                onDecodedResponse = { decoded ->
+                                    liveUnitStatus = liveUnitStatus.mergedWith(decoded)
+                                },
                             )
                             is AppRoute.OperationDetail -> {
                                 val operation = RecoveredWorkflowCatalog.operationById(route.operationId)
@@ -372,6 +387,9 @@ fun KarrDesktopApp(
                                         onQueryChanged = { operationsQuery = it },
                                         onFiltersChanged = { operationsFilters = it },
                                         listState = operationsListState,
+                                        onDecodedResponse = { decoded ->
+                                            liveUnitStatus = liveUnitStatus.mergedWith(decoded)
+                                        },
                                     )
                                 }
                             }
@@ -466,6 +484,8 @@ private fun DesktopDashboard(
     deviceAuthenticated: Boolean,
     onOpenDevice: () -> Unit,
     onOpenAccessKeys: () -> Unit,
+    unitMode: KarrDeviceMode? = null,
+    liveUnitStatus: LiveUnitStatus = LiveUnitStatus(),
     vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
     onClearVehicleEvents: () -> Unit = {},
 ) {
@@ -502,6 +522,13 @@ private fun DesktopDashboard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+            if (deviceAuthenticated) {
+                UnitStatusCard(
+                    unitMode = unitMode,
+                    liveUnitStatus = liveUnitStatus,
+                    mostRecentVehicleEvent = vehicleEventLog.firstOrNull(),
+                )
             }
             if (vehicleEventLog.isNotEmpty()) {
                 // Gentle ticker so the age labels stay fresh without a new event.
@@ -636,6 +663,7 @@ private fun OperationsRouteContent(
     onQueryChanged: (String) -> Unit,
     onFiltersChanged: (OperationFilters) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    onDecodedResponse: (com.karr.key.protocol.QtDecodedResponse?) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val executor = remember(controller, operationStore, deviceReadStore, snackbar) {
@@ -673,14 +701,19 @@ private fun OperationsRouteContent(
                             unitModel = unitModel,
                             unitMode = unitMode,
                             callbacks = if (operation.mutating) {
-                                OperationExecutionCallbacks()
+                                OperationExecutionCallbacks(
+                                    onDecodedResponse = onDecodedResponse,
+                                )
                             } else {
                                 var status: String? = null
                                 var decodedResponse: com.karr.key.protocol.QtDecodedResponse? = null
                                 var rawResponse: String? = null
                                 OperationExecutionCallbacks(
                                     onStatus = { value -> status = value },
-                                    onDecodedResponse = { value -> decodedResponse = value },
+                                    onDecodedResponse = { value ->
+                                        decodedResponse = value
+                                        onDecodedResponse(value)
+                                    },
                                     onRawResponse = { value -> rawResponse = value },
                                     onSucceeded = {
                                         latestExecutionResult = OperationExecutionResult(
@@ -719,6 +752,62 @@ private fun OperationsRouteContent(
             )
         },
     )
+}
+
+/**
+ * Last-known status of the connected unit — armed state, mode, battery, unit version, and the most
+ * recent vehicle event — as last decoded from the unit's own responses. This is a STATIC "last
+ * known" snapshot, not a live feed: nothing here polls or re-reads the unit, and a field with no
+ * value yet is shown as a placeholder rather than a guessed or zeroed value. Mirrors Android's
+ * `UnitStatusCard` in `com.karr.key.ui`.
+ */
+@Composable
+private fun UnitStatusCard(
+    unitMode: KarrDeviceMode?,
+    liveUnitStatus: LiveUnitStatus,
+    mostRecentVehicleEvent: TimedVehicleEvent?,
+) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Unit status (last known)",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            UnitStatusRow("Armed", liveUnitStatus.armed?.displayName ?: "Not yet read")
+            UnitStatusRow("Mode", unitMode?.displayName ?: "Not yet read")
+            UnitStatusRow(
+                "Battery",
+                liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read",
+            )
+            UnitStatusRow(
+                "Unit version",
+                liveUnitStatus.unitVersion?.toString() ?: "Not yet read",
+            )
+            UnitStatusRow(
+                "Last vehicle event",
+                mostRecentVehicleEvent?.record?.description ?: "No vehicle events yet",
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnitStatusRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** Mirrors [com.karr.key.protocol.QtResponseDecoder]'s millivolt formatting, from whole volts. */
+private fun formatBatteryVolts(volts: Double): String {
+    val millivolts = Math.round(volts * 1000).toInt()
+    return "${millivolts / 1000}.${(millivolts % 1000).toString().padStart(3, '0')} V"
 }
 
 @Composable
