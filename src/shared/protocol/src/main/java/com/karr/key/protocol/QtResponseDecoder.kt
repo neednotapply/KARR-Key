@@ -26,6 +26,11 @@ data class QtDecodedResponse(
      * Null unless this is that response. Not the READ_FIRMWARE_VERSION value.
      */
     val unitVersion: Int? = null,
+    /**
+     * The raw 16-bit violation-inhibit mask from READ_VIOLATION_INHIBIT (null unless this is that
+     * response).
+     */
+    val violationInhibitMask: Int? = null,
 )
 
 /** A labeled presentation section of decoded unit settings; [lines] repeat the flat response lines. */
@@ -332,6 +337,7 @@ object QtResponseDecoder {
 
         return QtDecodedResponse(
             heading = "Violation inhibits",
+            violationInhibitMask = mask,
             lines = buildList {
                 add(
                     "Inhibited triggers: " +

@@ -736,6 +736,14 @@ private fun CommandRow(
                     }
                 }
                 Text(
+                    text = "These chips start from the staged payload, not the unit's current " +
+                        "state. Sending replaces the ENTIRE inhibit mask — read the current " +
+                        "inhibits first (READ_VIOLATION_INHIBIT) to keep the others, or use " +
+                        "Disable triggers in the unit tools.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
                     text = "Pick which alarm inputs are inhibited by name; the two-byte mask " +
                         "is built for you. The driver-door bit follows the connected " +
                         "unit's model.",

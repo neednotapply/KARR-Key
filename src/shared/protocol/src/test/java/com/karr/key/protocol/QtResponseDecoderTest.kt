@@ -219,6 +219,7 @@ class QtResponseDecoderTest {
         assertEquals("Violation inhibits", decoded.heading)
         assertTrue(decoded.lines.contains("Inhibited triggers: Tilt sensor"))
         assertTrue(decoded.lines.contains("Unmapped inhibit flags: 0x1000"))
+        assertEquals(0x1100, decoded.violationInhibitMask)
     }
 
     @Test

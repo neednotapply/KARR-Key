@@ -69,6 +69,7 @@ import com.karr.key.protocol.QtErrorCode
 import com.karr.key.protocol.QtPacket
 import com.karr.key.protocol.QtProtocolCodec
 import com.karr.key.protocol.QtResponseDecoder
+import com.karr.key.protocol.ViolationInhibit
 import com.karr.key.protocol.compatibilityWith
 import com.karr.key.protocol.dangerScore
 import com.karr.key.protocol.evaluate
@@ -159,6 +160,17 @@ fun DeviceOperationScreen(
     var readUnitAddress by remember(operation.id) { mutableStateOf<String?>(null) }
     // Keyed like a pending confirmation, so an open editor never carries over to another unit.
     var showSettingsEditor by remember(
+        operation.id,
+        deviceAuthenticated,
+        liveAddress,
+    ) {
+        mutableStateOf(false)
+    }
+    // The inhibit mask last read on this screen, paired with the address of the unit that answered.
+    // Null means unknown, which keeps the inhibit editor unavailable.
+    var inhibitRead by remember(liveAddress) { mutableStateOf<Pair<String, Int>?>(null) }
+    val lastKnownInhibitMask = inhibitRead?.takeIf { it.first == liveAddress }?.second
+    var showInhibitEditor by remember(
         operation.id,
         deviceAuthenticated,
         liveAddress,
@@ -488,6 +500,11 @@ fun DeviceOperationScreen(
                             (controller.state.value as? BleSessionState.Ready)?.address
                         } else {
                             null
+                        }
+                        // Bound the same way, so a mask can only seed a write to its own unit.
+                        decodedResponse?.violationInhibitMask?.let { mask ->
+                            (controller.state.value as? BleSessionState.Ready)?.address
+                                ?.let { address -> inhibitRead = address to mask }
                         }
                         lastResponse = result.response.rawResponseText(result.rawFrame)
                         deviceReadStore.recordReadIfApplicable(
@@ -1109,6 +1126,27 @@ fun DeviceOperationScreen(
                                     Text("Edit settings…")
                                 }
                             }
+                            if ((decoded.editableSettings != null ||
+                                    decoded.violationInhibitMask != null) &&
+                                unitModel != null &&
+                                deviceAuthenticated &&
+                                liveAddress != null
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showInhibitEditor = true },
+                                    enabled = !sending && lastKnownInhibitMask != null,
+                                ) {
+                                    Text("Disable triggers…")
+                                }
+                                if (lastKnownInhibitMask == null) {
+                                    Text(
+                                        "Read the unit's inhibit state first, using Send on " +
+                                            "the violation inhibit read screen.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             decoded.vehicleVin?.let { vin ->
                                 VinIdentityContent(vin = vin)
                             }
@@ -1198,7 +1236,39 @@ fun DeviceOperationScreen(
             },
         )
     }
+
+    val inhibitSeed = lastKnownInhibitMask
+    if (showInhibitEditor && inhibitSeed != null && editorModel != null &&
+        deviceAuthenticated && liveAddress != null
+    ) {
+        InhibitEditor(
+            currentMask = inhibitSeed,
+            model = editorModel,
+            onDismiss = { showInhibitEditor = false },
+            onWrite = { selected ->
+                showInhibitEditor = false
+                // The unit's mask is unknown once a write is attempted, until it is read again.
+                inhibitRead = null
+                execute(
+                    writeViolationInhibitAction(
+                        ViolationInhibit.payloadOf(selected, editorModel),
+                    ),
+                )
+            },
+        )
+    }
 }
+
+private fun writeViolationInhibitAction(payload: List<Int>) = RecoveredDeviceAction(
+    id = "edit_write_violation_inhibit",
+    label = "Write violation inhibits",
+    description = "Replaces the unit's violation-inhibit mask with the selected triggers.",
+    command = QtCommand.WRITE_VIOLATION_INHIBIT,
+    payload = payload,
+    mutating = true,
+    source = "QTAP ViolationViewModel GetInhibit (customer inhibit-write caller)",
+    singleShot = true,
+)
 
 private fun writeAllSettingsAction(payload: List<Int>) = RecoveredDeviceAction(
     id = "edit_write_all_settings",
