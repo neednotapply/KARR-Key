@@ -273,26 +273,9 @@ object QtResponseDecoder {
                 expectation = "a two-byte inhibit mask",
                 actualBytes = payload.size,
             )
-        val doorFlag = if (unitModel == KarrUnitModel.QT6_CAN) {
-            InhibitFlag(bit = 4, label = "Driver door")
-        } else {
-            InhibitFlag(bit = 1, label = "Door input")
-        }
-        val flags = listOf(
-            InhibitFlag(bit = 0, label = "Shock sensor"),
-            doorFlag,
-            InhibitFlag(bit = 2, label = "Hood"),
-            InhibitFlag(bit = 3, label = "Trunk"),
-            InhibitFlag(bit = 5, label = "Front passenger door"),
-            InhibitFlag(bit = 6, label = "Rear driver door"),
-            InhibitFlag(bit = 7, label = "Rear passenger door"),
-            InhibitFlag(bit = 8, label = "Tilt sensor"),
-        )
-        val inhibited = flags
-            .filter { flag -> mask and (1 shl flag.bit) != 0 }
-            .map(InhibitFlag::label)
-        val knownMask = flags.fold(0) { value, flag -> value or (1 shl flag.bit) }
-        val unmappedMask = mask and knownMask.inv() and 0xffff
+        val inhibited = ViolationInhibit.parse(mask, unitModel)
+            .map { input -> input.label(unitModel) }
+        val unmappedMask = ViolationInhibit.unmappedBits(mask, unitModel)
 
         return QtDecodedResponse(
             heading = "Violation inhibits",
@@ -577,11 +560,6 @@ object QtResponseDecoder {
         value: Int,
         vararg labels: String,
     ): String = labels.getOrNull(value) ?: "Unknown value $value"
-
-    private data class InhibitFlag(
-        val bit: Int,
-        val label: String,
-    )
 
     private fun decodeState(payload: ByteArray): QtDecodedResponse {
         if (payload.isEmpty()) {
