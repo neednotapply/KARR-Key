@@ -373,3 +373,53 @@ same command payload-free, and that was confirmed working on real hardware (a DR
 unit, User mode). The leading `0x00` is therefore a placeholder the firmware ignores,
 not a selector — recorded here so the empty-payload send is not later mistaken for a
 defect and "corrected" to match the decompiled byte.
+
+## Update 2026-12-23 — customer-app UX gap analysis (commands covered; gaps are surfacing)
+
+A feature-level gap analysis of the decompiled customer app (QTAP) against our app, then
+verified against primary sources, confirms the **command surface is effectively complete**:
+every user-facing BLE action in QTAP maps to an operation we already expose. The remaining
+differences are **how recovered data is surfaced** (a live status view, push announcements)
+and **app-side conveniences** — not unrecovered protocol. All items below rest on confirmed
+customer-app callers; nothing is inferred by symmetry.
+
+**Read_Mode status decode** (`StartPage.UpdateDisplay`, ~lines 354-358):
+`mode = Data[0] & 7`; `armed = ((Data[0] & 8) >> 3) | ((Data[0] & 0x80) >> 7)` — armed on
+**bit 3 OR bit 7**; `UnitType.Update(Data[1], Data[2])` → type = `Data[1] & 0xF`, hardware rev =
+`(Data[1] >> 4) + 1`, firmware = `Data[2]`. Battery is a **separate** command 44 response
+(~lines 457-458): `ToUInt16(Data,0) / 1000.0` V. QTAP re-reads `Read_Mode` every 10 s while the
+start page is visible (not battery). → **App fix already landed:** our `decodeMode` tested bit 3
+only and was corrected to bit 3 OR bit 7 (mask `0x88`, commit `5e8e300`); a unit arming via the
+high bit had been mis-read as disarmed, which would also have tripped a false arm-confirm mismatch.
+Live-status surfacing (typed battery/version fields + a status card) is queued; any periodic poll
+must be serialized against user commands (the command exchange has no mutex).
+
+**Remote_Learnt (54) push** (`StartPage.UpdateDisplay`, ~lines 640-643): QTAP shows
+`"Remote Learned " + BitConverter.ToString(message.Data)` — it hex-dumps the **entire** payload,
+checks no length and parses no field. No other handler exists in the customer app. → Provenance
+limit: we may announce that a remote was learned and show the raw payload **labelled undecoded**;
+the fob-ID byte layout/length is **not established**, so it must not be called a serial/fob ID or
+matched to the 5-byte `READ_REMOTES` records.
+
+**CAN_ReadFlag (19) button gating** (`StartPage.LoadButtons`, ~lines 1802-1851; query at ~374-376):
+QTAP queries the flag only on the first mode read, for QT6 CAN v≥42 or DR1 CAN, then **hides
+lock/unlock/silent-lock/silent-unlock when the returned byte is non-zero** (and, for Ford QT6 CAN,
+hides them until any flag arrives). The hide branch has no model/version guard of its own, and the
+flag's **meaning is not established** in the source. → We will surface a **non-hiding hint** only,
+never hard-hide controls; the payload-free query is already hardware-confirmed on DR1 (see prior
+update). QTAP's Ford default-hide is not reproduced.
+
+**Violation-inhibit bit map** (`ViolationViewModel.cs`, ~lines 258-313), matches our
+`ViolationInhibit.kt`: bit 0 shock, 1 driver/all doors (non-CAN), 2 hood, 3 trunk, 4 driver door
+(QT6 CAN), 5 front-passenger, 6 rear-driver, 7 rear-passenger, 8 tilt. QTAP's Settings screen sends
+`Write_all_settings`, waits ~150 ms, then `WriteInhibit()` (`Settings.cs:115, 221-238`). **Quirk not
+to copy:** `Settings.cs:763` force-sets the tilt bit on load. → Queued app work: inhibit switches in
+the unit-settings editor with current-mask pre-load and unknown/hidden-bit preservation (our no-hex
+inhibit control currently lives only in the console and does not pre-load the mask, so a partial
+selection clears the others).
+
+**Out of scope / needs-RE:** scan-list battery from the BLE advertisement (`App.DeviceDiscovered`
+reads `byte5 × 60 / 1000`) is **needs-RE** — the advertisement record must be confirmed on hardware.
+Trips, logs, geofences, speed/push/SMS/email alerts, account/login, and server messaging
+(request-position, remote lock/unlock, immobilizer on/off) are **server-side** in QTAP with no BLE
+bytes, so they stay out of our Bluetooth-only scope.
