@@ -216,15 +216,19 @@ fire-and-read.
 Left out on purpose; exposing any of these is a deliberate, separately-reviewed
 decision, not parity work:
 
-- **Destructive / provisioning:** `WRITE_ALL_SETTINGS`, `WRITE_SPECIFIC_SETTING`,
-  `WRITE_VIN`, `WRITE_VIOLATION_INHIBIT`, `RESET_UNIT`, `SET_SECURE_KEY`,
-  `CONFIGURE_GPIO`. (`RESET_TO_DEFAULT` was in this group; it is now exposed as a
+- **Destructive / provisioning:** `WRITE_SPECIFIC_SETTING`, `WRITE_VIN`,
+  `RESET_UNIT`, `SET_SECURE_KEY`, `CONFIGURE_GPIO`. (`RESET_TO_DEFAULT` was in
+  this group; it is now exposed as a
   confirm-gated installer operation — payload-free with a confirmed caller,
   structurally the same as the already-exposed `CLEAR_REMOTES`, unlike the
   dynamic-payload writes beside it. `WRITE_VIOLATION_INHIBIT` stays off the
   guided-operation surface, but is no longer hex-only: the console now builds its
   two-byte mask from named, model-aware per-input toggles — see the send-side
-  inventory update.)
+  inventory update. `WRITE_ALL_SETTINGS` likewise left this group on 2026-12-23:
+  its recovered customer-app caller is now a no-hex settings editor — see the
+  update below. `WRITE_SPECIFIC_SETTING` (4) stays out: the customer app has no
+  sender for it, so the whole-blob `WRITE_ALL_SETTINGS` is the recovered write
+  path.)
 - **CAN file transfer / bootloader:** `START_CAN_FILE_DOWNLOAD`,
   `CAN_FILE_CHUNK`, `CAN_FILE_DOWNLOAD_COMPLETE`, `CAN_BAUD_FILE`,
   `CAN_LEARN_MODE`, `CAN_FILE_DELETE`, `BOOTLOAD_*`. Installer KNOWN_DATA is
@@ -323,3 +327,26 @@ No new command, decoder, or operation is unlocked by this pass: every enum value
 with a recovered caller is already surfaced, and enum names alone do not satisfy
 the closing rule above. The value is the independent, primary-source
 confirmation that the exposed surface is complete and the setting labels exact.
+
+## Update 2026-12-23 — settings-write path recovered (customer app)
+
+The customer app's own "Save settings" path was recovered first-hand from `QTAP`
+2.15 (`QTAP.SettingsUnit.FullSettings`), decompiled with ILSpy from the in-hand
+managed assembly. It sends **`WRITE_ALL_SETTINGS` (3)**, not
+`WRITE_SPECIFIC_SETTING` (4): `TransparentData.Send(Write_all_settings,
+FullSettings.GetBytes())`. `GetBytes{CAN,Blue,Green,Red,DR}` give the exact
+per-model settings blob (22 bytes; 23 on Blue with the trailing park-light byte),
+each field a recovered `EnumQtParameter*`/`EnumQt*` value at a fixed offset, with
+offsets a model does not use written as 0. The matching `Parse*` readers confirm
+our shipped `QtResponseDecoder` settings offsets byte-for-byte. The customer app
+has **no sender** for `WRITE_SPECIFIC_SETTING` (4) — it appears only as a case in
+the message dispatcher — so the customer-facing write surface is the whole-blob
+write, not per-setting writes.
+
+This closes the provenance gap for a no-hex settings editor: the write caller and
+its payload are confirmed from a recovered, customer-facing caller. It is exposed
+the same way `WRITE_VIOLATION_INHIBIT` is — a **no-hex editor, not a one-tap
+operation** — that reads the current blob, offers named per-field choices (the
+same value sets the decoder already names), and writes the edited blob back with
+`WRITE_ALL_SETTINGS`, key- and confirm-gated. The recovered byte layout lives in
+the code's `source`-cited `QtUnitSettings` model, not in this doc.
