@@ -425,15 +425,59 @@ object RecoveredWorkflowCatalog {
                 source = INSTALLER_SOURCE,
             ),
             mutate(
+                id = "test-oem-disarm",
+                label = "Test OEM disarm output",
+                description =
+                    "Runs the recovered installer OEM-disarm output test: VEHICLE_CONTROL " +
+                        "output selector 0 (the EnumQTOutputs Output_OEM_Disarm ordinal), " +
+                        "confirmed at the installer app's 'Test OEM Disarm' button.",
+                command = QtCommand.VEHICLE_CONTROL,
+                payload = listOf(0),
+                source = INSTALLER_SOURCE,
+            ),
+            mutate(
+                id = "test-horn",
+                label = "Test horn output",
+                description =
+                    "Runs the recovered installer horn output test: VEHICLE_CONTROL output " +
+                        "selector 1 (the EnumQTOutputs Horn ordinal), confirmed at the " +
+                        "installer app's 'Test Horn' button.",
+                command = QtCommand.VEHICLE_CONTROL,
+                payload = listOf(1),
+                source = INSTALLER_SOURCE,
+            ),
+            mutate(
+                id = "test-park-lights",
+                label = "Test park-lights output",
+                description =
+                    "Runs the recovered installer park-lights output test: VEHICLE_CONTROL " +
+                        "output selector 3 (the EnumQTOutputs Park_Lights ordinal), confirmed " +
+                        "at the installer app's 'Test Park Lights' button.",
+                command = QtCommand.VEHICLE_CONTROL,
+                payload = listOf(3),
+                source = INSTALLER_SOURCE,
+            ),
+            mutate(
+                id = "test-oem-trigger",
+                label = "Test OEM trigger output",
+                description =
+                    "Runs the recovered installer OEM-trigger output test: VEHICLE_CONTROL " +
+                        "output selector 4 (the EnumQTOutputs OEM_Trigger ordinal), confirmed " +
+                        "at the installer app's 'Test Trigger OEM Output' button.",
+                command = QtCommand.VEHICLE_CONTROL,
+                payload = listOf(4),
+                source = INSTALLER_SOURCE,
+            ),
+            mutate(
                 id = "test-alarm-output",
                 label = "Run experimental alarm-output test",
                 description =
                     "Drives the recovered alarm output once: VEHICLE_CONTROL with output " +
                         "selector 7, the EnumQTOutputs Output_Alarm ordinal. The selector " +
                         "mechanism is confirmed by the installer app's recovered Vehicle_Control " +
-                        "output tests (horn, immobilizer, park lights, trunk), but no recovered " +
-                        "caller sends this exact output, so a protocol acknowledgement does not " +
-                        "prove the siren physically sounded.",
+                        "output tests (OEM disarm, horn, immobilizer, park lights, OEM trigger, " +
+                        "trunk), but no recovered caller sends this exact output, so a protocol " +
+                        "acknowledgement does not prove the siren physically sounded.",
                 command = QtCommand.VEHICLE_CONTROL,
                 payload = listOf(7),
                 source = INSTALLER_SOURCE,

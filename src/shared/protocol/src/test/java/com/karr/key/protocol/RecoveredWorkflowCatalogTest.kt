@@ -131,7 +131,7 @@ class RecoveredWorkflowCatalogTest {
             operation.command to operation.payload
         }
 
-        assertEquals(39, operations.size)
+        assertEquals(43, operations.size)
         assertEquals(operationPackets.size, operationPackets.distinct().size)
 
         val readState = operations.single { operation ->
@@ -403,6 +403,38 @@ class RecoveredWorkflowCatalogTest {
                 0xDF.toByte(),
             ),
             action.packet(),
+        )
+    }
+
+    @Test
+    fun installerNamedOutputTestsExposeRecoveredVehicleControlSelectors() {
+        val outputs = RecoveredWorkflowCatalog.actionsFor("installer.tests")
+            .filter { candidate -> candidate.command == QtCommand.VEHICLE_CONTROL }
+            .associateBy { candidate -> candidate.payload.single() }
+
+        // The recovered installer "Test <output>" buttons, each an EnumQTOutputs ordinal:
+        // 0 OEM disarm, 1 horn, 3 park lights, 4 OEM trigger, 7 alarm (experimental), 10 trunk.
+        assertEquals(setOf(0, 1, 3, 4, 7, 10), outputs.keys)
+
+        // The four newly surfaced outputs are confirmed real installer callers: mutating, not
+        // experimental, and not confirmation-gated (benign one-shot output pulses, like trunk).
+        listOf(0, 1, 3, 4).forEach { selector ->
+            val action = outputs.getValue(selector)
+            assertTrue(action.mutating)
+            assertFalse(action.experimental)
+            assertFalse(action.requiresSendConfirmation)
+            assertTrue(action.source.contains("Installer"))
+        }
+
+        // Byte-exact recovered packets (the 0xAA start byte is excluded from the two's-complement
+        // checksum): AA | len_hi | len_lo | opcode 0x18 | selector | checksum.
+        assertArrayEquals(
+            byteArrayOf(0xAA.toByte(), 0x00, 0x02, 0x18, 0x00, 0xE6.toByte()),
+            outputs.getValue(0).packet(),
+        )
+        assertArrayEquals(
+            byteArrayOf(0xAA.toByte(), 0x00, 0x02, 0x18, 0x01, 0xE5.toByte()),
+            outputs.getValue(1).packet(),
         )
     }
 

@@ -166,7 +166,7 @@ class KarrNavigationStateTest {
             operation.command to operation.payload
         }
 
-        assertEquals(37, operations.size)
+        assertEquals(41, operations.size)
         assertEquals(packets.size, packets.distinct().size)
         assertEquals(
             UserRole.entries.toSet(),
