@@ -1044,13 +1044,36 @@ fun DeviceOperationScreen(
                                 CopyButton(
                                     text = buildString {
                                         appendLine(decoded.heading)
-                                        decoded.lines.forEach { appendLine(it) }
+                                        val groups = decoded.settingGroups
+                                        if (groups != null) {
+                                            groups.forEach { group ->
+                                                appendLine()
+                                                appendLine(group.label)
+                                                group.lines.forEach { appendLine(it) }
+                                            }
+                                        } else {
+                                            decoded.lines.forEach { appendLine(it) }
+                                        }
                                     }.trim(),
                                     contentDescription = "Copy unit response",
                                 )
                             }
-                            decoded.lines.forEach { line ->
-                                Text(line)
+                            val settingGroups = decoded.settingGroups
+                            if (settingGroups != null) {
+                                settingGroups.forEach { group ->
+                                    Text(
+                                        group.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.semantics { heading() },
+                                    )
+                                    group.lines.forEach { line ->
+                                        Text(line)
+                                    }
+                                }
+                            } else {
+                                decoded.lines.forEach { line ->
+                                    Text(line)
+                                }
                             }
                             decoded.vehicleVin?.let { vin ->
                                 VinIdentityContent(vin = vin)

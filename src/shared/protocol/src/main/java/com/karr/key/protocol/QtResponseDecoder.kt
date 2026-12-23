@@ -9,6 +9,13 @@ data class QtDecodedResponse(
     val unitModel: KarrUnitModel? = null,
     val vehiclePosition: VehiclePosition? = null,
     val vehicleVin: String? = null,
+    val settingGroups: List<QtSettingGroup>? = null,
+)
+
+/** A labeled presentation section of decoded unit settings; [lines] repeat the flat response lines. */
+data class QtSettingGroup(
+    val label: String,
+    val lines: List<String>,
 )
 
 /** A unit's self-reported GPS position, decoded from an extended READ_STATE response. */
@@ -151,110 +158,138 @@ object QtResponseDecoder {
             KarrUnitModel.QT6_GREEN -> greenSettings(payload)
             KarrUnitModel.QT6_RED -> redSettings(payload)
             else -> listOf(
-                "Some model-specific fields are hidden because this settings layout " +
-                    "has not been confirmed for ${unitModel?.displayName ?: "this unit"}.",
+                GroupedSetting(
+                    SettingSection.OTHER,
+                    "Some model-specific fields are hidden because this settings layout " +
+                        "has not been confirmed for ${unitModel?.displayName ?: "this unit"}.",
+                ),
             )
         }
 
+        val settings = commonSettings(payload) + modelSpecific
         return QtDecodedResponse(
             heading = "Unit settings",
-            lines = commonSettings(payload) + modelSpecific,
+            lines = settings.map(GroupedSetting::line),
+            settingGroups = groupSettings(settings),
         )
     }
 
-    private fun commonSettings(payload: ByteArray): List<String> = listOf(
-        setting(payload, 0, "Auto-lock with ignition", ::onOff),
-        setting(payload, 1, "Auto-unlock with ignition", ::onOff),
-        setting(payload, 2, "Passive arm locks doors") {
+    /** Sections follow [SettingSection] order; lines keep decode order and empty sections are omitted. */
+    private fun groupSettings(settings: List<GroupedSetting>): List<QtSettingGroup> =
+        SettingSection.values().mapNotNull { section ->
+            val lines = settings.filter { it.section == section }.map(GroupedSetting::line)
+            if (lines.isEmpty()) null else QtSettingGroup(section.label, lines)
+        }
+
+    private fun commonSettings(payload: ByteArray): List<GroupedSetting> = listOf(
+        setting(SettingSection.LOCKING, payload, 0, "Auto-lock with ignition", ::onOff),
+        setting(SettingSection.LOCKING, payload, 1, "Auto-unlock with ignition", ::onOff),
+        setting(SettingSection.LOCKING, payload, 2, "Passive arm locks doors") {
             choice(it, "No", "Yes")
         },
-        setting(payload, 4, "Lock / unlock pulse") {
+        setting(SettingSection.LOCKING, payload, 4, "Lock / unlock pulse") {
             choice(it, "3.5 seconds", "Short pulse", "Double unlock")
         },
-        setting(payload, 5, "Short pulse duration") {
+        setting(SettingSection.LOCKING, payload, 5, "Short pulse duration") {
             choice(it, "600 ms", "400 ms", "800 ms")
         },
-        setting(payload, 10, "Confirmation chirp duration") {
+        setting(SettingSection.ALARM, payload, 10, "Confirmation chirp duration") {
             choice(it, "35 ms", "14 ms", "55 ms")
         },
-        setting(payload, 17, "Shock sensor sensitivity") { "Level $it" },
-        setting(payload, 18, "Borrowed Car Agreement (BCA) mode duration") { "$it days" },
-        setting(payload, 20, "Dealer arming") {
+        setting(SettingSection.SENSORS, payload, 17, "Shock sensor sensitivity") { "Level $it" },
+        setting(SettingSection.ARMING, payload, 18, "Borrowed Car Agreement (BCA) mode duration") {
+            "$it days"
+        },
+        setting(SettingSection.ARMING, payload, 20, "Dealer arming") {
             choice(it, "Passive after doors", "Passive after timer")
         },
-        setting(payload, 21, "Auto-lock on Bluetooth disconnect", ::onOff),
+        setting(SettingSection.LOCKING, payload, 21, "Auto-lock on Bluetooth disconnect", ::onOff),
     )
 
     private fun canOrDrSettings(
         payload: ByteArray,
         parkLightLabel: String,
-    ): List<String> = listOf(
-        setting(payload, 3, "User arming", ::userArming),
-        setting(payload, 6, "Arm / disarm tones", ::onOff),
-        setting(payload, 7, parkLightLabel, ::onOff),
-        setting(payload, 11, "Factory-alarm output duration", ::factoryOutputDuration),
-        setting(payload, 12, "Arm / disarm trigger polarity") {
+    ): List<GroupedSetting> = listOf(
+        setting(SettingSection.ARMING, payload, 3, "User arming", ::userArming),
+        setting(SettingSection.ALARM, payload, 6, "Arm / disarm tones", ::onOff),
+        setting(SettingSection.ALARM, payload, 7, parkLightLabel, ::onOff),
+        setting(
+            SettingSection.ALARM,
+            payload,
+            11,
+            "Factory-alarm output duration",
+            ::factoryOutputDuration,
+        ),
+        setting(SettingSection.ARMING, payload, 12, "Arm / disarm trigger polarity") {
             choice(it, "Active low", "Active high")
         },
-        setting(payload, 13, "User factory-alarm inhibit", ::onOff),
-        setting(payload, 14, "Alarm output", ::alarmOutput),
-        setting(payload, 16, "Unlock in user mode", ::onOff),
-        setting(payload, 19, "Alarm color") {
+        setting(SettingSection.ALARM, payload, 13, "User factory-alarm inhibit", ::onOff),
+        setting(SettingSection.ALARM, payload, 14, "Alarm output", ::alarmOutput),
+        setting(SettingSection.LOCKING, payload, 16, "Unlock in user mode", ::onOff),
+        setting(SettingSection.ALARM, payload, 19, "Alarm color") {
             choice(it, "Green", "Blue", "Red")
         },
     )
 
-    private fun blueSettings(payload: ByteArray): List<String> = buildList {
-        add(setting(payload, 3, "User arming", ::userArming))
-        add(setting(payload, 6, "Arm / disarm tones", ::onOff))
-        add(setting(payload, 7, "Active-low trunk input", ::onOff))
+    private fun blueSettings(payload: ByteArray): List<GroupedSetting> = buildList {
+        add(setting(SettingSection.ARMING, payload, 3, "User arming", ::userArming))
+        add(setting(SettingSection.ALARM, payload, 6, "Arm / disarm tones", ::onOff))
+        add(setting(SettingSection.SENSORS, payload, 7, "Active-low trunk input", ::onOff))
         add(
-            setting(payload, 8, "Trunk shunt trigger") {
+            setting(SettingSection.SENSORS, payload, 8, "Trunk shunt trigger") {
                 choice(it, "Positive", "Negative")
             },
         )
-        add(setting(payload, 9, "Active-low door inputs", ::onOff))
+        add(setting(SettingSection.SENSORS, payload, 9, "Active-low door inputs", ::onOff))
         add(
-            setting(payload, 11, "Arm / disarm sensitivity") {
+            setting(SettingSection.ARMING, payload, 11, "Arm / disarm sensitivity") {
                 choice(it, "1.5", "3", "4.5", "6")
             },
         )
         add(
-            setting(payload, 12, "Arm / disarm trigger polarity") {
+            setting(SettingSection.ARMING, payload, 12, "Arm / disarm trigger polarity") {
                 choice(it, "Active low", "Active high")
             },
         )
         add(
-            setting(payload, 13, "Inhibit input mode") {
+            setting(SettingSection.SENSORS, payload, 13, "Inhibit input mode") {
                 choice(it, "Automatic", "Active ground")
             },
         )
-        add(setting(payload, 14, "Alarm output", ::alarmOutput))
+        add(setting(SettingSection.ALARM, payload, 14, "Alarm output", ::alarmOutput))
         add(
-            setting(payload, 15, "Dome-light fade") {
+            setting(SettingSection.SENSORS, payload, 15, "Dome-light fade") {
                 choice(it, "Off", "5 seconds", "Learn")
             },
         )
-        add(setting(payload, 16, "Unlock in user mode", ::onOff))
-        add(setting(payload, 19, "OEM trigger duration", ::oemTriggerDuration))
+        add(setting(SettingSection.LOCKING, payload, 16, "Unlock in user mode", ::onOff))
+        add(
+            setting(SettingSection.ALARM, payload, 19, "OEM trigger duration", ::oemTriggerDuration),
+        )
         if (payload.size > 22) {
-            add(setting(payload, 22, "Parking lights as OEM trigger", ::onOff))
+            add(setting(SettingSection.ALARM, payload, 22, "Parking lights as OEM trigger", ::onOff))
         }
     }
 
-    private fun greenSettings(payload: ByteArray): List<String> = listOf(
-        setting(payload, 9, "Active-low door inputs", ::onOff),
-        setting(payload, 11, "Factory-alarm output duration", ::factoryOutputDuration),
+    private fun greenSettings(payload: ByteArray): List<GroupedSetting> = listOf(
+        setting(SettingSection.SENSORS, payload, 9, "Active-low door inputs", ::onOff),
+        setting(
+            SettingSection.ALARM,
+            payload,
+            11,
+            "Factory-alarm output duration",
+            ::factoryOutputDuration,
+        ),
     )
 
-    private fun redSettings(payload: ByteArray): List<String> = listOf(
-        setting(payload, 3, "User arming", ::userArming),
-        setting(payload, 6, "Arm / disarm tones", ::onOff),
-        setting(payload, 7, "Active-low trunk input", ::onOff),
-        setting(payload, 8, "Step unlock", ::onOff),
-        setting(payload, 9, "Active-low door inputs", ::onOff),
-        setting(payload, 14, "Alarm output", ::alarmOutput),
-        setting(payload, 15, "Dome-light fade") {
+    private fun redSettings(payload: ByteArray): List<GroupedSetting> = listOf(
+        setting(SettingSection.ARMING, payload, 3, "User arming", ::userArming),
+        setting(SettingSection.ALARM, payload, 6, "Arm / disarm tones", ::onOff),
+        setting(SettingSection.SENSORS, payload, 7, "Active-low trunk input", ::onOff),
+        setting(SettingSection.LOCKING, payload, 8, "Step unlock", ::onOff),
+        setting(SettingSection.SENSORS, payload, 9, "Active-low door inputs", ::onOff),
+        setting(SettingSection.ALARM, payload, 14, "Alarm output", ::alarmOutput),
+        setting(SettingSection.SENSORS, payload, 15, "Dome-light fade") {
             choice(it, "Off", "5 seconds", "Learn")
         },
     )
@@ -522,12 +557,25 @@ object QtResponseDecoder {
         else -> "Unknown event source (0x${hex2(value)})"
     }
 
+    /** Presentation sections for decoded settings, declared in display order. */
+    private enum class SettingSection(val label: String) {
+        LOCKING("Locking"),
+        ARMING("Arming"),
+        ALARM("Alarm & chirps"),
+        SENSORS("Sensors & inputs"),
+        OTHER("Other"),
+    }
+
+    private data class GroupedSetting(val section: SettingSection, val line: String)
+
     private fun setting(
+        section: SettingSection,
         payload: ByteArray,
         offset: Int,
         label: String,
         display: (Int) -> String,
-    ): String = "$label: ${display(payload[offset].unsigned())}"
+    ): GroupedSetting =
+        GroupedSetting(section, "$label: ${display(payload[offset].unsigned())}")
 
     private fun onOff(value: Int): String = choice(value, "Off", "On")
 
