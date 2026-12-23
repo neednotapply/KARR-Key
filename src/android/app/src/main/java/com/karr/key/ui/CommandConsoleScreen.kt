@@ -65,6 +65,8 @@ import com.karr.key.protocol.QtProtocolCodec
 import com.karr.key.protocol.QtResponseDecoder
 import com.karr.key.protocol.RecoveredDeviceAction
 import com.karr.key.protocol.RecoveredWorkflowCatalog
+import com.karr.key.protocol.ViolationInhibit
+import com.karr.key.protocol.ViolationInhibitInput
 import com.karr.key.protocol.dangerScore
 import com.karr.key.protocol.profile
 import kotlinx.coroutines.launch
@@ -256,6 +258,7 @@ internal fun CommandConsoleScreen(
                         val command = layerCommands[index]
                         CommandRow(
                             command = command,
+                            unitModel = unitModel,
                             payload = payloads[command].orEmpty(),
                             onPayloadChange = { payloads[command] = it },
                             result = results[command],
@@ -533,6 +536,7 @@ private fun ConsoleIntroCard(deviceAuthenticated: Boolean) {
 @Composable
 private fun CommandRow(
     command: QtCommand,
+    unitModel: KarrUnitModel?,
     payload: String,
     onPayloadChange: (String) -> Unit,
     result: ConsoleResult?,
@@ -669,6 +673,35 @@ private fun CommandRow(
                 )
             }
 
+            if (command == QtCommand.WRITE_VIOLATION_INHIBIT) {
+                val inhibited = remember(payload, unitModel) {
+                    violationInhibitSelection(payload, unitModel)
+                }
+                Text(
+                    text = "Inhibited inputs",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ViolationInhibitInput.entries.forEach { input ->
+                        FilterChip(
+                            selected = input in inhibited,
+                            onClick = { onPayloadChange(violationInhibitToggle(payload, input, unitModel)) },
+                            enabled = enabled && !sending,
+                            label = { Text(input.label(unitModel), maxLines = 1) },
+                            modifier = Modifier.testTag("inhibit-chip:${input.name}"),
+                        )
+                    }
+                }
+                Text(
+                    text = "Pick which alarm inputs are inhibited by name; the two-byte mask " +
+                        "below is filled in for you. The driver-door bit follows the connected " +
+                        "unit's model.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             OutlinedTextField(
                 value = payload,
                 onValueChange = onPayloadChange,
@@ -776,6 +809,26 @@ private enum class ConsoleResultKind { ACCEPTED, REJECTED, TIMEOUT, TRANSPORT, I
 internal sealed interface HexPayload {
     data class Bytes(val value: ByteArray) : HexPayload
     data class Invalid(val message: String) : HexPayload
+}
+
+internal fun violationInhibitSelection(
+    payload: String,
+    unitModel: KarrUnitModel?,
+): Set<ViolationInhibitInput> {
+    val bytes = (parseHexPayload(payload) as? HexPayload.Bytes)?.value ?: return emptySet()
+    val mask = (bytes.getOrNull(0)?.toInt()?.and(0xff) ?: 0) or
+        ((bytes.getOrNull(1)?.toInt()?.and(0xff) ?: 0) shl 8)
+    return ViolationInhibit.parse(mask, unitModel)
+}
+
+internal fun violationInhibitToggle(
+    payload: String,
+    input: ViolationInhibitInput,
+    unitModel: KarrUnitModel?,
+): String {
+    val selected = violationInhibitSelection(payload, unitModel)
+    val next = if (input in selected) selected - input else selected + input
+    return ViolationInhibit.payloadOf(next, unitModel).toPayloadHex()
 }
 
 /**

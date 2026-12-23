@@ -121,13 +121,19 @@ were still console-only:
   before dropping the BLE link, never as an operator action; it stays a
   transport internal (Section C), and its empty payload already needs no hex.
 
-`WRITE_VIOLATION_INHIBIT` (41) is the one remaining send whose payload the
-console still fills by hand. Its payload is now fully recovered: a 16-bit
+`WRITE_VIOLATION_INHIBIT` (41) was the one remaining send whose payload the
+console still filled by hand. Its payload is fully recovered — a 16-bit
 little-endian bitfield with one bit per alarm input (shock, hood, trunk, the
-four doors, tilt), the drivers-door bit differing between QT and DR units. Being
-a per-input mask, its honest no-hex surface is a named input checklist that
-builds the mask — a focused, separately-reviewed write feature, not a fixed
-preset. Recorded as the next send-side candidate.
+four doors, tilt), the drivers-door bit differing between QT6 CAN and every
+other model — read first-hand from the customer app's
+`ViolationViewModel.UpdateInhibit` reader and `GetInhibit` writer, which agree.
+That bit map now lives in one shared `ViolationInhibit` model used by both the
+read decoder and a new write surface: the console's `WRITE_VIOLATION_INHIBIT`
+row offers a named, model-aware toggle chip per input and fills the two-byte
+mask in, so the command no longer needs hand-typed hex. It mirrors the recovered
+customer app, whose own inhibit screen is a column of per-input switches
+(`swcInhibitDoorDriver`, `swcInhibitTrunk`, `swcInhibitHood`, …) over a
+load → toggle → write flow.
 
 This inventory also corroborates the callerless-reads finding from the read
 side: `SET_TILT_SENSITIVITY` (49), `SET_MOVEMENT_SENSITIVITY` (76),
@@ -178,7 +184,10 @@ decision, not parity work:
   `CONFIGURE_GPIO`. (`RESET_TO_DEFAULT` was in this group; it is now exposed as a
   confirm-gated installer operation — payload-free with a confirmed caller,
   structurally the same as the already-exposed `CLEAR_REMOTES`, unlike the
-  dynamic-payload writes beside it.)
+  dynamic-payload writes beside it. `WRITE_VIOLATION_INHIBIT` stays off the
+  guided-operation surface, but is no longer hex-only: the console now builds its
+  two-byte mask from named, model-aware per-input toggles — see the send-side
+  inventory update.)
 - **CAN file transfer / bootloader:** `START_CAN_FILE_DOWNLOAD`,
   `CAN_FILE_CHUNK`, `CAN_FILE_DOWNLOAD_COMPLETE`, `CAN_BAUD_FILE`,
   `CAN_LEARN_MODE`, `CAN_FILE_DELETE`, `BOOTLOAD_*`. Installer KNOWN_DATA is

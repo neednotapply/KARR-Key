@@ -7,6 +7,7 @@ import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtCommandLayer
+import com.karr.key.protocol.ViolationInhibitInput
 import com.karr.key.protocol.profile
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -172,6 +173,45 @@ class CommandConsolePayloadTest {
         val huge = "00".repeat(65_535)
         val result = parseHexPayload(huge)
         assertTrue(result is HexPayload.Invalid)
+    }
+
+    @Test
+    fun blankPayloadInhibitsNothing() {
+        assertTrue(violationInhibitSelection("", KarrUnitModel.DR1_CAN).isEmpty())
+    }
+
+    @Test
+    fun togglingTiltSetsTheHighByte() {
+        val result = violationInhibitToggle("", ViolationInhibitInput.TILT, KarrUnitModel.DR1_CAN)
+
+        assertArrayEquals(byteArrayOf(0x00, 0x01), bytesOf(result))
+        assertEquals(
+            setOf(ViolationInhibitInput.TILT),
+            violationInhibitSelection(result, KarrUnitModel.DR1_CAN),
+        )
+    }
+
+    @Test
+    fun driverDoorBitFollowsTheUnitModel() {
+        val input = ViolationInhibitInput.DRIVER_DOOR
+
+        assertArrayEquals(
+            byteArrayOf(0x10, 0x00),
+            bytesOf(violationInhibitToggle("", input, KarrUnitModel.QT6_CAN)),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x02, 0x00),
+            bytesOf(violationInhibitToggle("", input, KarrUnitModel.DR1_CAN)),
+        )
+    }
+
+    @Test
+    fun togglingAnInputTwiceClearsIt() {
+        val model = KarrUnitModel.DR1_CAN
+        val once = violationInhibitToggle("", ViolationInhibitInput.HOOD, model)
+        val twice = violationInhibitToggle(once, ViolationInhibitInput.HOOD, model)
+
+        assertTrue(violationInhibitSelection(twice, model).isEmpty())
     }
 
     private fun bytesOf(text: String): ByteArray {
