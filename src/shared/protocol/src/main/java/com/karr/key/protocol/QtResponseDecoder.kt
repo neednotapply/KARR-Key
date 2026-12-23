@@ -40,6 +40,7 @@ object QtResponseDecoder {
         QtCommand.CHECK_CAN_ERRORS -> decodeCanErrors(packet.payload)
         QtCommand.CAN_READ_FLAG -> decodeCanReadFlag(packet.payload)
         QtCommand.READ_REMOTES -> decodeRemotes(packet.payload)
+        QtCommand.VEHICLE_EVENT -> decodeVehicleEvent(packet.payload)
         else -> null
     }
 
@@ -433,6 +434,111 @@ object QtResponseDecoder {
         )
     }
 
+    /**
+     * Unsolicited VEHICLE_EVENT push. Data[0] is the EnumQTInputs event source; the remaining
+     * bytes carry per-source detail. The source->detail mapping and byte offsets reproduce the
+     * installer's recovered HandleVehicleEvents dispatcher exactly (ignition state at Data[1];
+     * door state at Data[1] with the door id at Data[2]; bump kind and valet button at Data[1],
+     * valet press count a little-endian u16 at Data[2..3]; arm/disarm and bus state carry no
+     * detail). The customer app corroborates the framing and the ignition case. Sources the
+     * dispatcher does not expand are named from the recovered EnumQTInputs ordinals.
+     */
+    private fun decodeVehicleEvent(payload: ByteArray): QtDecodedResponse {
+        val source = payload.getOrNull(0)?.unsigned()
+            ?: return malformed(
+                heading = "Vehicle event",
+                expectation = "at least one event-source byte",
+                actualBytes = payload.size,
+            )
+        fun data(index: Int): Int? = payload.getOrNull(index)?.unsigned()
+        val line = when (source) {
+            INPUT_IGNITION -> "Ignition: ${ignitionState(data(1))}"
+            INPUT_DOORS -> "${doorName(data(2))}: ${doorState(data(1))}"
+            INPUT_BUMP -> "Bump: ${bumpKind(data(1))}"
+            INPUT_VALET -> {
+                val press = valetButton(data(1))
+                if (payload.size >= 4) {
+                    val count = data(2)!! or (data(3)!! shl 8)
+                    "Valet button: $press (count $count)"
+                } else {
+                    "Valet button: $press"
+                }
+            }
+            INPUT_BUS_ACTIVE -> "Bus active"
+            INPUT_BUS_SLEEP -> "Bus sleep"
+            INPUT_ARM -> "Arm"
+            INPUT_DISARM -> "Disarm"
+            else -> inputName(source)
+        }
+        return QtDecodedResponse(heading = "Vehicle event", lines = listOf(line))
+    }
+
+    private fun hex2(value: Int): String = value.toString(16).padStart(2, '0').uppercase(Locale.US)
+
+    private fun ignitionState(value: Int?): String = when (value) {
+        0 -> "Off"
+        1 -> "On"
+        null -> "unknown"
+        else -> "0x${hex2(value)}"
+    }
+
+    private fun doorState(value: Int?): String = when (value) {
+        0 -> "Closed"
+        1 -> "Open"
+        null -> "unknown"
+        else -> "0x${hex2(value)}"
+    }
+
+    private fun bumpKind(value: Int?): String = when (value) {
+        0 -> "Early warning"
+        1 -> "Test trigger"
+        2 -> "Full trigger"
+        null -> "unknown"
+        else -> "0x${hex2(value)}"
+    }
+
+    private fun valetButton(value: Int?): String = when (value) {
+        0 -> "Released"
+        1 -> "Pressed"
+        null -> "unknown"
+        else -> "0x${hex2(value)}"
+    }
+
+    private fun doorName(value: Int?): String = when (value) {
+        0 -> "Front left door"
+        1 -> "Front right door"
+        2 -> "Rear left door"
+        3 -> "Rear right door"
+        4 -> "Trunk"
+        5 -> "Hood"
+        6 -> "Door"
+        14 -> "Any door"
+        null -> "Door"
+        else -> "Door 0x${hex2(value)}"
+    }
+
+    private fun inputName(value: Int): String = when (value) {
+        0 -> "Ignition"
+        1 -> "Doors"
+        2 -> "Disarm"
+        3 -> "Disarm 2"
+        4 -> "Arm"
+        5 -> "Disarm inhibit"
+        6 -> "Arm inhibit"
+        7 -> "Bump"
+        8 -> "Valet"
+        9 -> "Trunk shunt"
+        10 -> "Tilt"
+        11 -> "Remote start"
+        12 -> "Bus sleep"
+        13 -> "Bus active"
+        14 -> "GSM test result"
+        15 -> "GPS test result"
+        16 -> "Server test result"
+        17 -> "GPS position update"
+        else -> "Unknown event source (0x${hex2(value)})"
+    }
+
     private fun setting(
         payload: ByteArray,
         offset: Int,
@@ -771,6 +877,16 @@ object QtResponseDecoder {
     private const val REMOTE_FLAGS_OFFSET = 4
     private const val REMOTE_ACTIVE_BIT = 0x01
     private const val REMOTE_BATTERY_LOW_BIT = 0x02
+
+    // EnumQTInputs ordinals that HandleVehicleEvents expands with per-source detail.
+    private const val INPUT_IGNITION = 0
+    private const val INPUT_DOORS = 1
+    private const val INPUT_DISARM = 2
+    private const val INPUT_ARM = 4
+    private const val INPUT_BUMP = 7
+    private const val INPUT_VALET = 8
+    private const val INPUT_BUS_SLEEP = 12
+    private const val INPUT_BUS_ACTIVE = 13
     private const val COORDINATE_SCALE = 1_000_000.0
     private const val LATITUDE_OFFSET = 90.0
     private const val LONGITUDE_OFFSET = 180.0

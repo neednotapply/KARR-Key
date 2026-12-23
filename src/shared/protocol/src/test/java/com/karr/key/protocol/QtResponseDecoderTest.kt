@@ -312,6 +312,63 @@ class QtResponseDecoderTest {
         assertTrue(decoded.lines.none { line -> line.startsWith("Remote 1:") })
     }
 
+    @Test
+    fun decodesIgnitionVehicleEvent() {
+        // Data[0]=0x00 (Ignition source), Data[1]=0x01 (EnumQTIgnitionState.On).
+        val decoded = decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x00, 0x01))
+
+        assertEquals("Vehicle event", decoded.heading)
+        assertEquals("Ignition: On", decoded.lines.single())
+    }
+
+    @Test
+    fun decodesDoorVehicleEventFromRecoveredByteOrder() {
+        // Doors source=0x01, with door id at Data[2] and state at Data[1] (the installer's
+        // HandleVehicleEvents order): Data[1]=0x01 (Open), Data[2]=0x00 (Front_Left_Door).
+        val decoded = decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x01, 0x01, 0x00))
+
+        assertEquals("Front left door: Open", decoded.lines.single())
+    }
+
+    @Test
+    fun decodesBumpVehicleEvent() {
+        // Bump source=0x07, Data[1]=0x02 (EnumQTBump.Full_Trigger).
+        val decoded = decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x07, 0x02))
+
+        assertEquals("Bump: Full trigger", decoded.lines.single())
+    }
+
+    @Test
+    fun decodesValetVehicleEventWithLittleEndianCount() {
+        // Valet source=0x08, Data[1]=0x01 (Pressed), Data[2..3]=0x03,0x00 -> count 3 (LE).
+        val decoded = decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x08, 0x01, 0x03, 0x00))
+
+        assertEquals("Valet button: Pressed (count 3)", decoded.lines.single())
+    }
+
+    @Test
+    fun decodesSourceOnlyVehicleEvents() {
+        assertEquals("Arm", decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x04)).lines.single())
+        assertEquals("Disarm", decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x02)).lines.single())
+        assertEquals("Bus active", decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x0D)).lines.single())
+        assertEquals("Bus sleep", decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x0C)).lines.single())
+    }
+
+    @Test
+    fun namesUnbranchedVehicleEventSources() {
+        assertEquals("Remote start", decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x0B)).lines.single())
+        assertEquals(
+            "GPS position update",
+            decode(command = QtCommand.VEHICLE_EVENT, payload = bytes(0x11)).lines.single(),
+        )
+    }
+
+    @Test
+    fun rejectsEmptyVehicleEvent() {
+        val decoded = decode(command = QtCommand.VEHICLE_EVENT, payload = ByteArray(0))
+        assertTrue(decoded.lines.single().contains("at least one event-source byte"))
+    }
+
     private fun decode(
         command: QtCommand,
         payload: ByteArray,
