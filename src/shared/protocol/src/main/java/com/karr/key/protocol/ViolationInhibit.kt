@@ -1,5 +1,7 @@
 package com.karr.key.protocol
 
+import java.util.Locale
+
 /**
  * The recovered violation-inhibit bitmask, shared by the READ parser and the WRITE builder so the
  * two can never drift.
@@ -74,4 +76,39 @@ object ViolationInhibit {
         val mask = maskOf(inputs, unitModel)
         return listOf(mask and 0xff, (mask ushr 8) and 0xff)
     }
+
+    /** Little-endian mask from the first two payload bytes (each 0..255); extra bytes ignored here. */
+    fun maskFromPayload(payloadBytes: List<Int>): Int =
+        (payloadBytes.getOrNull(0)?.and(0xff) ?: 0) or
+            ((payloadBytes.getOrNull(1)?.and(0xff) ?: 0) shl 8)
+
+    /** Inputs selected by a raw little-endian payload. */
+    fun selectionFromPayload(
+        payloadBytes: List<Int>,
+        unitModel: KarrUnitModel?,
+    ): Set<ViolationInhibitInput> = parse(maskFromPayload(payloadBytes), unitModel)
+
+    /** What a named-input editor cannot represent and would drop when it rebuilds the payload. */
+    data class InhibitRemainder(val unmappedMask: Int, val extraByteCount: Int) {
+        val isEmpty: Boolean get() = unmappedMask == 0 && extraByteCount == 0
+
+        /** Human sentence for a UI caution, or null when nothing would be dropped. */
+        fun describe(): String? {
+            if (isEmpty) return null
+            val parts = mutableListOf<String>()
+            if (unmappedMask != 0) {
+                val hex = unmappedMask.toString(16).uppercase(Locale.US).padStart(4, '0')
+                parts.add("bits 0x$hex that aren't named inputs")
+            }
+            if (extraByteCount > 0) parts.add("$extraByteCount byte(s) past the two-byte mask")
+            return "Heads up: this payload also has " + parts.joinToString(" and ") +
+                ". Tapping a chip rebuilds the payload from the named inputs and drops that."
+        }
+    }
+
+    fun remainderOf(payloadBytes: List<Int>, unitModel: KarrUnitModel?): InhibitRemainder =
+        InhibitRemainder(
+            unmappedBits(maskFromPayload(payloadBytes), unitModel),
+            (payloadBytes.size - MASK_BYTES).coerceAtLeast(0),
+        )
 }

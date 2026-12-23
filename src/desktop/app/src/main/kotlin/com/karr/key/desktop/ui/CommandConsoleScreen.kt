@@ -701,6 +701,20 @@ private fun CommandRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val droppedNote = remember(payload, unitModel) {
+                    val bytes = (parseHexPayload(payload) as? HexPayload.Bytes)?.value
+                    bytes?.let {
+                        ViolationInhibit.remainderOf(it.map { b -> b.toInt() and 0xff }, unitModel)
+                            .describe()
+                    }
+                }
+                if (droppedNote != null) {
+                    Text(
+                        text = droppedNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
 
             OutlinedTextField(
@@ -817,9 +831,7 @@ internal fun violationInhibitSelection(
     unitModel: KarrUnitModel?,
 ): Set<ViolationInhibitInput> {
     val bytes = (parseHexPayload(payload) as? HexPayload.Bytes)?.value ?: return emptySet()
-    val mask = (bytes.getOrNull(0)?.toInt()?.and(0xff) ?: 0) or
-        ((bytes.getOrNull(1)?.toInt()?.and(0xff) ?: 0) shl 8)
-    return ViolationInhibit.parse(mask, unitModel)
+    return ViolationInhibit.selectionFromPayload(bytes.map { it.toInt() and 0xff }, unitModel)
 }
 
 internal fun violationInhibitToggle(

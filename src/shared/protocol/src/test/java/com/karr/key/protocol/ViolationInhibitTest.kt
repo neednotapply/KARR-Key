@@ -1,6 +1,9 @@
 package com.karr.key.protocol
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ViolationInhibitTest {
@@ -68,6 +71,48 @@ class ViolationInhibitTest {
             ViolationInhibit.parse(mask, KarrUnitModel.DR1_CAN),
         )
         assertEquals(0x1000, ViolationInhibit.unmappedBits(mask, KarrUnitModel.DR1_CAN))
+    }
+
+    @Test
+    fun maskFromPayloadIsLittleEndianAndIgnoresExtraBytes() {
+        assertEquals(0x1100, ViolationInhibit.maskFromPayload(listOf(0x00, 0x11)))
+        assertEquals(0x0001, ViolationInhibit.maskFromPayload(listOf(0x01)))
+        assertEquals(0x0201, ViolationInhibit.maskFromPayload(listOf(0x01, 0x02, 0xff)))
+        assertEquals(0, ViolationInhibit.maskFromPayload(emptyList()))
+    }
+
+    @Test
+    fun selectionFromPayloadNamesTheMappedInputs() {
+        assertEquals(
+            setOf(ViolationInhibitInput.TILT),
+            ViolationInhibit.selectionFromPayload(listOf(0x00, 0x11), KarrUnitModel.DR1_CAN),
+        )
+    }
+
+    @Test
+    fun remainderReportsUnmappedBits() {
+        val remainder = ViolationInhibit.remainderOf(listOf(0x00, 0x11), KarrUnitModel.DR1_CAN)
+        assertEquals(0x1000, remainder.unmappedMask)
+        assertEquals(0, remainder.extraByteCount)
+        val note = remainder.describe()
+        assertNotNull(note)
+        assertTrue(note!!.contains("bits 0x1000"))
+    }
+
+    @Test
+    fun remainderIsEmptyForACleanPayload() {
+        val remainder = ViolationInhibit.remainderOf(listOf(0x01, 0x01), KarrUnitModel.DR1_CAN)
+        assertTrue(remainder.isEmpty)
+        assertNull(remainder.describe())
+    }
+
+    @Test
+    fun remainderCountsBytesPastTheMask() {
+        val remainder =
+            ViolationInhibit.remainderOf(listOf(0x01, 0x00, 0x05), KarrUnitModel.DR1_CAN)
+        assertEquals(0, remainder.unmappedMask)
+        assertEquals(1, remainder.extraByteCount)
+        assertTrue(remainder.describe()!!.contains("1 byte(s) past"))
     }
 
     @Test
