@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
+import com.karr.key.ble.VehicleEventRecord
+import com.karr.key.ble.vehicleEvents
 import com.karr.key.core.KarrTrace
 import com.karr.key.core.ResearchAccess
 import com.karr.key.core.Session
@@ -132,6 +135,18 @@ fun KarrDesktopApp(
         withContext(Dispatchers.IO) { deviceProfileStore.all() }.forEach { (address, profile) ->
             if (profile.vulnerability != KarrVulnerabilityStatus.UNKNOWN) {
                 vulnerabilityBadges[address.uppercase()] = profile.vulnerability
+            }
+        }
+    }
+
+    // Newest-first log of decoded unsolicited VEHICLE_EVENT pushes, surfaced on the dashboard.
+    // Independent collector on the same notifications SharedFlow, matching the Android wiring.
+    val vehicleEventLog = remember { mutableStateListOf<VehicleEventRecord>() }
+    LaunchedEffect(controller) {
+        vehicleEvents(controller.notifications).collect { record ->
+            vehicleEventLog.add(0, record)
+            while (vehicleEventLog.size > 20) {
+                vehicleEventLog.removeAt(vehicleEventLog.size - 1)
             }
         }
     }
@@ -280,6 +295,7 @@ fun KarrDesktopApp(
                                 session = session,
                                 bleState = bleState,
                                 deviceAuthenticated = deviceAuthenticated,
+                                vehicleEventLog = vehicleEventLog,
                                 onOpenDevice = {
                                     navigation.openDevice()
                                     if (bleState.shouldStartHomeScan()) {
@@ -445,6 +461,7 @@ private fun DesktopDashboard(
     deviceAuthenticated: Boolean,
     onOpenDevice: () -> Unit,
     onOpenAccessKeys: () -> Unit,
+    vehicleEventLog: List<VehicleEventRecord> = emptyList(),
 ) {
     val uriHandler = LocalUriHandler.current
     ResponsiveContent(Modifier.fillMaxSize()) { contentModifier ->
@@ -478,6 +495,35 @@ private fun DesktopDashboard(
                         bleState.homeStatus(accessConfigured = session.roles.isNotEmpty()),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            if (vehicleEventLog.isNotEmpty()) {
+                OutlinedCard(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Recent vehicle events",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            vehicleEventLog.forEach { record ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = record.description,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = record.rawHex,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
