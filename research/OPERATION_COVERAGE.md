@@ -423,3 +423,28 @@ reads `byte5 × 60 / 1000`) is **needs-RE** — the advertisement record must be
 Trips, logs, geofences, speed/push/SMS/email alerts, account/login, and server messaging
 (request-position, remote lock/unlock, immobilizer on/off) are **server-side** in QTAP with no BLE
 bytes, so they stay out of our Bluetooth-only scope.
+
+## Update 2026-12-23 — inhibit writer builds the mask fresh; no-hex "Disable triggers" editor shipped
+
+First-hand re-read of the customer app's inhibit **writer** (`ViolationViewModel.cs`): `WriteInhibit()`
+(~line 320) sends `TransparentData.Send(Write_Violation_Inhibit, BitConverter.GetBytes(GetInhibit()))`,
+and `GetInhibit()` (~line 277) builds its `ushort` from `num = 0`, OR-ing in only the eight named input
+flags (`if (DriversDoor) …`, etc.). So the writer **builds the mask fresh and never preserves unmapped
+(unknown) bits** — every `Write_Violation_Inhibit` the customer app sends has all non-named bits cleared.
+This **corrects** the earlier queued-work note that assumed a write should *preserve* unknown/hidden bits:
+the faithful behaviour is the opposite, and it is exactly our existing `ViolationInhibit.payloadOf`
+(mask built from the selected inputs, unmapped = 0). The `UpdateInhibit`/`GetInhibit` pair still agree on
+the bit map; this only concerns what the writer does with bits outside that map.
+
+**Shipped (commit `5caa330`): a no-hex "Disable triggers" editor.** Rather than fold inhibits into the
+settings editor (which would force a two-write `Write_all_settings` → ~150 ms → `WriteInhibit` sequence
+the executor is not built for), inhibits get their **own single-command editor**, since
+`Write_Violation_Inhibit` is independent of `Write_all_settings`. It mirrors the settings editor: a switch
+per input, model-aware labels, its own Review-&-write confirmation, and one `Write_Violation_Inhibit` via
+`payloadOf(selected)`. When a read shows unmapped bits, the editor cautions that writing will clear them —
+the same as the customer app. The raw command console keeps its expert chips and gains a matching
+"replaces the ENTIRE mask" caution. The editable mask is captured together with the address of the unit
+that answered the read (bound like `readUnitAddress`) and used only while that address stays connected, so
+one unit's mask can never seed a write to another. We did **not** copy QTAP's `Settings.cs:763`
+force-tilt-on-load quirk. Reviewed adversarially on two lenses (write-path/provenance and Compose
+state/cross-unit safety) before landing.
