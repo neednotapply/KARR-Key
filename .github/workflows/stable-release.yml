@@ -263,3 +263,57 @@ jobs:
           # --clobber so a re-run of the job replaces rather than errors on an
           # asset that is already attached.
           gh release upload "${GITHUB_REF_NAME}" "${out}"/* --clobber
+
+  # Build the M5StickC Plus research firmware and attach it to the release.
+  # PlatformIO cross-compiles the ESP32 image on Linux (no hardware needed), so
+  # this runs on ubuntu-latest alongside the desktop matrix. Like the desktop
+  # job it depends on `release` and only attaches extra assets: a firmware build
+  # hiccup never gates or unmakes the signed APK release already created above.
+  firmware:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.ref }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Install PlatformIO
+        shell: bash
+        run: |
+          set -euo pipefail
+          pipx install platformio
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+
+      # Exact platform/lib versions are pinned in platformio.ini, so this build
+      # is reproducible; PlatformIO downloads the espressif32 toolchain on first
+      # run. No device is attached — `pio run` only compiles and links.
+      - name: Build the firmware image
+        working-directory: src/firmware/m5stick
+        run: pio run -e m5stick-c-plus
+
+      - name: Collect and attach firmware to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${GITHUB_REF_NAME#v}"
+          out="${RUNNER_TEMP}/firmware-assets"
+          mkdir -p "${out}"
+          bindir="src/firmware/m5stick/.pio/build/m5stick-c-plus"
+
+          # firmware.bin is the flashable image; firmware.elf carries the symbols
+          # for decoding a crash backtrace. Both are produced by every build.
+          cp "${bindir}/firmware.bin" "${out}/KARR-Key-${version}-m5stickc-plus.bin"
+          cp "${bindir}/firmware.elf" "${out}/KARR-Key-${version}-m5stickc-plus.elf"
+
+          gh release upload "${GITHUB_REF_NAME}" "${out}"/* --clobber
