@@ -287,3 +287,39 @@ response layout is recovered — add a `QtResponseDecoder` case. Do **not**
 expose on symmetry or naming alone: a classified command name is not a caller,
 the same way a stripped native function is left honestly auto-named rather than
 guessed.
+
+## Update 2026-12-23 — full enum-inventory cross-check (customer app)
+
+An independent re-extraction of `QTAP` 2.15 reconfirmed the command and
+setting-value coverage from the primary artifact. `QTAP.dll` was unpacked from
+the v2.15 `XABA` AssemblyStore blob in-session (pure-Python LZ4) and all 42
+managed enums were read via a direct ECMA-335 metadata parse. The parse is
+ground-truth-anchored: `EnumQTCommand` yields `RequestAuth`=14, `ProvideAuth`=15,
+`AuthSuccess`=16, `Read_Mode`=34, and `EnumQTInputs` is a contiguous 0..17 — all
+matching the retained notes and the shipped decoders.
+
+- **Command space.** The customer app's `EnumQTCommand` is `0..63`, `67`,
+  `253..255` — a strict subset of `QtCommand.kt` (`0..78`, `253..255`). No
+  customer opcode is unmapped; `64..66` and `68..78` are the dealer/installer
+  commands carried from `FRMBLEDealerApp`/`FRMSWTBLEInstaller`. Coverage is
+  reconfirmed complete, not merely asserted.
+- **Setting values.** The recovered `EnumQtParameter*` value sets match
+  `QtResponseDecoder`'s `choice(...)` labels one-for-one, in ordinal order:
+  LockDuration (3.5 s / short / double), ShortLockTime (600 / 400 / 800 ms),
+  ChirpDuration (35 / 14 / 55 ms), ArmDisarmSensitivity (1.5 / 3 / 4.5 / 6),
+  DealerArmType (passive after doors / after timer), ArmingTrigger (active low /
+  high), Inhibit (automatic / active ground), AlarmColour (green / blue / red),
+  Trigger (positive / negative), ShockLevel (0..15). The no-hex setting labels
+  are therefore byte-accurate to the app's own enums, confirmed independently of
+  the retained notes.
+- **Inputs / outputs / modes.** `EnumQTInputs` (0..17) are all named by the
+  event decoder. `EnumQTOutputs` has 11 ordinals, but only those with a recovered
+  `VEHICLE_CONTROL` per-output test caller are exposed (OEM-disarm 0, horn 1,
+  park-lights 3, OEM-trigger 4, alarm 7); the rest stay unexposed by the closing
+  rule, not by oversight. `EnumQTMode` (0..7:
+  Installer/Dealer/User/No-sale/BCA/Valet/Bootload/Unconfigured) is fully covered.
+
+No new command, decoder, or operation is unlocked by this pass: every enum value
+with a recovered caller is already surfaced, and enum names alone do not satisfy
+the closing rule above. The value is the independent, primary-source
+confirmation that the exposed surface is complete and the setting labels exact.
