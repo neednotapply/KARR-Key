@@ -152,6 +152,19 @@ fun DeviceOperationScreen(
     }
     var lastResponse by remember(operation.id) { mutableStateOf<String?>(null) }
     var sending by remember(operation.id) { mutableStateOf(false) }
+    val liveAddress = (bleState as? BleSessionState.Ready)?.address
+    // The unit address the current editable settings were read from; null when the latest response
+    // has no editable settings. The editor is offered only while this still matches the live unit,
+    // so a snapshot read from one unit can never be written to another.
+    var readUnitAddress by remember(operation.id) { mutableStateOf<String?>(null) }
+    // Keyed like a pending confirmation, so an open editor never carries over to another unit.
+    var showSettingsEditor by remember(
+        operation.id,
+        deviceAuthenticated,
+        liveAddress,
+    ) {
+        mutableStateOf(false)
+    }
 
     fun recordSpecificSettingResult(action: RecoveredDeviceAction, outcome: String) {
         if (action.command != QtCommand.READ_SPECIFIC_SETTING || unitModel == null) return
@@ -468,6 +481,14 @@ fun DeviceOperationScreen(
                             packet = result.response,
                             unitModel = unitModel,
                         )
+                        // Bind the editable snapshot to the unit that answered, so it can never be
+                        // written back to a different unit swapped in afterward. A response without
+                        // editable settings clears the binding.
+                        readUnitAddress = if (decodedResponse?.editableSettings != null) {
+                            (controller.state.value as? BleSessionState.Ready)?.address
+                        } else {
+                            null
+                        }
                         lastResponse = result.response.rawResponseText(result.rawFrame)
                         deviceReadStore.recordReadIfApplicable(
                             controller = controller,
@@ -1075,6 +1096,19 @@ fun DeviceOperationScreen(
                                     Text(line)
                                 }
                             }
+                            if (decoded.editableSettings != null &&
+                                unitModel != null &&
+                                deviceAuthenticated &&
+                                liveAddress != null &&
+                                readUnitAddress == liveAddress
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showSettingsEditor = true },
+                                    enabled = !sending,
+                                ) {
+                                    Text("Edit settings…")
+                                }
+                            }
                             decoded.vehicleVin?.let { vin ->
                                 VinIdentityContent(vin = vin)
                             }
@@ -1145,7 +1179,37 @@ fun DeviceOperationScreen(
             onDismiss = { pendingConfirm = null },
         )
     }
+
+    val seed = decodedResponse?.editableSettings
+    val editorModel = unitModel
+    if (showSettingsEditor && seed != null && editorModel != null &&
+        liveAddress != null && readUnitAddress == liveAddress
+    ) {
+        UnitSettingsEditor(
+            current = seed,
+            model = editorModel,
+            onDismiss = { showSettingsEditor = false },
+            onWrite = { editedSettings ->
+                showSettingsEditor = false
+                val bytes = editedSettings.serialize(editorModel)
+                if (bytes != null) {
+                    execute(writeAllSettingsAction(bytes.map { it.toInt() and 0xff }))
+                }
+            },
+        )
+    }
 }
+
+private fun writeAllSettingsAction(payload: List<Int>) = RecoveredDeviceAction(
+    id = "edit_write_all_settings",
+    label = "Write settings",
+    description = "Overwrites every unit setting with the values from the editor.",
+    command = QtCommand.WRITE_ALL_SETTINGS,
+    payload = payload,
+    mutating = true,
+    source = "QTAP 2.15 FullSettings (customer Save-settings caller)",
+    singleShot = true,
+)
 
 private fun BleSessionState.hasActiveDeviceConnection(): Boolean = when (this) {
     is BleSessionState.DiscoveringUart,
