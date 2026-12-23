@@ -564,6 +564,17 @@ object RecoveredWorkflowCatalog {
                 "Read violation inhibit settings",
                 QtCommand.READ_VIOLATION_INHIBIT,
             ),
+            mutate(
+                id = "reset-to-default",
+                label = "Reset unit to factory defaults",
+                description =
+                    "Sends the recovered installer factory-reset command (RESET_TO_DEFAULT) " +
+                        "once, restoring the unit's configurable settings to their defaults. " +
+                        "Confirmed at the installer app's install-fitment reset step, where it " +
+                        "is sent with no payload.",
+                command = QtCommand.RESET_TO_DEFAULT,
+                source = INSTALLER_SOURCE,
+            ),
         ),
     )
 

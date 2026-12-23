@@ -131,7 +131,7 @@ class RecoveredWorkflowCatalogTest {
             operation.command to operation.payload
         }
 
-        assertEquals(43, operations.size)
+        assertEquals(44, operations.size)
         assertEquals(operationPackets.size, operationPackets.distinct().size)
 
         val readState = operations.single { operation ->
@@ -179,6 +179,27 @@ class RecoveredWorkflowCatalogTest {
                 operation.command == QtCommand.VEHICLE_CONTROL &&
                     operation.payload == listOf(10)
             }.id,
+        )
+    }
+
+    @Test
+    fun resetToDefaultIsARecoveredDestructiveInstallerOperation() {
+        val reset = RecoveredWorkflowCatalog.operations.single { operation ->
+            operation.command == QtCommand.RESET_TO_DEFAULT
+        }
+        // The recovered installer caller sends RESET_TO_DEFAULT with no payload during its
+        // install-fitment reset step, so the exposed operation must carry none either.
+        assertEquals(emptyList<Int>(), reset.payload)
+        assertEquals("reset-to-default", reset.id)
+        assertTrue("a factory reset mutates the unit", reset.mutating)
+        assertFalse("a confirmed recovered caller is not experimental", reset.experimental)
+        assertEquals("Commands", reset.category)
+        // Its destructive classification must gate it behind a send / arm confirmation.
+        assertTrue("a factory reset must require confirmation", reset.requiresSendConfirmation)
+        assertEquals(UserRole.INSTALLER, reset.lowestRole)
+        assertTrue(
+            "reset-to-default is bound only to installer features",
+            reset.bindings.all { binding -> binding.feature.id.startsWith("installer.") },
         )
     }
 
@@ -564,7 +585,7 @@ class RecoveredWorkflowCatalogTest {
             .map { binding -> binding.action }
 
         assertEquals(
-            setOf("clear-remotes", "test-alarm-output", "test-immobilizer-output"),
+            setOf("clear-remotes", "reset-to-default", "test-alarm-output", "test-immobilizer-output"),
             actions.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
         )
         assertTrue(actions.filterNot { it.mutating }.none { it.requiresSendConfirmation })
@@ -576,7 +597,7 @@ class RecoveredWorkflowCatalogTest {
         // Reads and benign state-changes stay one-tap; the arm gate fires only for destructive ops.
         assertTrue(sweep.filterNot { it.mutating }.none { it.requiresSendConfirmation })
         assertEquals(
-            setOf("clear-remotes"),
+            setOf("clear-remotes", "reset-to-default"),
             sweep.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
         )
     }
