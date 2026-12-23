@@ -350,3 +350,26 @@ operation** — that reads the current blob, offers named per-field choices (the
 same value sets the decoder already names), and writes the edited blob back with
 `WRITE_ALL_SETTINGS`, key- and confirm-gated. The recovered byte layout lives in
 the code's `source`-cited `QtUnitSettings` model, not in this doc.
+
+## Update 2026-12-23 — console made no-hex-first; CAN read-flag request byte clarified
+
+**The command console now defaults to its recovered no-hex controls, with raw hex
+behind an "Advanced" disclosure.** No new caller was recovered for this; it is a
+presentation change over the payloads already confirmed above. For any command that
+has a no-hex control — the `WRITE_VIOLATION_INHIBIT` toggle chips, the `SNOW_MODE`
+duration field, or a recovered preset list (`LEARN_DOORS`, `REMOTE_TEST_MODE`,
+`READ_SPECIFIC_SETTING`, and any Operations-derived preset) — the raw "Payload (hex)"
+field is hidden by default behind an "Edit raw payload (advanced)" toggle, and the
+recovered preset chips now show which value is active. Commands with no recovered
+control still show the hex field by default, so nothing is hidden that has no no-hex
+alternative, and no payload is invented. This advances the "users should not
+hand-type hex" goal across the whole recovered surface at once rather than one
+command at a time.
+
+**`CAN_READ_FLAG` (19) request carries an ignored placeholder byte.** The customer
+app issues the read as `TransparentData.Send(CAN_ReadFlag, new byte[1] { 0 })`
+(`QTAP StartPage.UpdateDisplay`, gated to QT6 CAN v≥42 / DR1 CAN). Our app sends the
+same command payload-free, and that was confirmed working on real hardware (a DR1 CAN
+unit, User mode). The leading `0x00` is therefore a placeholder the firmware ignores,
+not a selector — recorded here so the empty-payload send is not later mistaken for a
+defect and "corrected" to match the decompiled byte.
