@@ -579,25 +579,41 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
-    fun onlyDestructiveOrExperimentalActionsRequireSendConfirmation() {
+    fun destructiveExperimentalOrArmingActionsRequireSendConfirmation() {
         val actions = RecoveredWorkflowCatalog.operations
             .flatMap { operation -> operation.bindings }
             .map { binding -> binding.action }
 
         assertEquals(
-            setOf("clear-remotes", "reset-to-default", "test-alarm-output", "test-immobilizer-output"),
+            setOf(
+                "clear-remotes",
+                "reset-to-default",
+                "test-alarm-output",
+                "test-immobilizer-output",
+                "lock-arm",
+                "silent-lock",
+            ),
             actions.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
         )
         assertTrue(actions.filterNot { it.mutating }.none { it.requiresSendConfirmation })
+        // Every action that arms the vehicle must be gated behind a confirmation (and at least one
+        // such action exists, so this is not vacuously satisfied).
+        assertTrue(actions.any { it.expectedSecurityState == QtSecurityState.ARMED })
+        assertTrue(
+            actions.filter { it.expectedSecurityState == QtSecurityState.ARMED }
+                .all { it.requiresSendConfirmation },
+        )
     }
 
     @Test
-    fun autoConnectSweepConfirmsOnlyDestructiveOperationsAtArmTime() {
+    fun autoConnectSweepConfirmsDestructiveOrArmingOperationsAtArmTime() {
         val sweep = RecoveredWorkflowCatalog.autoConnectOperations
-        // Reads and benign state-changes stay one-tap; the arm gate fires only for destructive ops.
+        // Reads and benign state-changes stay one-tap; the gate fires for destructive operations
+        // and for any operation that arms the vehicle (LOCK_DOORS / SILENT_LOCK carry an ARMED
+        // binding, so they confirm before the sweep broadcasts them to every unit it finds).
         assertTrue(sweep.filterNot { it.mutating }.none { it.requiresSendConfirmation })
         assertEquals(
-            setOf("clear-remotes", "reset-to-default"),
+            setOf("clear-remotes", "reset-to-default", "lock-doors-00", "silent-lock-00"),
             sweep.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
         )
     }

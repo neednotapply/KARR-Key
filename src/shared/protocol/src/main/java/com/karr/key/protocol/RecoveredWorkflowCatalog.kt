@@ -42,11 +42,14 @@ data class RecoveredDeviceAction(
 
     /**
      * Whether a UI must get an explicit confirmation before sending this action: its command is
-     * confirmation-gated by the same [QtCommandProfile] the raw console uses, or the action is an
-     * experimental candidate. Derived, so it cannot drift from the command classification.
+     * confirmation-gated by the same [QtCommandProfile] the raw console uses, the action is an
+     * experimental candidate, or it arms the vehicle (an [expectedSecurityState] of
+     * [QtSecurityState.ARMED]) — so a one-tap arm can never immobilize a vehicle by accident.
+     * Derived, so it cannot drift from the command classification.
      */
     val requiresSendConfirmation: Boolean
-        get() = command.profile.requiresConfirmation || experimental
+        get() = command.profile.requiresConfirmation || experimental ||
+            expectedSecurityState == QtSecurityState.ARMED
 
     fun packet(): ByteArray = QtProtocolCodec.generateOriginal(
         command = command,
@@ -110,10 +113,12 @@ data class RecoveredDeviceOperation(
     /**
      * Whether a UI must confirm before sending this operation, or before arming an auto-connect
      * sweep with it: its command is confirmation-gated by the same [QtCommandProfile] the console
-     * uses, or the operation is experimental. Derived, so it cannot drift from the classification.
+     * uses, the operation is experimental, or any binding arms the vehicle (an expected security
+     * state of [QtSecurityState.ARMED]). Derived, so it cannot drift from the classification.
      */
     val requiresSendConfirmation: Boolean
-        get() = command.profile.requiresConfirmation || experimental
+        get() = command.profile.requiresConfirmation || experimental ||
+            bindings.any { binding -> binding.action.expectedSecurityState == QtSecurityState.ARMED }
 }
 
 /**
