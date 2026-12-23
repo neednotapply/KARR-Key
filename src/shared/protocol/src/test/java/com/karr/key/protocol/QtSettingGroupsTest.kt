@@ -1,6 +1,7 @@
 package com.karr.key.protocol
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -116,6 +117,40 @@ class QtSettingGroupsTest {
             KarrUnitModel.DR1_CAN,
         )!!
         assertNull(specific.settingGroups)
+    }
+
+    @Test
+    fun attachesParsedEditableSettingsForEveryRecoveredModel() {
+        // A READ with a recovered layout exposes an editable snapshot that equals a direct parse,
+        // so a no-hex editor can seed from the live read.
+        val recovered = listOf(
+            KarrUnitModel.QT6_CAN,
+            KarrUnitModel.QT6_BLUE,
+            KarrUnitModel.QT6_GREEN,
+            KarrUnitModel.QT6_RED,
+            KarrUnitModel.DR1_CAN,
+        )
+        recovered.forEach { model ->
+            val decoded = decodeSettings(CAPTURED_PAYLOAD, model)
+            assertNotNull("editable settings for ${model.displayName}", decoded.editableSettings)
+            assertEquals(QtUnitSettings.parse(CAPTURED_PAYLOAD, model), decoded.editableSettings)
+        }
+    }
+
+    @Test
+    fun leavesEditableSettingsNullWhenLayoutUnknownOrResponseIsNotSettings() {
+        // A model with no recovered layout stays read-only: grouped lines, but nothing to edit.
+        assertNull(decodeSettings(CAPTURED_PAYLOAD, KarrUnitModel.DR2_ESP).editableSettings)
+        // No model identified yet.
+        assertNull(decodeSettings(CAPTURED_PAYLOAD, null).editableSettings)
+        // A malformed (too-short) settings payload.
+        assertNull(decodeSettings(ByteArray(3), KarrUnitModel.DR1_CAN).editableSettings)
+        // A response that is not a settings read.
+        val specific = QtResponseDecoder.decode(
+            packet(QtCommand.READ_SPECIFIC_SETTING, byteArrayOf(0x04, 0x02)),
+            KarrUnitModel.DR1_CAN,
+        )!!
+        assertNull(specific.editableSettings)
     }
 
     private fun decodeSettings(payload: ByteArray, model: KarrUnitModel?): QtDecodedResponse =

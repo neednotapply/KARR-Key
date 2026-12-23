@@ -4,6 +4,9 @@ package com.karr.key.protocol
 interface QtSettingValue {
     val code: Int
     val label: String
+
+    /** False for a value an editor must not offer, though it may still be read and written. */
+    val selectable: Boolean get() = true
 }
 
 enum class QtOnOff(override val code: Int, override val label: String) : QtSettingValue {
@@ -80,6 +83,9 @@ enum class QtArmingTrigger(override val code: Int, override val label: String) :
      * GetBytes writes it back, so it has to survive a round trip.
      */
     UNDEFINED_2(2, "Unknown value 2"),
+    ;
+
+    override val selectable: Boolean get() = this != UNDEFINED_2
 }
 
 enum class QtInhibitMode(override val code: Int, override val label: String) : QtSettingValue {

@@ -10,6 +10,11 @@ data class QtDecodedResponse(
     val vehiclePosition: VehiclePosition? = null,
     val vehicleVin: String? = null,
     val settingGroups: List<QtSettingGroup>? = null,
+    /**
+     * The parsed, editable settings when this is a READ_ALL_SETTINGS response for a unit model with
+     * a recovered layout; null otherwise. Lets a UI seed a no-hex settings editor from a live read.
+     */
+    val editableSettings: QtUnitSettings? = null,
 )
 
 /** A labeled presentation section of decoded unit settings; [lines] repeat the flat response lines. */
@@ -171,6 +176,7 @@ object QtResponseDecoder {
             heading = "Unit settings",
             lines = settings.map(GroupedSetting::line),
             settingGroups = groupSettings(settings),
+            editableSettings = unitModel?.let { QtUnitSettings.parse(payload, it) },
         )
     }
 
