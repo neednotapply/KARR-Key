@@ -666,7 +666,8 @@ private fun CommandRow(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     knownPayloads.forEach { known ->
                         val hex = known.payload.toPayloadHex()
-                        SuggestionChip(
+                        FilterChip(
+                            selected = payload.trim().equals(hex, ignoreCase = true),
                             onClick = { onPayloadChange(hex) },
                             enabled = enabled && !sending,
                             label = { Text("${known.label} · $hex", maxLines = 1) },
@@ -692,7 +693,8 @@ private fun CommandRow(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     researchedPayloads.forEach { preset ->
                         val hex = preset.payload.toPayloadHex()
-                        SuggestionChip(
+                        FilterChip(
+                            selected = payload.trim().equals(hex, ignoreCase = true),
                             onClick = { onPayloadChange(hex) },
                             enabled = enabled && !sending,
                             label = { Text("${preset.label} · $hex", maxLines = 1) },
@@ -734,7 +736,7 @@ private fun CommandRow(
                 }
                 Text(
                     text = "Pick which alarm inputs are inhibited by name; the two-byte mask " +
-                        "below is filled in for you. The driver-door bit follows the connected " +
+                        "is built for you. The driver-door bit follows the connected " +
                         "unit's model.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -803,19 +805,50 @@ private fun CommandRow(
                 )
             }
 
-            OutlinedTextField(
-                value = payload,
-                onValueChange = onPayloadChange,
-                label = { Text("Payload (hex)") },
-                placeholder = { Text("e.g. 01 1E — leave blank for none") },
-                enabled = enabled && !sending,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("command-payload:${command.name}"),
-            )
+            val hasNoHexControl = command == QtCommand.WRITE_VIOLATION_INHIBIT ||
+                command == QtCommand.SNOW_MODE ||
+                knownPayloads.isNotEmpty() ||
+                researchedPayloads.isNotEmpty()
+            val showRawPayload = rememberSaveable { mutableStateOf(false) }
+            if (hasNoHexControl) {
+                TextButton(
+                    onClick = { showRawPayload.value = !showRawPayload.value },
+                    enabled = enabled && !sending,
+                    modifier = Modifier.testTag("command-raw-toggle:${command.name}"),
+                ) {
+                    Text(
+                        if (showRawPayload.value) {
+                            "Hide raw payload"
+                        } else {
+                            "Edit raw payload (advanced)"
+                        },
+                    )
+                }
+            }
+            if (hasNoHexControl && !showRawPayload.value && payload.isNotBlank()) {
+                Text(
+                    text = "Payload: ${payload.uppercase()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("command-staged-payload:${command.name}"),
+                )
+            }
+            if (showRawPayload.value || !hasNoHexControl) {
+                OutlinedTextField(
+                    value = payload,
+                    onValueChange = onPayloadChange,
+                    label = { Text("Payload (hex)") },
+                    placeholder = { Text("e.g. 01 1E — leave blank for none") },
+                    enabled = enabled && !sending,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("command-payload:${command.name}"),
+                )
+            }
 
             result?.let { ConsoleResultBlock(it) }
         }
