@@ -277,6 +277,41 @@ class QtResponseDecoderTest {
         assertTrue(decoded.lines.single().contains("a single flag byte"))
     }
 
+    @Test
+    fun decodesLearnedRemotesWithSerialAndBattery() {
+        // Two 5-byte records: little-endian u32 serial + flags (bit0 active, bit1 battery-low).
+        // Slot 1 serial 0x00000101=257, flags 0x01 (active, battery OK).
+        // Slot 2 serial 0x00000002=2, flags 0x03 (active, battery low).
+        val decoded = decode(
+            command = QtCommand.READ_REMOTES,
+            payload = bytes(
+                0x01, 0x01, 0x00, 0x00, 0x01,
+                0x02, 0x00, 0x00, 0x00, 0x03,
+            ),
+        )
+
+        assertEquals("Learned remotes", decoded.heading)
+        assertTrue(decoded.lines.contains("Learned remotes: 2"))
+        assertTrue(decoded.lines.any { line -> line.contains("serial 257") && line.contains("battery OK") })
+        assertTrue(decoded.lines.any { line -> line.contains("serial 2") && line.contains("battery low") })
+    }
+
+    @Test
+    fun skipsInactiveRemoteSlots() {
+        // Slot 1 inactive (flags 0x00), slot 2 active (flags 0x01, serial 5).
+        val decoded = decode(
+            command = QtCommand.READ_REMOTES,
+            payload = bytes(
+                0xAA, 0xBB, 0xCC, 0xDD, 0x00,
+                0x05, 0x00, 0x00, 0x00, 0x01,
+            ),
+        )
+
+        assertTrue(decoded.lines.contains("Learned remotes: 1"))
+        assertTrue(decoded.lines.any { line -> line.contains("serial 5") })
+        assertTrue(decoded.lines.none { line -> line.startsWith("Remote 1:") })
+    }
+
     private fun decode(
         command: QtCommand,
         payload: ByteArray,

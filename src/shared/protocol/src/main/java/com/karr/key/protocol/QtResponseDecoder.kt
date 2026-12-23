@@ -39,6 +39,7 @@ object QtResponseDecoder {
             decodeViolationInhibit(packet.payload, unitModel)
         QtCommand.CHECK_CAN_ERRORS -> decodeCanErrors(packet.payload)
         QtCommand.CAN_READ_FLAG -> decodeCanReadFlag(packet.payload)
+        QtCommand.READ_REMOTES -> decodeRemotes(packet.payload)
         else -> null
     }
 
@@ -385,6 +386,53 @@ object QtResponseDecoder {
         )
     }
 
+    /**
+     * Learned remotes from READ_REMOTES: up to eight fixed 5-byte records. Each record is a
+     * little-endian uint32 serial (bytes 0-3) and a flags byte (byte 4: bit0 active, bit1 battery
+     * low), mirroring the recovered RemoteModel(byte[], index) constructor and the installer loop
+     * that keeps only Active records. Only active records are listed, as the recovered app does.
+     */
+    private fun decodeRemotes(payload: ByteArray): QtDecodedResponse {
+        if (payload.size < REMOTE_RECORD_BYTES) {
+            return malformed(
+                heading = "Learned remotes",
+                expectation = "at least one $REMOTE_RECORD_BYTES-byte remote record",
+                actualBytes = payload.size,
+            )
+        }
+        val availableSlots = payload.size / REMOTE_RECORD_BYTES
+        val slotCount = minOf(availableSlots, MAX_REMOTE_SLOTS)
+        val active = buildList {
+            repeat(slotCount) { slot ->
+                val offset = slot * REMOTE_RECORD_BYTES
+                val flags = payload[offset + REMOTE_FLAGS_OFFSET].unsigned()
+                if (flags and REMOTE_ACTIVE_BIT != 0) {
+                    val serial = payload.u32LittleEndian(offset)!!
+                    val battery = if (flags and REMOTE_BATTERY_LOW_BIT != 0) {
+                        "battery low"
+                    } else {
+                        "battery OK"
+                    }
+                    add("Remote ${slot + 1}: serial $serial, $battery")
+                }
+            }
+        }
+        return QtDecodedResponse(
+            heading = "Learned remotes",
+            lines = buildList {
+                add("Learned remotes: ${active.size}")
+                if (active.isEmpty()) {
+                    add("No active remotes are stored in the returned records.")
+                } else {
+                    addAll(active)
+                }
+                if (availableSlots < MAX_REMOTE_SLOTS) {
+                    add("Partial list: $availableSlots of $MAX_REMOTE_SLOTS slots returned.")
+                }
+            },
+        )
+    }
+
     private fun setting(
         payload: ByteArray,
         offset: Int,
@@ -718,6 +766,11 @@ object QtResponseDecoder {
     private const val SETTINGS_RESPONSE_BYTES = 22
     private const val VIOLATION_INHIBIT_BYTES = 2
     private const val CAN_ERROR_FLAG_BYTES = 4
+    private const val REMOTE_RECORD_BYTES = 5
+    private const val MAX_REMOTE_SLOTS = 8
+    private const val REMOTE_FLAGS_OFFSET = 4
+    private const val REMOTE_ACTIVE_BIT = 0x01
+    private const val REMOTE_BATTERY_LOW_BIT = 0x02
     private const val COORDINATE_SCALE = 1_000_000.0
     private const val LATITUDE_OFFSET = 90.0
     private const val LONGITUDE_OFFSET = 180.0

@@ -159,17 +159,18 @@ decision, not parity work:
 
 ## Decoder coverage (secondary gap)
 
-`QtResponseDecoder` decodes **11** commands to fields: the nine device reads
+`QtResponseDecoder` decodes **12** commands to fields: the nine device reads
 (`READ_ALL_SETTINGS`, `READ_SPECIFIC_SETTING`, `READ_STATE`, `READ_MODE`,
 `READ_VIN`, `READ_VIOLATIONS`, `READ_VIOLATION_INHIBIT`,
 `READ_FIRMWARE_VERSION`, `READ_VEHICLE_BATTERY_VOLTAGE`) plus `CHECK_CAN_ERRORS`
-(four bus-health flag bytes) and `CAN_READ_FLAG` (a single status byte) — the
-latter two added from the 2026-12-22 update's recovered layouts, confirmed in
-both the dealer and customer handlers. Other exposed reads (`READ_SERIAL`,
-`READ_RESET_CAUSE`, `READ_IO_PROTECTION`, `GET_TILT_SENSITIVITY`, `CAN_FILENAME`,
-`CAN_FILE_VERSION`, `BUS_STATE`, `GMLAN_TIMING_READ`) are still shown raw.
-`READ_STATE`'s GPS position is already decoded; `READ_REMOTES` (eight 5-byte
-records) and the unsolicited `VEHICLE_EVENT` push remain decoder candidates. The M5Stick firmware now mirrors **7 of the 9**
+(four bus-health flag bytes), `CAN_READ_FLAG` (a single status byte), and
+`READ_REMOTES` (eight 5-byte records, each a little-endian serial plus active
+and battery-low flags) — the last three added from the 2026-12-22 update's
+recovered layouts, confirmed first-hand in the apps' handlers. Other exposed
+reads (`READ_SERIAL`, `READ_RESET_CAUSE`, `READ_IO_PROTECTION`,
+`GET_TILT_SENSITIVITY`, `CAN_FILENAME`, `CAN_FILE_VERSION`, `BUS_STATE`,
+`GMLAN_TIMING_READ`) are still shown raw. `READ_STATE`'s GPS position is already
+decoded; the unsolicited `VEHICLE_EVENT` push remains the main decoder candidate. The M5Stick firmware now mirrors **7 of the 9**
 (`decodeModeResponse`/`State`/`Battery`/`Firmware`/`Violations`, plus
 `decodeViolationInhibit` and `decodeSettings`, added for the firmware's
 `READ_VIOLATION_INHIBIT` (opcode 40) and `READ_ALL_SETTINGS` (opcode 1) reads).
