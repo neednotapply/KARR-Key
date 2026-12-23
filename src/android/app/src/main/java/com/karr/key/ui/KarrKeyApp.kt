@@ -1029,7 +1029,8 @@ internal fun DashboardScreen(
             Column(
                 modifier = contentModifier
                     .fillMaxSize()
-                    .padding(vertical = 16.dp),
+                    .padding(vertical = 16.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
             OutlinedCard(
@@ -1163,12 +1164,11 @@ internal fun DashboardScreen(
             }
             OutlinedCard(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                    .fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1179,8 +1179,7 @@ internal fun DashboardScreen(
                     )
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
+                            .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
