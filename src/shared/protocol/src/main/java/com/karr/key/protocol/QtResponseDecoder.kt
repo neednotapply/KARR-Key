@@ -900,7 +900,10 @@ object QtResponseDecoder {
     private const val MAX_VIOLATION_SLOTS = 12
     private const val NO_VIOLATION_SOURCE = 0xff
     private const val MODE_RESPONSE_BYTES = 3
-    private const val MODE_ARMED_MASK = 0x08
+    // QTAP's StartPage decodes the Read_Mode status byte as armed when bit 3 OR bit 7 is set
+    // (Armed = ((Data[0] & 8) >> 3) | ((Data[0] & 0x80) >> 7)); the any-bit mask reproduces that,
+    // so a unit that reports only the high bit is not mis-read as disarmed.
+    private const val MODE_ARMED_MASK = 0x88
     private const val SETTINGS_RESPONSE_BYTES = 22
     private const val VIOLATION_INHIBIT_BYTES = 2
     private const val CAN_ERROR_FLAG_BYTES = 4

@@ -146,6 +146,25 @@ class QtResponseDecoderTest {
     }
 
     @Test
+    fun decodesModeArmedFromEitherStatusBit() {
+        // QTAP reads the mode status byte as armed on bit 3 OR bit 7; a unit that reports only the
+        // high bit must still decode as armed, or it would trip a false arm-confirmation mismatch.
+        val armedHighBit = decode(
+            command = QtCommand.READ_MODE,
+            payload = bytes(KarrDeviceMode.USER.code or 0x80, 0x04, 0x2A),
+        )
+        assertEquals(QtSecurityState.ARMED, armedHighBit.securityState)
+        assertTrue(armedHighBit.lines.contains("Security: Armed"))
+
+        val disarmed = decode(
+            command = QtCommand.READ_MODE,
+            payload = bytes(KarrDeviceMode.USER.code, 0x04, 0x2A),
+        )
+        assertEquals(QtSecurityState.DISARMED, disarmed.securityState)
+        assertTrue(disarmed.lines.contains("Security: Disarmed"))
+    }
+
+    @Test
     fun decodesCapturedDr1SettingsIntoNamedValues() {
         val decoded = decode(
             command = QtCommand.READ_ALL_SETTINGS,
