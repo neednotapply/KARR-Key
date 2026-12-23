@@ -1134,11 +1134,31 @@ internal fun DashboardScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "Recent vehicle events",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Recent vehicle events",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            CopyButton(
+                                text = buildString {
+                                    appendLine("Recent vehicle events")
+                                    vehicleEventLog.forEach { event ->
+                                        appendLine()
+                                        appendLine(
+                                            "${event.record.description} — " +
+                                                vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
+                                        )
+                                        appendLine(event.record.rawHex)
+                                    }
+                                }.trim(),
+                                contentDescription = "Copy vehicle events",
+                            )
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             vehicleEventLog.forEach { event ->
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
