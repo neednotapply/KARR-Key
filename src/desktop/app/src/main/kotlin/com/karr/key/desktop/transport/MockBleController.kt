@@ -64,6 +64,7 @@ class MockBleController(
 
     private var scanJob: Job? = null
     private var connectJob: Job? = null
+    private var eventJob: Job? = null
 
     override fun startScan(): Result<Unit> {
         KarrTrace.log(KarrTrace.SWEEP) { "manual scan started (mock)" }
@@ -101,6 +102,7 @@ class MockBleController(
         val target = _devices.value.firstOrNull { it.address == address } ?: fakeUnit
         KarrTrace.log(KarrTrace.BLE) { "connect ${target.name} ($address)" }
         connectJob?.cancel()
+        eventJob?.cancel()
         connectJob = scope.launch {
             _state.value = BleSessionState.Connecting(address)
             delay(400)
@@ -130,6 +132,7 @@ class MockBleController(
                     receivePhy = BlePhy.LE_1M,
                 ),
             )
+            startVehicleEventSimulation()
         }
         return Result.success(Unit)
     }
@@ -137,8 +140,33 @@ class MockBleController(
     override fun disconnect() {
         connectJob?.cancel()
         connectJob = null
+        eventJob?.cancel()
+        eventJob = null
         KarrTrace.log(KarrTrace.BLE) { "disconnect (mock)" }
         _state.value = BleSessionState.Idle
+    }
+
+    /**
+     * Streams a rotating set of sample VEHICLE_EVENT pushes once the session is Ready, so the
+     * dashboard's "Recent vehicle events" feed is populated in a mock session with no real unit
+     * to generate them. Dev-only: this controller runs only under KARR_BLE=mock. Each emission is
+     * a genuine VEHICLE_EVENT frame the shared decoder understands, not a bespoke UI shortcut.
+     */
+    private fun startVehicleEventSimulation() {
+        eventJob?.cancel()
+        eventJob = scope.launch {
+            delay(FIRST_EVENT_DELAY_MILLIS)
+            var index = 0
+            while (true) {
+                val payload = SAMPLE_EVENT_PAYLOADS[index % SAMPLE_EVENT_PAYLOADS.size]
+                _notifications.emit(
+                    QtProtocolCodec.generateOriginal(QtCommand.VEHICLE_EVENT, payload),
+                )
+                KarrTrace.log(KarrTrace.CMD) { "rx VEHICLE_EVENT sample (mock)" }
+                index++
+                delay(EVENT_INTERVAL_MILLIS)
+            }
+        }
     }
 
     override fun setReconnectAllowed(allowed: Boolean) {
@@ -195,8 +223,26 @@ class MockBleController(
         )
     }
 
-    private companion object {
+    internal companion object {
         const val MOCK_ADDRESS = "AA:BB:CC:DD:EE:01"
         const val MOCK_NAME = "DR 1A2B3C4"
+
+        private const val FIRST_EVENT_DELAY_MILLIS = 2_000L
+        private const val EVENT_INTERVAL_MILLIS = 5_000L
+
+        /**
+         * Sample VEHICLE_EVENT payloads the mock cycles through: an EnumQTInputs source byte plus
+         * per-source detail, matching the recovered HandleVehicleEvents layout. A plausible drive
+         * sequence — ignition on, a door opens and closes, a bump, arm, ignition off, disarm.
+         */
+        internal val SAMPLE_EVENT_PAYLOADS: List<ByteArray> = listOf(
+            byteArrayOf(0x00, 0x01),       // Ignition: On
+            byteArrayOf(0x01, 0x01, 0x00), // Front left door: Open
+            byteArrayOf(0x01, 0x00, 0x00), // Front left door: Closed
+            byteArrayOf(0x07, 0x02),       // Bump: Full trigger
+            byteArrayOf(0x04),             // Arm
+            byteArrayOf(0x00, 0x00),       // Ignition: Off
+            byteArrayOf(0x02),             // Disarm
+        )
     }
 }
