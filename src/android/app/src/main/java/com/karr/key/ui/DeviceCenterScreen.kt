@@ -545,7 +545,7 @@ private fun BleSessionState.canScan(): Boolean =
         this is BleSessionState.ReconnectFailed
 
 internal fun BleSessionState.connectionStatusLabel(): String = when (this) {
-    BleSessionState.Idle -> "Idle"
+    BleSessionState.Idle -> "Not connected"
     BleSessionState.Scanning -> "Scanning"
     is BleSessionState.Reconnecting ->
         "Reconnecting to $serial (attempt $attempt of $maxAttempts): $step"
