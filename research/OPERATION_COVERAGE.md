@@ -140,6 +140,43 @@ side: `SET_TILT_SENSITIVITY` (49), `SET_MOVEMENT_SENSITIVITY` (76),
 `SECURE_ARM` (68), `SECURE_DISARM` (69) and `DOOR_CHANGE` (51) appear at **no**
 `TransparentData.Send` site — enum-only, so they stay unexposed by evidence.
 
+## Update 2026-12-23 — snow mode no-hex editor; send surface exhausted in both dispatch forms
+
+**`SNOW_MODE` (71) is now a no-hex console editor.** Its sends are recovered
+byte-exact from the dealer app (`FRMBLEDealerApp` 3.131): `UpdateSnowMode` sends
+one byte of duration in hours (only when hours > 0), and `GetSnowMode` sends an
+empty-payload query. The console's `SNOW_MODE` row now offers a numeric
+"Duration (hours, 1–255)" field that fills the one-byte payload and a "Query
+current" button that sends the empty query, so the command no longer needs
+hand-typed hex. A shared, unit-tested `SnowMode` model holds the one-byte
+encoding. The query *response* is deliberately **not** decoded: the dealer reads
+snow-mode state from the BLE advertisement record, not from a command-71 reply,
+so no 71 response layout is recovered. This makes `SNOW_MODE` the second former
+hex-only console command (after `WRITE_VIOLATION_INHIBIT`) given a named no-hex
+surface.
+
+**The send-side inventory is now complete in both dispatch forms.** The dealer
+app does not call `Send` with literal enum members the way the installer and
+customer apps do — it dispatches through numeric casts, `Send((EnumQtCommand)N,
+…)`. An exhaustive sweep of every such cast site yields opcodes
+`5, 7, 11, 12, 15, 25–28, 30, 33, 34, 44, 45, 53, 56, 71, 78, 254` — all already
+exposed as operations/reads (`CHANGE_MODE`, `LOCK`/`UNLOCK_DOORS`, `READ_*`,
+`REMOTE_LEARN`, `CLEAR_REMOTES`, `SNOW_MODE`) or intentionally out of scope
+(CAN-file/bootloader `7`/`25–28`, auth `15`, `DISCONNECT_BT` `45`,
+`SET_SECURE_KEY` `78`, `NONE` marker). No new exposable command hides behind the
+cast dispatch.
+
+A targeted sweep for the still-pending opcodes — `READ_GPIO` (9),
+`SET_TILT_SENSITIVITY` (49), `DOOR_CHANGE` (51), `SECURE_ARM` (68),
+`SECURE_DISARM` (69), `READ_MODE_HISTORY` (70), `ELITE_MODE` (73),
+`SET_MOVEMENT_SENSITIVITY` (76), `GET_MOVEMENT_SENSITIVITY` (77) — finds **no
+caller in either dispatch form across any of the three apps** (no literal member,
+no numeric cast). They were "pending, caller not yet found"; they are now
+**confirmed callerless by evidence** and cannot be exposed without inventing a
+payload, which the closing rule forbids. The send surface is therefore provably
+exhausted: every command any app actually transmits is exposed, decoded, or
+given a named no-hex surface, except those deliberately held out of scope.
+
 ## The gap
 
 Commands that are classified in `QtCommandProfile` and, per the per-app
@@ -168,7 +205,7 @@ fire-and-read.
 
 | Command | Classified | Original-app feature (KNOWN_DATA) | What's needed |
 |---|---|---|---|
-| `SNOW_MODE` (71), `ELITE_MODE` (73) | State change, CORE | Dealer **"tent / snow modes"** | The payload (on/off? a level byte?) and the recovered caller. The feature is confirmed; the exact packet is not in the retained notes. |
+| `ELITE_MODE` (73) | State change, CORE | Dealer **"tent / snow modes"** | Caller + payload. `SNOW_MODE` (71) is now **exposed** as a no-hex console editor (see the 2026-12-23 update); `ELITE_MODE` has no caller in any of the three apps and stays pending. |
 | `LOW_POWER_OR_REPAIR_MODE` (46) | State change, CORE | Customer **"repair mode"** / local diagnostic | Caller + payload; define the reversible transition and its confirm-read. |
 | `SECURE_ARM` (68), `SECURE_DISARM` (69) | State change, CORE | Customer arm/disarm family (distinct from `LOCK`/`UNLOCK`/`SILENT_*`) | Caller + payload; clarify how they differ from the exposed arm/disarm controls so two near-identical operations are not shown without cause. |
 | `SET_TILT_SENSITIVITY` (49), `SET_MOVEMENT_SENSITIVITY` (76) | State change, CORE | Sensitivity configuration (the write side of the reads above) | The value-byte range/encoding from the recovered caller. |
