@@ -129,7 +129,7 @@ class ToolsAccessibilityTest {
     }
 
     @Test
-    fun commandCardActionExecutesWithoutOpeningItsDetailPage() {
+    fun armingCommandActionConfirmsBeforeExecutingAndNeverOpensDetailPage() {
         var openedOperationId: String? = null
         var executedOperationId: String? = null
         setOperationsContent(
@@ -141,9 +141,21 @@ class ToolsAccessibilityTest {
             onExecuteOperation = { operation -> executedOperationId = operation.id },
         )
 
+        // Arming the vehicle (lock-doors-00 resolves to the customer lock-arm binding) must not
+        // fire on a single tap: the confirmation dialog stands in the way, and no detail page opens.
         composeRule.onNodeWithTag("operation-action:lock-doors-00")
             .assertIsDisplayed()
             .assertIsEnabled()
+            .performClick()
+
+        composeRule.runOnIdle {
+            assertEquals(null, executedOperationId)
+            assertEquals(null, openedOperationId)
+        }
+
+        // Confirming sends the command inline — still without opening the detail page.
+        composeRule.onNodeWithTag("command-confirm-send")
+            .assertIsDisplayed()
             .performClick()
 
         composeRule.runOnIdle {
