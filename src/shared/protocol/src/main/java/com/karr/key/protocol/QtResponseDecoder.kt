@@ -37,6 +37,8 @@ object QtResponseDecoder {
         QtCommand.READ_MODE -> decodeMode(packet.payload)
         QtCommand.READ_VIOLATION_INHIBIT ->
             decodeViolationInhibit(packet.payload, unitModel)
+        QtCommand.CHECK_CAN_ERRORS -> decodeCanErrors(packet.payload)
+        QtCommand.CAN_READ_FLAG -> decodeCanReadFlag(packet.payload)
         else -> null
     }
 
@@ -316,6 +318,68 @@ object QtResponseDecoder {
                         "${payload.size - VIOLATION_INHIBIT_BYTES} additional payload " +
                             "bytes were not mapped.",
                     )
+                }
+            },
+        )
+    }
+
+    /**
+     * CAN-controller health from CHECK_CAN_ERRORS: four independent status bytes, each a boolean
+     * fault flag. Byte order and meaning mirror the recovered dealer and customer UpdateDisplay
+     * handlers (Data[0] bus-off, Data[1] RX-passive, Data[2] TX-passive, Data[3] transmit-error),
+     * which both build the same status string from these four bytes.
+     */
+    private fun decodeCanErrors(payload: ByteArray): QtDecodedResponse {
+        if (payload.size < CAN_ERROR_FLAG_BYTES) {
+            return malformed(
+                heading = "CAN bus health",
+                expectation = "four CAN-controller status bytes",
+                actualBytes = payload.size,
+            )
+        }
+        val faults = buildList {
+            if (payload[0].unsigned() != 0) add("Bus off")
+            if (payload[1].unsigned() != 0) add("RX passive")
+            if (payload[2].unsigned() != 0) add("TX passive")
+            if (payload[3].unsigned() != 0) add("Transmit error")
+        }
+        return QtDecodedResponse(
+            heading = "CAN bus health",
+            lines = buildList {
+                if (faults.isEmpty()) {
+                    add("Bus status: healthy — no CAN-controller faults reported")
+                } else {
+                    add("Bus faults: ${faults.joinToString()}")
+                }
+                if (payload.size > CAN_ERROR_FLAG_BYTES) {
+                    add(
+                        "${payload.size - CAN_ERROR_FLAG_BYTES} additional payload " +
+                            "bytes were not mapped.",
+                    )
+                }
+            },
+        )
+    }
+
+    /**
+     * CAN read flag from CAN_READ_FLAG: a single status byte, reported as set/clear. The recovered
+     * customer handler only distinguishes zero from non-zero (startPage.ValueZero), so no finer
+     * meaning is asserted here than that distinction and the raw byte.
+     */
+    private fun decodeCanReadFlag(payload: ByteArray): QtDecodedResponse {
+        val flag = payload.getOrNull(0)?.unsigned()
+            ?: return malformed(
+                heading = "CAN read flag",
+                expectation = "a single flag byte",
+                actualBytes = payload.size,
+            )
+        return QtDecodedResponse(
+            heading = "CAN read flag",
+            lines = buildList {
+                add("Flag: ${if (flag != 0) "Set (non-zero)" else "Clear (zero)"}")
+                add("Raw value: 0x${flag.toString(16).padStart(2, '0').uppercase(Locale.US)}")
+                if (payload.size > 1) {
+                    add("${payload.size - 1} additional payload bytes were not mapped.")
                 }
             },
         )
@@ -653,6 +717,7 @@ object QtResponseDecoder {
     private const val MODE_ARMED_MASK = 0x08
     private const val SETTINGS_RESPONSE_BYTES = 22
     private const val VIOLATION_INHIBIT_BYTES = 2
+    private const val CAN_ERROR_FLAG_BYTES = 4
     private const val COORDINATE_SCALE = 1_000_000.0
     private const val LATITUDE_OFFSET = 90.0
     private const val LONGITUDE_OFFSET = 180.0

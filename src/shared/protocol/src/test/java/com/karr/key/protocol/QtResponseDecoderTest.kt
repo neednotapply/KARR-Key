@@ -225,6 +225,58 @@ class QtResponseDecoderTest {
         assertNull(decoded)
     }
 
+    @Test
+    fun decodesHealthyCanBusErrorCheck() {
+        val decoded = decode(
+            command = QtCommand.CHECK_CAN_ERRORS,
+            payload = bytes(0x00, 0x00, 0x00, 0x00),
+        )
+
+        assertEquals("CAN bus health", decoded.heading)
+        assertTrue(decoded.lines.any { line -> line.contains("healthy") })
+    }
+
+    @Test
+    fun decodesCanBusFaultFlagsInRecoveredByteOrder() {
+        // Data[0] bus-off, Data[1] RX-passive, Data[2] TX-passive, Data[3] transmit-error.
+        val decoded = decode(
+            command = QtCommand.CHECK_CAN_ERRORS,
+            payload = bytes(0x01, 0x00, 0x01, 0x01),
+        )
+
+        val faults = decoded.lines.single { line -> line.startsWith("Bus faults:") }
+        assertTrue(faults.contains("Bus off"))
+        assertTrue(faults.contains("TX passive"))
+        assertTrue(faults.contains("Transmit error"))
+        assertTrue(!faults.contains("RX passive"))
+    }
+
+    @Test
+    fun rejectsShortCanBusErrorCheck() {
+        val decoded = decode(
+            command = QtCommand.CHECK_CAN_ERRORS,
+            payload = bytes(0x00, 0x00),
+        )
+
+        assertTrue(decoded.lines.single().contains("four CAN-controller status bytes"))
+    }
+
+    @Test
+    fun decodesCanReadFlagSetAndClear() {
+        val clear = decode(command = QtCommand.CAN_READ_FLAG, payload = bytes(0x00))
+        assertEquals("CAN read flag", clear.heading)
+        assertTrue(clear.lines.any { line -> line.contains("Clear (zero)") })
+
+        val set = decode(command = QtCommand.CAN_READ_FLAG, payload = bytes(0x01))
+        assertTrue(set.lines.any { line -> line.contains("Set (non-zero)") })
+    }
+
+    @Test
+    fun rejectsEmptyCanReadFlag() {
+        val decoded = decode(command = QtCommand.CAN_READ_FLAG, payload = ByteArray(0))
+        assertTrue(decoded.lines.single().contains("a single flag byte"))
+    }
+
     private fun decode(
         command: QtCommand,
         payload: ByteArray,
