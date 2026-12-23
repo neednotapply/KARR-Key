@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
@@ -34,6 +37,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -75,6 +81,8 @@ internal fun SettingsScreen(
     val state by controller.state.collectAsState()
 
     var historyCount by remember { mutableStateOf<Int?>(null) }
+    // Covers de-duplication only: a cancelled export/import picker never calls back.
+    var mapBusy by remember { mutableStateOf(false) }
     var pasteKeyFileOpen by remember { mutableStateOf(false) }
 
     // Credential text intentionally uses remember, never rememberSaveable.
@@ -133,12 +141,11 @@ internal fun SettingsScreen(
     // Mirrors the Android key-file import: parse the delivery JSON with the shared core, provision
     // whichever of Customer/Dealer it carries, then wipe the key material. The file's text is never
     // retained — only the encrypted keys are stored.
-    fun importKeyFile(content: String) {
+    // Returns why nothing was imported, so the caller can show it where the input came from, or
+    // null once at least one key is stored.
+    fun importKeyFile(content: String): String? {
         val file = parseResearchKeyFile(content).getOrElse { failure ->
-            scope.launch {
-                snackbar.showSnackbar(failure.message ?: "The key file is invalid.")
-            }
-            return
+            return failure.message ?: "The key file is invalid."
         }
         val imported = mutableListOf<String>()
         var failureMessage: String? = null
@@ -166,17 +173,18 @@ internal fun SettingsScreen(
         } finally {
             file.wipe()
         }
-        if (imported.isNotEmpty()) onProvisioningChanged()
+        if (imported.isEmpty()) return failureMessage ?: "The key could not be stored."
+        onProvisioningChanged()
         scope.launch {
             snackbar.showSnackbar(
                 when {
-                    imported.isEmpty() -> failureMessage ?: "The key could not be stored."
                     failureMessage != null ->
                         "Imported ${imported.joinToString(" and ")} key; the other could not be stored."
                     else -> "${imported.joinToString(" and ")} key encrypted locally."
                 },
             )
         }
+        return null
     }
 
     LaunchedEffect(mapHistoryStore) {
@@ -243,8 +251,9 @@ internal fun SettingsScreen(
         PasteKeyFileDialog(
             onDismiss = { pasteKeyFileOpen = false },
             onImport = { text ->
-                pasteKeyFileOpen = false
-                importKeyFile(text)
+                importKeyFile(text).also { error ->
+                    if (error == null) pasteKeyFileOpen = false
+                }
             },
         )
     }
@@ -352,7 +361,11 @@ internal fun SettingsScreen(
                 onClearDealer = { pendingClear = DeviceKeyPurpose.DEALER },
                 onChooseKeyFile = {
                     requestKeyFileImport { result ->
-                        result.onSuccess { importKeyFile(it) }
+                        result.onSuccess { content ->
+                            importKeyFile(content)?.let { error ->
+                                scope.launch { snackbar.showSnackbar(error) }
+                            }
+                        }
                             .onFailure { failure ->
                                 scope.launch {
                                     snackbar.showSnackbar(
@@ -367,11 +380,19 @@ internal fun SettingsScreen(
             )
             SettingsSection.MAP -> MapSettingsSection(
                 historyCount = historyCount,
+                busy = mapBusy,
                 onDeduplicate = {
+                    mapBusy = true
                     scope.launch {
-                        val removed =
+                        val removed = try {
                             withContext(Dispatchers.IO) { mapHistoryStore.deduplicate() }
-                        historyCount = withContext(Dispatchers.IO) { mapHistoryStore.count() }
+                                .also {
+                                    historyCount =
+                                        withContext(Dispatchers.IO) { mapHistoryStore.count() }
+                                }
+                        } finally {
+                            mapBusy = false
+                        }
                         snackbar.showSnackbar(
                             when (removed) {
                                 0 -> "No duplicate observations found."
@@ -387,10 +408,12 @@ internal fun SettingsScreen(
                         scope.launch {
                             result.onSuccess { count ->
                                 snackbar.showSnackbar(
-                                    if (count == 1) {
-                                        "Exported 1 map observation."
-                                    } else {
-                                        "Exported $count map observations."
+                                    when {
+                                        count < (historyCount ?: 0) ->
+                                            "Exported the newest $count of $historyCount " +
+                                                "observations."
+                                        count == 1 -> "Exported 1 map observation."
+                                        else -> "Exported $count map observations."
                                     },
                                 )
                             }.onFailure { failure ->
@@ -468,6 +491,7 @@ internal fun SettingsScreen(
 @Composable
 private fun MapSettingsSection(
     historyCount: Int?,
+    busy: Boolean,
     onDeduplicate: () -> Unit,
     onClear: () -> Unit,
     onExport: () -> Unit,
@@ -507,16 +531,19 @@ private fun MapSettingsSection(
                     ) {
                         OutlinedButton(
                             onClick = onDeduplicate,
-                            enabled = (historyCount ?: 0) > 0,
+                            enabled = !busy && (historyCount ?: 0) > 0,
                         ) {
                             Text("Remove duplicates")
                         }
                         OutlinedButton(
                             onClick = onClear,
-                            enabled = (historyCount ?: 0) > 0,
+                            enabled = !busy && (historyCount ?: 0) > 0,
                         ) {
                             Text("Clear map history")
                         }
+                    }
+                    if (busy) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -545,11 +572,11 @@ private fun MapSettingsSection(
                     ) {
                         OutlinedButton(
                             onClick = onExport,
-                            enabled = (historyCount ?: 0) > 0,
+                            enabled = !busy && (historyCount ?: 0) > 0,
                         ) {
                             Text("Export")
                         }
-                        OutlinedButton(onClick = onImport) {
+                        OutlinedButton(onClick = onImport, enabled = !busy) {
                             Text("Import")
                         }
                     }
@@ -583,14 +610,18 @@ private fun MapHistoryImportSummary.toSnackbarMessage(): String {
 @Composable
 private fun PasteKeyFileDialog(
     onDismiss: () -> Unit,
-    onImport: (String) -> Unit,
+    onImport: (String) -> String?,
 ) {
     var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Paste key file") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     "Paste the JSON delivered with your keys, for example " +
                         "{\"Customer_Key\": \"…\", \"Dealer_Key\": \"…\"}.",
@@ -599,8 +630,27 @@ private fun PasteKeyFileDialog(
                 )
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = {
+                        text = it
+                        error = null
+                    },
                     label = { Text("Key file JSON") },
+                    isError = error != null,
+                    supportingText = error?.let { message ->
+                        {
+                            Text(
+                                message,
+                                modifier = Modifier.semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
+                            )
+                        }
+                    },
+                    // Keeps the IME from rewriting the JSON or learning the secrets.
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                    ),
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
@@ -609,7 +659,7 @@ private fun PasteKeyFileDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onImport(text) },
+                onClick = { error = onImport(text) },
                 enabled = text.isNotBlank(),
             ) {
                 Text("Import")
@@ -848,12 +898,29 @@ private fun DiagnosticsSection(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    selfTest?.let {
+                    if (state !is BleSessionState.Ready &&
+                        state !is BleSessionState.AuthenticationRequired &&
+                        state !is BleSessionState.Authenticating
+                    ) {
                         Text(
-                            "Self-test result",
-                            style = MaterialTheme.typography.labelLarge,
+                            "Connect to a unit on the Device screen to send READ_STATE.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        CodeSurface(it)
+                    }
+                    selfTest?.let {
+                        Column(
+                            modifier = Modifier.semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                "Self-test result",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            CodeSurface(it)
+                        }
                     }
                 }
             }

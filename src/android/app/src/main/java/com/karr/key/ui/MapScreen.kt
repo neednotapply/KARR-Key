@@ -34,8 +34,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
@@ -67,6 +70,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -130,6 +137,8 @@ internal fun MapScreen(
     var history by remember(historyStore) {
         mutableStateOf<List<LocalMapObservation>>(emptyList())
     }
+    // Distinguishes "nothing stored" from "still loading" for the empty-state message.
+    var historyLoaded by remember(historyStore) { mutableStateOf(false) }
     var readsByAddress by remember(deviceReadStore) {
         mutableStateOf<Map<String, List<DeviceReadRecord>>>(emptyMap())
     }
@@ -223,6 +232,8 @@ internal fun MapScreen(
             estimates = estimates + block
             withFrameNanos {}
         }
+        // Set only once clustering has been revealed, so the empty state never flashes mid-load.
+        historyLoaded = true
     }
 
     DisposableEffect(locationGranted) {
@@ -377,6 +388,7 @@ internal fun MapScreen(
         MapBottomPanel(
             state = state,
             locationGranted = locationGranted,
+            showEmptyState = historyLoaded && estimates.isEmpty(),
             selectedEstimates = selectedEstimates,
             profilesByAddress = profilesByAddress,
             onOpenReadData = { address -> readDetailAddress = address },
@@ -506,6 +518,7 @@ internal fun MapScreen(
 private fun MapBottomPanel(
     state: BleSessionState,
     locationGranted: Boolean,
+    showEmptyState: Boolean,
     selectedEstimates: List<DeviceMapEstimate>,
     profilesByAddress: Map<String, DeviceProfile>,
     onOpenReadData: (String) -> Unit,
@@ -532,7 +545,12 @@ private fun MapBottomPanel(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (selectedEstimates.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 240.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     selectedEstimates.forEach { estimate ->
                         EstimateDetail(
                             estimate = estimate,
@@ -547,6 +565,24 @@ private fun MapBottomPanel(
                     }
                 }
                 HorizontalDivider()
+            }
+            if (showEmptyState) {
+                Text(
+                    "No KARR units mapped yet. Tap Scan with location enabled.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            // Recenter stays disabled and sightings are not placed until a first fix arrives.
+            if (locationGranted && !canRecenter) {
+                Text(
+                    "Waiting for a location fix. Check that location is turned on.",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                )
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -592,7 +628,7 @@ private fun MapBottomPanel(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_compass),
-                            contentDescription = "North up",
+                            contentDescription = "Switch to north up",
                         )
                     }
                 } else {
@@ -602,7 +638,7 @@ private fun MapBottomPanel(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_compass),
-                            contentDescription = "Compass",
+                            contentDescription = "Rotate map to match heading",
                         )
                     }
                 }
@@ -803,7 +839,7 @@ private fun EstimateDetail(
         modifier = modifier
             .fillMaxWidth()
             .testTag("map-selected-estimate:${estimate.address}")
-            .clickable(onClick = onClick),
+            .clickable(onClickLabel = "View unit data", role = Role.Button, onClick = onClick),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -896,7 +932,10 @@ private fun UnitReadDataDialog(
                             .testTag("map-reported-gps:$address")
                             .then(
                                 if (onReportedCoordsClick != null) {
-                                    Modifier.clickable(onClick = onReportedCoordsClick)
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clickable(role = Role.Button, onClick = onReportedCoordsClick)
+                                        .wrapContentHeight(Alignment.CenterVertically)
                                 } else {
                                     Modifier
                                 },
@@ -918,7 +957,9 @@ private fun UnitReadDataDialog(
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier
                             .testTag("map-toggle-history:$address")
-                            .clickable(onClick = onToggleHistory),
+                            .heightIn(min = 48.dp)
+                            .clickable(role = Role.Button, onClick = onToggleHistory)
+                            .wrapContentHeight(Alignment.CenterVertically),
                     )
                 }
                 if (ordered.isEmpty()) {
@@ -1880,6 +1921,7 @@ internal fun PhoneLocation.isFresh(): Boolean =
 private fun BleSessionState.canMapScan(): Boolean =
     this is BleSessionState.Idle ||
         this is BleSessionState.Error ||
+        this is BleSessionState.PatchedUnitDetected ||
         this is BleSessionState.ReconnectFailed
 
 private fun Int.withAlpha(alpha: Int): Int =

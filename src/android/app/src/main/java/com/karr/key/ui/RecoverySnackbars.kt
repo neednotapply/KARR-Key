@@ -34,7 +34,7 @@ internal suspend fun SnackbarHostState.showBleFailureSnackbar(
     if (context.isBluetoothDisabled()) {
         showBluetoothOffSnackbar(context, message)
     } else {
-        showSnackbar(message)
+        showSnackbar(message, duration = SnackbarDuration.Long)
     }
 }
 

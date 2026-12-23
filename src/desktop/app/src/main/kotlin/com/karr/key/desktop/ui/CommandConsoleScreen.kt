@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,7 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
@@ -27,20 +28,24 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -104,7 +109,24 @@ internal fun CommandConsoleScreen(
     val compatStore = remember { DesktopCommandCompatStore() }
     var query by rememberSaveable { mutableStateOf("") }
     var hideWorking by rememberSaveable { mutableStateOf(false) }
-    val payloads = remember { mutableStateMapOf<QtCommand, String>() }
+    // Saved so typed payloads survive rotation. Very long ones are left out to keep the saved
+    // instance state small.
+    val payloads = rememberSaveable(
+        saver = listSaver<SnapshotStateMap<QtCommand, String>, String>(
+            save = { map ->
+                map.entries
+                    .filter { it.value.length <= MAX_SAVED_PAYLOAD_CHARS }
+                    .flatMap { listOf(it.key.name, it.value) }
+            },
+            restore = { values ->
+                mutableStateMapOf<QtCommand, String>().apply {
+                    values.chunked(2).forEach { (name, value) ->
+                        QtCommand.entries.firstOrNull { it.name == name }?.let { put(it, value) }
+                    }
+                }
+            },
+        ),
+    ) { mutableStateMapOf<QtCommand, String>() }
     val results = remember { mutableStateMapOf<QtCommand, ConsoleResult>() }
     var sending by remember { mutableStateOf<QtCommand?>(null) }
     var pendingConfirm by remember { mutableStateOf<QtCommand?>(null) }
@@ -232,7 +254,12 @@ internal fun CommandConsoleScreen(
         if (commands.isEmpty()) {
             item(key = "empty") {
                 Text(
-                    "No command matches the filter.",
+                    if (hideWorking && matchingCommands.isNotEmpty()) {
+                        "All matching commands are confirmed working. Turn off Hide " +
+                            "confirmed-working to see them."
+                    } else {
+                        "No command matches the filter. Clear the filter to see all commands."
+                    },
                     modifier = Modifier.padding(vertical = 24.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -268,7 +295,11 @@ internal fun CommandConsoleScreen(
                             sending = sending == command,
                             busy = sending != null,
                             onSend = {
-                                if (command.profile.requiresConfirmation) {
+                                // An invalid payload goes straight to send(), which reports it
+                                // without asking the user to confirm something that cannot be sent.
+                                if (command.profile.requiresConfirmation &&
+                                    parseHexPayload(payloads[command].orEmpty()) is HexPayload.Bytes
+                                ) {
                                     pendingConfirm = command
                                 } else {
                                     send(command)
@@ -283,6 +314,7 @@ internal fun CommandConsoleScreen(
     pendingConfirm?.let { command ->
         ConfirmSendDialog(
             command = command,
+            payload = payloads[command].orEmpty(),
             onConfirm = {
                 pendingConfirm = null
                 send(command)
@@ -367,7 +399,8 @@ private suspend fun runCommand(
         drive.failure?.let {
             return ConsoleResult(
                 kind = ConsoleResultKind.TRANSPORT,
-                headline = "Mode switch failed before sending ${command.name}; not sent.",
+                headline = "Mode switch failed before sending ${command.name}; not sent. " +
+                    "Check the unit connection and tap Send to retry.",
             )
         }
         if (drive.changed) {
@@ -567,7 +600,7 @@ private fun CommandRow(
                         text = command.name,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -577,25 +610,26 @@ private fun CommandRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                    Button(
-                        onClick = onSend,
-                        enabled = enabled && !busy,
-                        modifier = Modifier
-                            .width(112.dp)
-                            .height(36.dp)
-                            .testTag("command-send:${command.name}"),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                    ) {
-                        if (sending) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.height(16.dp).width(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        } else {
-                            Text("Send", maxLines = 1)
-                        }
+                Button(
+                    onClick = onSend,
+                    enabled = enabled && !busy,
+                    modifier = Modifier
+                        .width(112.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("command-send:${command.name}"),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                ) {
+                    if (sending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .height(16.dp)
+                                .width(16.dp)
+                                .semantics { contentDescription = "Sending ${command.name}" },
+                            strokeWidth = 2.dp,
+                            color = LocalContentColor.current,
+                        )
+                    } else {
+                        Text("Send", maxLines = 1)
                     }
                 }
             }
@@ -791,7 +825,9 @@ private fun ConsoleResultBlock(result: ConsoleResult) {
         color = result.kind.containerColor(),
         contentColor = result.kind.contentColor(),
         shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -834,18 +870,27 @@ private fun TagChip(text: String, container: androidx.compose.ui.graphics.Color,
 @Composable
 private fun ConfirmSendDialog(
     command: QtCommand,
+    payload: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val note = command.profile.note
+    val bytes = (parseHexPayload(payload) as? HexPayload.Bytes)?.value ?: ByteArray(0)
+    val payloadText = if (bytes.isEmpty()) {
+        " with no payload"
+    } else {
+        " with payload " + bytes.map { it.toInt() }.toPayloadHex()
+    }
     SendConfirmationDialog(
         title = "Send ${command.name}?",
         message = buildString {
-            append("This is a ")
-            append(command.profile.risk.label.lowercase())
+            append("This is ")
+            append(command.profile.risk.phrase())
             append(" command on the ")
             append(command.profile.layer.label)
-            append(" layer.")
+            append(" layer")
+            append(payloadText)
+            append(".")
             if (note != null) {
                 append(" ")
                 append(note)
@@ -925,6 +970,7 @@ internal fun parseHexPayload(text: String): HexPayload {
 
 private val PAYLOAD_SEPARATORS = charArrayOf(' ', '\t', '\n', ',')
 private const val MAX_CONSOLE_PAYLOAD_BYTES = 65_534
+private const val MAX_SAVED_PAYLOAD_CHARS = 4_096
 
 /** Formats recovered payload bytes as the space-separated upper-hex the input field round-trips. */
 private fun List<Int>.toPayloadHex(): String =

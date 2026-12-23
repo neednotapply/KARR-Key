@@ -8,11 +8,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -22,15 +22,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -394,6 +394,7 @@ private fun OperationsCatalogPane(
                         ) {
                             Text(
                                 triangle,
+                                modifier = Modifier.clearAndSetSemantics {},
                                 style = MaterialTheme.typography.labelMedium,
                                 fontSize = MaterialTheme.typography.labelMedium.fontSize * 1.3f,
                                 maxLines = 1,
@@ -405,7 +406,15 @@ private fun OperationsCatalogPane(
                             )
                         }
                     },
-                    modifier = Modifier.testTag("operation-filter:danger"),
+                    modifier = Modifier
+                        .testTag("operation-filter:danger")
+                        .semantics {
+                            stateDescription = when (filters.dangerSort) {
+                                DangerSort.DESCENDING -> "Highest first"
+                                DangerSort.ASCENDING -> "Lowest first"
+                                null -> "Not sorted"
+                            }
+                        },
                 )
             }
         }
@@ -424,9 +433,17 @@ private fun OperationsCatalogPane(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        "Clear the search or select another workflow.",
+                        "Clear the search or turn off filters.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    TextButton(
+                        onClick = {
+                            onQueryChanged("")
+                            onFiltersChanged(OperationFilters())
+                        },
+                    ) {
+                        Text("Clear search and filters")
+                    }
                 }
             }
         } else {
@@ -631,47 +648,45 @@ private fun OperationListRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                    Button(
-                        onClick = {
-                            if (executionAccess.action.requiresSendConfirmation) {
-                                confirmingSend = true
-                            } else {
-                                onExecute(operation)
-                            }
-                        },
-                        enabled = actionEnabled,
-                        modifier = Modifier
-                            .width(144.dp)
-                            .height(32.dp)
-                            .testTag("operation-action:${operation.id}")
-                            .then(
-                                actionStateDescription?.let { description ->
-                                    Modifier.semantics {
-                                        stateDescription = description
-                                    }
-                                } ?: Modifier,
-                            ),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                    ) {
-                        if (showBlockedIcon) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_status_lock),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
+                Button(
+                    onClick = {
+                        if (executionAccess.action.requiresSendConfirmation) {
+                            confirmingSend = true
+                        } else {
+                            onExecute(operation)
                         }
-                        Text(
-                            text = actionLabel,
-                            modifier = if (showBlockedIcon) {
-                                Modifier.padding(start = 6.dp)
-                            } else {
-                                Modifier
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    },
+                    enabled = actionEnabled,
+                    modifier = Modifier
+                        .width(144.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("operation-action:${operation.id}")
+                        .then(
+                            actionStateDescription?.let { description ->
+                                Modifier.semantics {
+                                    stateDescription = description
+                                }
+                            } ?: Modifier,
+                        ),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                ) {
+                    if (showBlockedIcon) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_status_lock),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
+                    Text(
+                        text = actionLabel,
+                        modifier = if (showBlockedIcon) {
+                            Modifier.padding(start = 6.dp)
+                        } else {
+                            Modifier
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             Text(
@@ -679,6 +694,15 @@ private fun OperationListRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (showBlockedIcon && deviceAuthenticated && !canOpen) {
+                executionAccess.blockingReason?.let { reason ->
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),

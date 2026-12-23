@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -34,9 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
@@ -143,8 +145,22 @@ private fun AutoConnectCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val onAutoConnectToggle: (Boolean) -> Unit = { want ->
+                val operation = selectedOperation
+                if (want && operation != null && operation.requiresSendConfirmation) {
+                    pendingArm = PendingSweepArm(operation) { onEnabledChange(true) }
+                } else {
+                    onEnabledChange(want)
+                }
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = enabled,
+                        role = Role.Switch,
+                        onValueChange = onAutoConnectToggle,
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -166,16 +182,14 @@ private fun AutoConnectCard(
                 }
                 Switch(
                     checked = enabled,
-                    onCheckedChange = { want ->
-                        val operation = selectedOperation
-                        if (want && operation != null && operation.requiresSendConfirmation) {
-                            pendingArm = PendingSweepArm(operation) { onEnabledChange(true) }
-                        } else {
-                            onEnabledChange(want)
-                        }
-                    },
+                    onCheckedChange = null,
                 )
             }
+            Text(
+                "Operation to send",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Box(Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = { expanded = true },
@@ -184,7 +198,7 @@ private fun AutoConnectCard(
                         .testTag("auto-connect-operation"),
                 ) {
                     Text(selectedLabel, modifier = Modifier.weight(1f))
-                    Text("▾")
+                    Text("▾", modifier = Modifier.clearAndSetSemantics {})
                 }
                 DropdownMenu(
                     expanded = expanded,
@@ -277,7 +291,6 @@ private fun ConnectionSection(
                         text = state.connectionStatusLabel(),
                         modifier = Modifier.semantics {
                             liveRegion = LiveRegionMode.Polite
-                            stateDescription = state.connectionStatusLabel()
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )

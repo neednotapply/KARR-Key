@@ -1,5 +1,7 @@
 package com.karr.key.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -10,6 +12,13 @@ import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtCommandRisk
 import com.karr.key.protocol.RecoveredDeviceAction
 import com.karr.key.protocol.profile
+
+/** Article plus adjective for a risk level, for use before "command". */
+internal fun QtCommandRisk.phrase(): String = when (this) {
+    QtCommandRisk.SAFE_READ -> "a read"
+    QtCommandRisk.STATE_CHANGE -> "a state-changing"
+    QtCommandRisk.DESTRUCTIVE -> "a destructive"
+}
 
 /** The one send confirmation, shared by the Command Console and the guided operation screens. */
 @Composable
@@ -22,7 +31,7 @@ internal fun SendConfirmationDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(message) },
+        text = { Text(message, modifier = Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.testTag("command-confirm-send")) {
                 Text("Send")
@@ -44,7 +53,7 @@ internal fun ConfirmActionDialog(
         action.experimental && profile.risk == QtCommandRisk.DESTRUCTIVE ->
             "a destructive, experimental"
         action.experimental -> "an experimental"
-        else -> "a ${profile.risk.label.lowercase()}"
+        else -> profile.risk.phrase()
     }
     val payload = if (action.payload.isEmpty()) {
         ""
@@ -90,10 +99,11 @@ internal fun ConfirmArmSweepDialog(
         title = { Text("Arm auto-connect sweep?") },
         text = {
             Text(
-                "While armed, this sends \"$operationLabel\" — a ${profile.risk.label.lowercase()} " +
+                "While armed, this sends \"$operationLabel\" — ${profile.risk.phrase()} " +
                     "command (${command.name}$payloadText) — to every confirmed KARR unit it finds, " +
                     "then disconnects and scans for the next. It repeats on each unit until you turn " +
                     "it off.",
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },
         confirmButton = {

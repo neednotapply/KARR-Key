@@ -337,8 +337,8 @@ internal class DeviceOperationExecutor(
                     "Unit reports ${targetMode.displayName} mode. The mode change " +
                         "is confirmed by a fresh READ_MODE response.",
                 )
-                snackbar.showSnackbar("Mode confirmed: ${targetMode.displayName}.")
                 callbacks.onSucceeded()
+                snackbar.showSnackbar("Mode confirmed: ${targetMode.displayName}.")
             }
             is BleModeChangeResult.ObservedDifferent -> {
                 callbacks.onDecodedResponse(
@@ -505,8 +505,8 @@ internal class DeviceOperationExecutor(
                         }
                     },
                 )
-                snackbar.showSnackbar("${originalAction.label} acknowledged.")
                 callbacks.onSucceeded()
+                snackbar.showSnackbar("${originalAction.label} acknowledged.")
             }
             is BleCommandExchangeResult.Rejected -> {
                 callbacks.onDecodedResponse(null)
@@ -596,10 +596,10 @@ internal class DeviceOperationExecutor(
                         )
                     },
                 )
+                callbacks.onSucceeded()
                 snackbar.showSnackbar(
                     "Unit reports ${reconciliation.state.displayName.lowercase()}; no retry needed.",
                 )
-                callbacks.onSucceeded()
             }
             is SecurityStateReconciliation.Different -> {
                 val error =

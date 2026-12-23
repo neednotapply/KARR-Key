@@ -21,12 +21,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -167,7 +169,7 @@ internal fun SectionHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .semantics { heading() },
+            .semantics(mergeDescendants = true) { heading() },
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
@@ -265,7 +267,7 @@ internal fun TechnicalDetails(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -275,7 +277,13 @@ internal fun TechnicalDetails(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded }
+                    .clickable(
+                        onClickLabel = if (expanded) "Collapse" else "Expand",
+                        role = Role.Button,
+                    ) { expanded = !expanded }
+                    .semantics {
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -287,11 +295,8 @@ internal fun TechnicalDetails(
                 )
                 Icon(
                     painter = painterResource(R.drawable.ic_expand_more),
-                    contentDescription = if (expanded) {
-                        "Collapse $title"
-                    } else {
-                        "Expand $title"
-                    },
+                    contentDescription = null,
+                    modifier = Modifier.rotate(if (expanded) 180f else 0f),
                 )
             }
             AnimatedVisibility(visible = expanded) {

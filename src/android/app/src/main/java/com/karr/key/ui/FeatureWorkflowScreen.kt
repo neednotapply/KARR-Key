@@ -3,11 +3,15 @@ package com.karr.key.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -229,6 +235,11 @@ fun DeviceOperationScreen(
         )
     }
 
+    // showSnackbar suspends until dismissed, so it runs apart from the exchange that owns `sending`.
+    fun notify(msg: String) {
+        scope.launch { snackbar.showSnackbar(msg) }
+    }
+
     fun execute(action: RecoveredDeviceAction) {
         sending = true
         decodedResponse = null
@@ -252,7 +263,7 @@ fun DeviceOperationScreen(
                 }
                 action.compatibilityWith(unitModel, effectiveMode).blockingReason()?.let { reason ->
                     commandStatus = reason
-                    snackbar.showSnackbar(reason)
+                    notify(reason)
                     return@launch
                 }
                 val preflightDecision = runPreflight(action)
@@ -262,7 +273,7 @@ fun DeviceOperationScreen(
                     )
                     is RecoveredPreflightDecision.Denied -> {
                         commandStatus = preflightDecision.reason
-                        snackbar.showSnackbar(preflightDecision.reason)
+                        notify(preflightDecision.reason)
                         return@launch
                     }
                 }
@@ -328,7 +339,7 @@ fun DeviceOperationScreen(
                             commandStatus =
                                 "Unit reports ${targetMode.displayName} mode. The mode change " +
                                     "is confirmed by a fresh READ_MODE response."
-                            snackbar.showSnackbar(
+                            notify(
                                 "Mode confirmed: ${targetMode.displayName}.",
                             )
                         }
@@ -348,7 +359,7 @@ fun DeviceOperationScreen(
                                 lastError = error,
                             )
                             commandStatus = error
-                            snackbar.showSnackbar(error)
+                            notify(error)
                         }
                         is BleModeChangeResult.Rejected -> {
                             decodedResponse = null
@@ -367,7 +378,7 @@ fun DeviceOperationScreen(
                                 lastError = error,
                             )
                             commandStatus = error
-                            snackbar.showSnackbar(error)
+                            notify(error)
                         }
                         is BleModeChangeResult.TimedOut -> {
                             val error = when (result.stage) {
@@ -385,7 +396,7 @@ fun DeviceOperationScreen(
                                 lastError = error,
                             )
                             commandStatus = error
-                            snackbar.showSnackbar(error)
+                            notify(error)
                         }
                         is BleModeChangeResult.TransportFailure -> {
                             val error =
@@ -397,7 +408,7 @@ fun DeviceOperationScreen(
                                 lastError = error,
                             )
                             commandStatus = error
-                            snackbar.showSnackbar(error)
+                            notify(error)
                         }
                         is BleModeChangeResult.MalformedRead -> {
                             decodedResponse = null
@@ -412,7 +423,7 @@ fun DeviceOperationScreen(
                                 lastError = error,
                             )
                             commandStatus = error
-                            snackbar.showSnackbar(error)
+                            notify(error)
                         }
                     }
                     return@launch
@@ -489,7 +500,7 @@ fun DeviceOperationScreen(
                                 )
                             }
                         }
-                        snackbar.showSnackbar("${action.label} acknowledged.")
+                        notify("${action.label} acknowledged.")
                     }
                     is BleCommandExchangeResult.Rejected -> {
                         val rejectCode = result.response.payload.firstOrNull()
@@ -510,7 +521,7 @@ fun DeviceOperationScreen(
                             lastError = error,
                         )
                         commandStatus = error
-                        snackbar.showSnackbar(error)
+                        notify(error)
                     }
                     BleCommandExchangeResult.TimedOut -> {
                         recordSpecificSettingResult(
@@ -557,7 +568,7 @@ fun DeviceOperationScreen(
                                             "repeated. Physical door position is not confirmed.",
                                     )
                                 }
-                                snackbar.showSnackbar(
+                                notify(
                                     "Unit reports ${reconciliation.state.displayName.lowercase()}; " +
                                         "no retry needed.",
                                 )
@@ -577,7 +588,7 @@ fun DeviceOperationScreen(
                                     lastError = error,
                                 )
                                 commandStatus = error
-                                snackbar.showSnackbar(error)
+                                notify(error)
                             }
                             SecurityStateReconciliation.Unavailable -> {
                                 val error =
@@ -593,7 +604,7 @@ fun DeviceOperationScreen(
                                     lastError = error,
                                 )
                                 commandStatus = error
-                                snackbar.showSnackbar(error)
+                                notify(error)
                             }
                             null -> {
                                 updateOperation(
@@ -606,7 +617,7 @@ fun DeviceOperationScreen(
                                     lastError = baseError,
                                 )
                                 commandStatus = baseError
-                                snackbar.showSnackbar(baseError)
+                                notify(baseError)
                             }
                         }
                     }
@@ -631,7 +642,7 @@ fun DeviceOperationScreen(
                             lastError = error,
                         )
                         commandStatus = error
-                        snackbar.showSnackbar(error)
+                        notify(error)
                     }
                 }
             } finally {
@@ -687,6 +698,7 @@ fun DeviceOperationScreen(
                                 Text(
                                     "Setting to read",
                                     style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.semantics { heading() },
                                 )
                                 Text(
                                     "Choose the payload selector sent to the unit.",
@@ -707,7 +719,7 @@ fun DeviceOperationScreen(
                                                 selectedOption.label,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        Text("▾")
+                                        Text("▾", modifier = Modifier.clearAndSetSemantics {})
                                     }
                                     DropdownMenu(
                                         expanded = settingMenuExpanded,
@@ -746,8 +758,17 @@ fun DeviceOperationScreen(
                             },
                             enabled = canSendMutation,
                         ) {
+                            if (sending) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
                             Text(
-                                if (action.experimental) {
+                                if (sending) {
+                                    "Sending…"
+                                } else if (action.experimental) {
                                     "Run once"
                                 } else {
                                     "Send command"
@@ -763,7 +784,14 @@ fun DeviceOperationScreen(
                                     modeReady &&
                                     !sending,
                         ) {
-                            Text("Run read")
+                            if (sending) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (sending) "Reading…" else "Run read")
                         }
                     }
                     OutlinedCard(Modifier.fillMaxWidth()) {
@@ -774,6 +802,7 @@ fun DeviceOperationScreen(
                             Text(
                                 "Requirements",
                                 style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
                             )
                             DangerTag(operation.dangerScore)
                         action.targetMode?.let { targetMode ->
@@ -788,13 +817,16 @@ fun DeviceOperationScreen(
                             )
                         }
                         if (deviceAuthenticated) {
+                            val connectedDetails = listOfNotNull(
+                                unitModel?.displayName,
+                                unitMode?.let { mode -> "${mode.displayName} mode" },
+                            )
                             Text(
-                                listOfNotNull(
-                                    unitModel?.displayName,
-                                    unitMode?.let { mode -> "${mode.displayName} mode" },
-                                ).ifEmpty {
-                                    listOf("Compatibility details unavailable")
-                                }.joinToString(" • ") + " connected",
+                                if (connectedDetails.isEmpty()) {
+                                    "Compatibility details unavailable"
+                                } else {
+                                    connectedDetails.joinToString(" • ") + " connected"
+                                },
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
@@ -878,12 +910,25 @@ fun DeviceOperationScreen(
                             decision == AuthorizationDecision.Allowed
                         ) {
                             modeSwitchOffer?.let { offer ->
+                                // Send/Run stays disabled while recovery is unavailable.
+                                if (recoveryStatus?.available != false) {
+                                    Text(
+                                        if (offer.totalSteps == 1) {
+                                            "Send/Run will first switch the unit to " +
+                                                "${offer.nextMode.displayName} mode."
+                                        } else {
+                                            "Send/Run will first switch modes in " +
+                                                "${offer.totalSteps} steps to reach " +
+                                                "${offer.destinationDescription}."
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 Text(
                                     if (offer.totalSteps == 1) {
-                                        "A recovered mode switch can make this operation available."
+                                        "Optional: open the mode switch to change modes yourself."
                                     } else {
-                                        "A recovered ${offer.totalSteps}-step path can reach " +
-                                            "${offer.destinationDescription}. Start by switching " +
+                                        "Optional: change modes yourself, starting by switching " +
                                             "to ${offer.nextMode.displayName} mode."
                                     },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -969,6 +1014,7 @@ fun DeviceOperationScreen(
                             Text(
                                 "Command status",
                                 style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
                             )
                             Text(status)
                         }
