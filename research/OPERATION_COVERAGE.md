@@ -26,13 +26,15 @@ notes.
 
 ## What is exposed today
 
-The catalog surfaces **31 distinct commands** as guided operations or reads
+The catalog surfaces **32 distinct commands** as guided operations or reads
 (authorization- and model-gated), covering the common field workflow:
 
 - **Controls:** `LOCK_DOORS`, `UNLOCK_DOORS`, `SILENT_LOCK`, `SILENT_UNLOCK`,
-  `VEHICLE_CONTROL` (trunk / experimental alarm- and immobilizer-output tests),
+  `VEHICLE_CONTROL` (trunk plus the recovered OEM-disarm / horn / park-lights /
+  OEM-trigger output tests, and experimental alarm/immobilizer-output tests),
   `CHANGE_MODE` (Installer/Dealer/User/No-sale/BCA + valet/return), `BUMP_TEST`,
-  `REMOTE_LEARN` (start/stop), `CLEAR_REMOTES`, `CLEAR_VIOLATIONS`.
+  `REMOTE_LEARN` (start/stop), `CLEAR_REMOTES`, `CLEAR_VIOLATIONS`,
+  `RESET_TO_DEFAULT` (factory reset, installer-only, confirm-gated).
 - **Reads (20):** `READ_ALL_SETTINGS`, `READ_SPECIFIC_SETTING`, `READ_STATE`,
   `READ_MODE`, `READ_VIN`, `READ_SERIAL`, `READ_FIRMWARE_VERSION`,
   `READ_VIOLATIONS`, `READ_VIOLATION_INHIBIT`, `READ_VEHICLE_BATTERY_VOLTAGE`,
@@ -101,6 +103,37 @@ reviewed, confirm-gated decision.
 `GET_MOVEMENT_SENSITIVITY` (77), `SECURE_ARM` (68), `SECURE_DISARM` (69),
 `DOOR_CHANGE` (51), `READ_GPIO` (9), `READ_MODE_HISTORY` (70).
 
+## Update 2026-12-22 — complete send-side inventory
+
+Every command the apps transmit goes through a single primitive,
+`TransparentData.Send(EnumQTCommand, payload)`. The installer (103 sites) and
+customer (31 sites) call it with **literal** enum members, so enumerating those
+call sites yields the authoritative client send surface; the dealer app routes
+the same primitive through a variable, so its sends mirror commands already
+covered rather than adding new literal ones. Cross-referencing that surface
+against the catalog leaves only two payload-free, caller-confirmed commands that
+were still console-only:
+
+- **`RESET_TO_DEFAULT` (23)** — now exposed as the confirm-gated installer
+  "Reset unit to factory defaults" operation (see *What is exposed*). One fewer
+  console-only command that needed hand-typed hex.
+- **`DISCONNECT_BT`** — sent by the apps only as protocol teardown immediately
+  before dropping the BLE link, never as an operator action; it stays a
+  transport internal (Section C), and its empty payload already needs no hex.
+
+`WRITE_VIOLATION_INHIBIT` (41) is the one remaining send whose payload the
+console still fills by hand. Its payload is now fully recovered: a 16-bit
+little-endian bitfield with one bit per alarm input (shock, hood, trunk, the
+four doors, tilt), the drivers-door bit differing between QT and DR units. Being
+a per-input mask, its honest no-hex surface is a named input checklist that
+builds the mask — a focused, separately-reviewed write feature, not a fixed
+preset. Recorded as the next send-side candidate.
+
+This inventory also corroborates the callerless-reads finding from the read
+side: `SET_TILT_SENSITIVITY` (49), `SET_MOVEMENT_SENSITIVITY` (76),
+`SECURE_ARM` (68), `SECURE_DISARM` (69) and `DOOR_CHANGE` (51) appear at **no**
+`TransparentData.Send` site — enum-only, so they stay unexposed by evidence.
+
 ## The gap
 
 Commands that are classified in `QtCommandProfile` and, per the per-app
@@ -141,8 +174,11 @@ Left out on purpose; exposing any of these is a deliberate, separately-reviewed
 decision, not parity work:
 
 - **Destructive / provisioning:** `WRITE_ALL_SETTINGS`, `WRITE_SPECIFIC_SETTING`,
-  `WRITE_VIN`, `WRITE_VIOLATION_INHIBIT`, `RESET_TO_DEFAULT`, `RESET_UNIT`,
-  `SET_SECURE_KEY`, `CONFIGURE_GPIO`.
+  `WRITE_VIN`, `WRITE_VIOLATION_INHIBIT`, `RESET_UNIT`, `SET_SECURE_KEY`,
+  `CONFIGURE_GPIO`. (`RESET_TO_DEFAULT` was in this group; it is now exposed as a
+  confirm-gated installer operation — payload-free with a confirmed caller,
+  structurally the same as the already-exposed `CLEAR_REMOTES`, unlike the
+  dynamic-payload writes beside it.)
 - **CAN file transfer / bootloader:** `START_CAN_FILE_DOWNLOAD`,
   `CAN_FILE_CHUNK`, `CAN_FILE_DOWNLOAD_COMPLETE`, `CAN_BAUD_FILE`,
   `CAN_LEARN_MODE`, `CAN_FILE_DELETE`, `BOOTLOAD_*`. Installer KNOWN_DATA is
