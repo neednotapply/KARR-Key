@@ -45,7 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
-import com.karr.key.ble.VehicleEventRecord
+import com.karr.key.ble.TimedVehicleEvent
+import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.ble.vehicleEvents
 import com.karr.key.core.KarrTrace
 import com.karr.key.core.ResearchAccess
@@ -71,6 +72,7 @@ import com.karr.key.protocol.KarrVulnerabilityStatus
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
@@ -141,10 +143,10 @@ fun KarrDesktopApp(
 
     // Newest-first log of decoded unsolicited VEHICLE_EVENT pushes, surfaced on the dashboard.
     // Independent collector on the same notifications SharedFlow, matching the Android wiring.
-    val vehicleEventLog = remember { mutableStateListOf<VehicleEventRecord>() }
+    val vehicleEventLog = remember { mutableStateListOf<TimedVehicleEvent>() }
     LaunchedEffect(controller) {
         vehicleEvents(controller.notifications).collect { record ->
-            vehicleEventLog.add(0, record)
+            vehicleEventLog.add(0, TimedVehicleEvent(record, System.currentTimeMillis()))
             while (vehicleEventLog.size > 20) {
                 vehicleEventLog.removeAt(vehicleEventLog.size - 1)
             }
@@ -461,7 +463,7 @@ private fun DesktopDashboard(
     deviceAuthenticated: Boolean,
     onOpenDevice: () -> Unit,
     onOpenAccessKeys: () -> Unit,
-    vehicleEventLog: List<VehicleEventRecord> = emptyList(),
+    vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
 ) {
     val uriHandler = LocalUriHandler.current
     ResponsiveContent(Modifier.fillMaxSize()) { contentModifier ->
@@ -498,6 +500,14 @@ private fun DesktopDashboard(
                 }
             }
             if (vehicleEventLog.isNotEmpty()) {
+                // Gentle ticker so the age labels stay fresh without a new event.
+                var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(30_000)
+                        nowMillis = System.currentTimeMillis()
+                    }
+                }
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(
                         Modifier.fillMaxWidth().padding(16.dp),
@@ -509,14 +519,19 @@ private fun DesktopDashboard(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            vehicleEventLog.forEach { record ->
+                            vehicleEventLog.forEach { event ->
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = record.description,
+                                        text = event.record.description,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
                                     Text(
-                                        text = record.rawHex,
+                                        text = vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = event.record.rawHex,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

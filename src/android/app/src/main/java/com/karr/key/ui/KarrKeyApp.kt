@@ -80,7 +80,8 @@ import com.karr.key.ble.BleCommandExchangeResult
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleModeChangeExchange
 import com.karr.key.ble.BleSessionState
-import com.karr.key.ble.VehicleEventRecord
+import com.karr.key.ble.TimedVehicleEvent
+import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.ble.vehicleEvents
 import com.karr.key.core.KarrTrace
 import com.karr.key.core.ResearchAccess
@@ -221,10 +222,10 @@ fun KarrKeyApp(
     // Newest-first log of decoded unsolicited VEHICLE_EVENT pushes, surfaced on the dashboard.
     // Independent collector on the same notifications SharedFlow, so it doesn't interfere with
     // BleCommandExchange's own command/response handling.
-    val vehicleEventLog = remember { mutableStateListOf<VehicleEventRecord>() }
+    val vehicleEventLog = remember { mutableStateListOf<TimedVehicleEvent>() }
     LaunchedEffect(bleController) {
         vehicleEvents(bleController.notifications).collect { record ->
-            vehicleEventLog.add(0, record)
+            vehicleEventLog.add(0, TimedVehicleEvent(record, System.currentTimeMillis()))
             while (vehicleEventLog.size > 20) {
                 vehicleEventLog.removeAt(vehicleEventLog.size - 1)
             }
@@ -630,7 +631,7 @@ private fun KeyShell(
     deviceReadStore: LocalDeviceReadStore,
     deviceProfileStore: LocalDeviceProfileStore,
     vulnerabilityByAddress: Map<String, KarrVulnerabilityStatus>,
-    vehicleEventLog: List<VehicleEventRecord>,
+    vehicleEventLog: List<TimedVehicleEvent>,
     autoConnectReadEnabled: Boolean,
     onAutoConnectReadEnabledChanged: (Boolean) -> Unit,
     autoConnectSendOperationId: String,
@@ -1008,7 +1009,7 @@ internal fun DashboardScreen(
     deviceAuthenticated: Boolean,
     onOpenDevice: () -> Unit,
     onOpenAccessKeys: () -> Unit,
-    vehicleEventLog: List<VehicleEventRecord> = emptyList(),
+    vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -1113,6 +1114,14 @@ internal fun DashboardScreen(
                 }
             }
             if (vehicleEventLog.isNotEmpty()) {
+                // Gentle ticker so the age labels stay fresh without a new event.
+                var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(30_000)
+                        nowMillis = System.currentTimeMillis()
+                    }
+                }
                 OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1130,14 +1139,19 @@ internal fun DashboardScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            vehicleEventLog.forEach { record ->
+                            vehicleEventLog.forEach { event ->
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = record.description,
+                                        text = event.record.description,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
                                     Text(
-                                        text = record.rawHex,
+                                        text = vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = event.record.rawHex,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
