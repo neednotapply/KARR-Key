@@ -350,16 +350,6 @@ internal data class ConsolePayloadPreset(
 )
 
 internal val researchedConsolePayloads: Map<QtCommand, List<ConsolePayloadPreset>> = mapOf(
-    QtCommand.LEARN_DOORS to listOf(
-        // Each selector is a distinct recovered installer learn step, confirmed at its own button
-        // handler (the meaning is the handler, not EnumQTDoorId): 0 wired doors (btnLearnDoor ->
-        // lblWiredDoorsFinal), 1 trunk (btnLearnTrunk -> lblTrunkFinal), 3 dome-light-fade confirm
-        // (btnDomeLightOkay), 4 dealer arm/disarm learn (btnLearnArmDisarm).
-        ConsolePayloadPreset("Learn wired doors", listOf(0x00)),
-        ConsolePayloadPreset("Learn trunk", listOf(0x01)),
-        ConsolePayloadPreset("Confirm dome-light fade", listOf(0x03)),
-        ConsolePayloadPreset("Learn arm/disarm", listOf(0x04)),
-    ),
     QtCommand.REMOTE_TEST_MODE to listOf(
         ConsolePayloadPreset("Stop remote test", listOf(0x00)),
         ConsolePayloadPreset("Start remote test", listOf(0x01)),

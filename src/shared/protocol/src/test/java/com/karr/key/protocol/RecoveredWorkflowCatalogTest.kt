@@ -116,6 +116,8 @@ class RecoveredWorkflowCatalogTest {
         assertTrue(ops.none { operation -> operation.id in experimentalIds })
         // Standalone mode switches are excluded; a mode change happens implicitly before a send.
         assertTrue(ops.none { operation -> operation.command == QtCommand.CHANGE_MODE })
+        // Door-learn is a per-unit interactive calibration, not a fleet "arm & send" action.
+        assertTrue(ops.none { operation -> operation.command == QtCommand.LEARN_DOORS })
         // The default auto-connect operation stays available.
         assertTrue(ops.any { operation -> operation.id == "read-state" })
         // Reads are listed before commands.
@@ -131,7 +133,7 @@ class RecoveredWorkflowCatalogTest {
             operation.command to operation.payload
         }
 
-        assertEquals(44, operations.size)
+        assertEquals(48, operations.size)
         assertEquals(operationPackets.size, operationPackets.distinct().size)
 
         val readState = operations.single { operation ->
@@ -457,6 +459,42 @@ class RecoveredWorkflowCatalogTest {
             byteArrayOf(0xAA.toByte(), 0x00, 0x02, 0x18, 0x01, 0xE5.toByte()),
             outputs.getValue(1).packet(),
         )
+    }
+
+    @Test
+    fun installerDoorLearnStepsExposeRecoveredSelectorsForCanFittedUnits() {
+        val operations = RecoveredWorkflowCatalog.operations
+            .filter { operation -> operation.command == QtCommand.LEARN_DOORS }
+
+        // Four installer learn steps in fitment order; no recovered caller sends selector 2.
+        assertEquals(
+            listOf(listOf(0x00), listOf(0x01), listOf(0x03), listOf(0x04)),
+            operations.map { operation -> operation.payload },
+        )
+        assertEquals(
+            listOf(
+                "Learn wired doors",
+                "Learn trunk",
+                "Confirm dome-light fade",
+                "Learn arm/disarm",
+            ),
+            operations.map { operation -> operation.label },
+        )
+        operations.forEach { operation ->
+            assertTrue(operation.mutating)
+            val action = operation.bindings.single().action
+            assertEquals("KARR Installer 1.39 managed caller", action.source)
+            assertEquals(
+                setOf(KarrUnitModel.QT6_CAN, KarrUnitModel.DR1_CAN),
+                action.modelRequirement?.supportedModels,
+            )
+            // Door-learn is a commissioning write: gated to Installer mode like the bump test, so
+            // the implicit mode-driver drives the unit to Installer mode (dealer key) first.
+            assertEquals(
+                setOf(KarrDeviceMode.INSTALLER),
+                action.modeRequirement?.supportedModes,
+            )
+        }
     }
 
     @Test

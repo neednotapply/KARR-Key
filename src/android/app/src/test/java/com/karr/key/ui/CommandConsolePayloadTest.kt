@@ -54,10 +54,9 @@ class CommandConsolePayloadTest {
     @Test
     fun researchedPayloadsExposeOnlyObservedNonDestructiveOptions() {
         assertTrue(QtCommand.READ_SPECIFIC_SETTING !in researchedConsolePayloads)
-        assertEquals(
-            listOf(listOf(0x00), listOf(0x01), listOf(0x03), listOf(0x04)),
-            researchedConsolePayloads.getValue(QtCommand.LEARN_DOORS).map { it.payload },
-        )
+        // LEARN_DOORS is a curated operation now, so it has no console preset or console entry.
+        assertTrue(QtCommand.LEARN_DOORS !in researchedConsolePayloads)
+        assertTrue(QtCommand.LEARN_DOORS !in commandConsoleCommands())
         assertEquals(
             listOf(listOf(0x00), listOf(0x01)),
             researchedConsolePayloads.getValue(QtCommand.REMOTE_TEST_MODE).map { it.payload },

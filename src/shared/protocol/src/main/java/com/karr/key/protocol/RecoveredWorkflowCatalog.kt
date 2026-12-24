@@ -172,6 +172,11 @@ object RecoveredWorkflowCatalog {
         supportedDescription = "recovered QT6 models or DR1 CAN",
     )
 
+    private val CAN_FITTED_MODELS = RecoveredModelRequirement(
+        supportedModels = setOf(KarrUnitModel.QT6_CAN, KarrUnitModel.DR1_CAN),
+        supportedDescription = "CAN-fitted units (QT6 CAN or DR1 CAN)",
+    )
+
     private val INSTALLER_MODE_ONLY = RecoveredModeRequirement(
         supportedModes = setOf(KarrDeviceMode.INSTALLER),
         supportedDescription = "Installer mode",
@@ -386,6 +391,60 @@ object RecoveredWorkflowCatalog {
                 "read-battery",
                 "Read vehicle battery",
                 QtCommand.READ_VEHICLE_BATTERY_VOLTAGE,
+            ),
+            // Each selector is a distinct installer learn step, confirmed at its own button
+            // handler. The meaning is the handler, not EnumQTDoorId; there is deliberately no 2.
+            mutate(
+                id = "learn-wired-doors",
+                label = "Learn wired doors",
+                description =
+                    "Recovered installer door-learn step: LEARN_DOORS selector 0 (wired doors), " +
+                        "confirmed at the installer app's 'Learn Door' button (btnLearnDoor -> " +
+                        "lblWiredDoorsFinal).",
+                command = QtCommand.LEARN_DOORS,
+                payload = listOf(0x00),
+                source = INSTALLER_SOURCE,
+                modelRequirement = CAN_FITTED_MODELS,
+                modeRequirement = INSTALLER_MODE_ONLY,
+            ),
+            mutate(
+                id = "learn-trunk",
+                label = "Learn trunk",
+                description =
+                    "Recovered installer door-learn step: LEARN_DOORS selector 1 (trunk), " +
+                        "confirmed at the installer app's 'Learn Trunk' button (btnLearnTrunk -> " +
+                        "lblTrunkFinal).",
+                command = QtCommand.LEARN_DOORS,
+                payload = listOf(0x01),
+                source = INSTALLER_SOURCE,
+                modelRequirement = CAN_FITTED_MODELS,
+                modeRequirement = INSTALLER_MODE_ONLY,
+            ),
+            mutate(
+                id = "confirm-dome-light-fade",
+                label = "Confirm dome-light fade",
+                description =
+                    "Recovered installer door-learn step: LEARN_DOORS selector 3 (dome-light " +
+                        "fade confirmation), confirmed at the installer app's dome-light " +
+                        "confirmation button (btnDomeLightOkay).",
+                command = QtCommand.LEARN_DOORS,
+                payload = listOf(0x03),
+                source = INSTALLER_SOURCE,
+                modelRequirement = CAN_FITTED_MODELS,
+                modeRequirement = INSTALLER_MODE_ONLY,
+            ),
+            mutate(
+                id = "learn-arm-disarm",
+                label = "Learn arm/disarm",
+                description =
+                    "Recovered installer door-learn step: LEARN_DOORS selector 4 (dealer " +
+                        "arm/disarm learn), confirmed at the installer app's arm/disarm learn " +
+                        "button (btnLearnArmDisarm).",
+                command = QtCommand.LEARN_DOORS,
+                payload = listOf(0x04),
+                source = INSTALLER_SOURCE,
+                modelRequirement = CAN_FITTED_MODELS,
+                modeRequirement = INSTALLER_MODE_ONLY,
             ),
         ),
         "installer.checks" to commonDiagnostics + recoveredCanReads + listOf(
@@ -644,9 +703,11 @@ object RecoveredWorkflowCatalog {
     /**
      * Operations offered for auto-connect & send: every read plus the standard mutating commands,
      * with Reads listed first. Excluded: experimental operations (the single-shot immobilizer-output
-     * test, whose safety depends on an interactive ignition-off preflight) and standalone mode
+     * test, whose safety depends on an interactive ignition-off preflight), standalone mode
      * switches (CHANGE_MODE) — a mode change now happens implicitly, driving a unit to a selected
-     * command's required mode before sending, rather than being chosen on its own.
+     * command's required mode before sending, rather than being chosen on its own — and the
+     * door-learn steps, a per-unit physically-interactive calibration sequence rather than a
+     * fleet action.
      */
     val autoConnectOperations: List<RecoveredDeviceOperation> by lazy {
         operations
@@ -654,6 +715,11 @@ object RecoveredWorkflowCatalog {
             .filterNot { operation -> operation.command == QtCommand.CHANGE_MODE }
             // This read requires an explicit user-selected setting payload.
             .filterNot { operation -> operation.command == QtCommand.READ_SPECIFIC_SETTING }
+            // Door-learn is a multi-step, physically-interactive installer calibration (open a
+            // door, learn it, read back the result): one selector fired out of order and out of
+            // physical context across a fleet is meaningless, so it stays a per-unit operation
+            // like the other interactive / per-unit cases excluded above.
+            .filterNot { operation -> operation.command == QtCommand.LEARN_DOORS }
             .sortedWith(compareBy({ operation -> operation.category != "Reads" }, { it.label }))
     }
 
