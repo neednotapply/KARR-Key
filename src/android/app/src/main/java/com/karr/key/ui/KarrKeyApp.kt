@@ -1303,7 +1303,6 @@ internal fun DashboardScreen(
                             .testTag("home-device-status")
                             .semantics {
                                 liveRegion = LiveRegionMode.Polite
-                                stateDescription = status
                             },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

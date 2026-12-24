@@ -23,8 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.karr.key.protocol.KarrUnitModel
@@ -114,7 +116,13 @@ fun UnitSettingsEditor(
                                     ) {
                                         Text("−")
                                     }
-                                    Text(field.value.toString())
+                                    Text(
+                                        field.value.toString(),
+                                        modifier = Modifier.semantics {
+                                            liveRegion = LiveRegionMode.Polite
+                                            contentDescription = "${field.label}: ${field.value}"
+                                        },
+                                    )
                                     IconButton(
                                         onClick = {
                                             val value = (field.value + 1)
