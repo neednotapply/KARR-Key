@@ -222,7 +222,7 @@ fun KarrKeyApp(
         }
     }
 
-    // Newest-first log of decoded unsolicited VEHICLE_EVENT pushes, surfaced on the dashboard.
+    // Newest-first log of decoded unsolicited unit pushes (VEHICLE_EVENT + REMOTE_LEARNT).
     // Independent collector on the same notifications SharedFlow, so it doesn't interfere with
     // BleCommandExchange's own command/response handling.
     val vehicleEventLog = remember { mutableStateListOf<TimedVehicleEvent>() }
@@ -1179,14 +1179,14 @@ internal fun DashboardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Recent vehicle events",
+                                text = "Recent unit events",
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             CopyButton(
                                 text = buildString {
-                                    appendLine("Recent vehicle events")
+                                    appendLine("Recent unit events")
                                     vehicleEventLog.forEach { event ->
                                         appendLine()
                                         appendLine(
@@ -1196,11 +1196,11 @@ internal fun DashboardScreen(
                                         appendLine(event.record.rawHex)
                                     }
                                 }.trim(),
-                                contentDescription = "Copy vehicle events",
+                                contentDescription = "Copy unit events",
                             )
                             TextButton(
                                 onClick = onClearVehicleEvents,
-                                modifier = Modifier.semantics { contentDescription = "Clear vehicle events" },
+                                modifier = Modifier.semantics { contentDescription = "Clear unit events" },
                             ) {
                                 Text("Clear")
                             }
@@ -1404,7 +1404,7 @@ internal fun DashboardScreen(
 
 /**
  * Last-known status of the connected unit — armed state, mode, battery, unit version, and the most
- * recent vehicle event — as last decoded from the unit's own responses. This is a STATIC "last
+ * recent unit event — as last decoded from the unit's own responses. This is a STATIC "last
  * known" snapshot, not a live feed: nothing here polls or re-reads the unit, and a field with no
  * value yet is shown as a placeholder rather than a guessed or zeroed value.
  */
@@ -1451,8 +1451,8 @@ private fun UnitStatusCard(
                 testTag = "home-unit-status-unit-version",
             )
             UnitStatusRow(
-                label = "Last vehicle event",
-                value = mostRecentVehicleEvent?.record?.description ?: "No vehicle events yet",
+                label = "Last unit event",
+                value = mostRecentVehicleEvent?.record?.description ?: "No unit events yet",
                 testTag = "home-unit-status-last-event",
             )
         }

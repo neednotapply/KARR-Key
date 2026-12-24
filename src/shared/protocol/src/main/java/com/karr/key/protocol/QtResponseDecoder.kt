@@ -69,6 +69,7 @@ object QtResponseDecoder {
         QtCommand.CAN_READ_FLAG -> decodeCanReadFlag(packet.payload)
         QtCommand.READ_REMOTES -> decodeRemotes(packet.payload)
         QtCommand.VEHICLE_EVENT -> decodeVehicleEvent(packet.payload)
+        QtCommand.REMOTE_LEARNT -> decodeRemoteLearnt(packet.payload)
         else -> null
     }
 
@@ -513,6 +514,24 @@ object QtResponseDecoder {
             else -> inputName(source)
         }
         return QtDecodedResponse(heading = "Vehicle event", lines = listOf(line))
+    }
+
+    /**
+     * Unsolicited REMOTE_LEARNT push: the unit reports that a remote was learned. QTAP only
+     * hex-dumps the payload (StartPage.cs:640-643, BitConverter.ToString(Data)); the fob-id byte
+     * layout and length are NOT established, so the payload is surfaced raw and labelled undecoded,
+     * never read as a serial or matched to READ_REMOTES records.
+     */
+    private fun decodeRemoteLearnt(payload: ByteArray): QtDecodedResponse {
+        val hex = if (payload.isEmpty()) {
+            "(no payload)"
+        } else {
+            payload.joinToString(" ") { hex2(it.unsigned()) }
+        }
+        return QtDecodedResponse(
+            heading = "Remote learned",
+            lines = listOf("A remote was learned — raw payload $hex (undecoded)."),
+        )
     }
 
     private fun hex2(value: Int): String = value.toString(16).padStart(2, '0').uppercase(Locale.US)

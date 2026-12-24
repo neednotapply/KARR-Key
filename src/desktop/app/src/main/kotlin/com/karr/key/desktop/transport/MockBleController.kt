@@ -147,22 +147,23 @@ class MockBleController(
     }
 
     /**
-     * Streams a rotating set of sample VEHICLE_EVENT pushes once the session is Ready, so the
-     * dashboard's "Recent vehicle events" feed is populated in a mock session with no real unit
-     * to generate them. Dev-only: this controller runs only under KARR_BLE=mock. Each emission is
-     * a genuine VEHICLE_EVENT frame the shared decoder understands, not a bespoke UI shortcut.
+     * Streams a rotating set of sample VEHICLE_EVENT pushes, plus one REMOTE_LEARNT push, once the
+     * session is Ready, so the dashboard's "Recent unit events" feed is populated in a mock
+     * session with no real unit to generate them. Dev-only: this controller runs only under
+     * KARR_BLE=mock. Each emission is a genuine protocol frame the shared decoder understands, not
+     * a bespoke UI shortcut.
      */
     private fun startVehicleEventSimulation() {
         eventJob?.cancel()
         eventJob = scope.launch {
             delay(FIRST_EVENT_DELAY_MILLIS)
+            val pushes = SAMPLE_EVENT_PAYLOADS.map { QtCommand.VEHICLE_EVENT to it } +
+                (QtCommand.REMOTE_LEARNT to SAMPLE_REMOTE_LEARNT_PAYLOAD)
             var index = 0
             while (true) {
-                val payload = SAMPLE_EVENT_PAYLOADS[index % SAMPLE_EVENT_PAYLOADS.size]
-                _notifications.emit(
-                    QtProtocolCodec.generateOriginal(QtCommand.VEHICLE_EVENT, payload),
-                )
-                KarrTrace.log(KarrTrace.CMD) { "rx VEHICLE_EVENT sample (mock)" }
+                val (command, payload) = pushes[index % pushes.size]
+                _notifications.emit(QtProtocolCodec.generateOriginal(command, payload))
+                KarrTrace.log(KarrTrace.CMD) { "rx ${command.name} sample (mock)" }
                 index++
                 delay(EVENT_INTERVAL_MILLIS)
             }
@@ -244,5 +245,8 @@ class MockBleController(
             byteArrayOf(0x00, 0x00),       // Ignition: Off
             byteArrayOf(0x02),             // Disarm
         )
+
+        /** Arbitrary placeholder bytes: the real REMOTE_LEARNT payload layout is not established. */
+        private val SAMPLE_REMOTE_LEARNT_PAYLOAD = byteArrayOf(0x01, 0x02, 0x03, 0x04)
     }
 }

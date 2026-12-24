@@ -391,6 +391,24 @@ class QtResponseDecoderTest {
         assertTrue(decoded.lines.single().contains("at least one event-source byte"))
     }
 
+    @Test
+    fun surfacesRemoteLearntPayloadRawAndUndecoded() {
+        val decoded = decode(command = QtCommand.REMOTE_LEARNT, payload = bytes(0x0A, 0xFF, 0x00))
+
+        assertEquals("Remote learned", decoded.heading)
+        val line = decoded.lines.single()
+        assertTrue(line.contains("0A FF 00"))
+        assertTrue(line.contains("undecoded"))
+    }
+
+    @Test
+    fun surfacesEmptyRemoteLearntPayload() {
+        val decoded = decode(command = QtCommand.REMOTE_LEARNT, payload = ByteArray(0))
+
+        assertEquals("Remote learned", decoded.heading)
+        assertTrue(decoded.lines.single().contains("(no payload)"))
+    }
+
     private fun decode(
         command: QtCommand,
         payload: ByteArray,

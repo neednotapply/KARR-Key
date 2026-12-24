@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,6 +37,27 @@ class VehicleEventObserverTest {
         val readMode = QtProtocolCodec.generateOriginal(QtCommand.READ_MODE, byteArrayOf(0x01))
         assertNull(parseVehicleEvent(readMode))
         assertNull(parseVehicleEvent(byteArrayOf(0x00)))
+        // The sibling remote commands are NOT unsolicited pushes we surface: REMOTE_LEARN (53) is
+        // the learn request we send and REMOTE_LEARN_TIMEOUT (55) is a command response; only
+        // REMOTE_LEARNT (54) is the "a remote was learned" push. Guards against a filter typo.
+        val remoteLearn =
+            QtProtocolCodec.generateOriginal(QtCommand.REMOTE_LEARN, byteArrayOf(0x00))
+        val remoteLearnTimeout =
+            QtProtocolCodec.generateOriginal(QtCommand.REMOTE_LEARN_TIMEOUT, byteArrayOf(0x00))
+        assertNull(parseVehicleEvent(remoteLearn))
+        assertNull(parseVehicleEvent(remoteLearnTimeout))
+    }
+
+    @Test
+    fun parseVehicleEventSurfacesRemoteLearntPush() {
+        val learnt =
+            QtProtocolCodec.generateOriginal(QtCommand.REMOTE_LEARNT, byteArrayOf(0x0A, 0x0B))
+        val record = parseVehicleEvent(learnt)
+        assertNotNull(record)
+        assertTrue(record!!.description.contains("remote was learned"))
+        assertTrue(record.description.contains("undecoded"))
+        assertTrue(record.description.contains("0A 0B"))
+        assertTrue(record.rawHex.isNotEmpty())
     }
 
     @Test
