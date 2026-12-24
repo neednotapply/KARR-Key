@@ -8,8 +8,6 @@ import androidx.car.app.model.MessageTemplate
 import androidx.car.app.model.Template
 import androidx.lifecycle.lifecycleScope
 import com.karr.key.core.Session
-import com.karr.key.protocol.KarrDeviceMode
-import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.RecoveredDeviceOperation
 import kotlinx.coroutines.launch
 
@@ -22,12 +20,15 @@ internal class ConfirmActionScreen(
     private val executor: CarCommandExecutor,
     private val operation: RecoveredDeviceOperation,
     private val session: Session,
-    private val deviceAuthenticated: Boolean,
-    private val unitModel: KarrUnitModel?,
-    private val unitMode: KarrDeviceMode?,
+    private val gate: CarConnectionGate,
 ) : Screen(carContext) {
     private var sending = false
     private var outcome: CarOperationOutcome? = null
+
+    init {
+        // A shown outcome stays until dismissed; the screen underneath then leaves.
+        followConnection(gate) { sending || outcome != null }
+    }
 
     override fun onGetTemplate(): Template {
         val header = Header.Builder()
@@ -48,19 +49,29 @@ internal class ConfirmActionScreen(
                 .build()
         }
 
-        val message = if (sending) {
-            "Sending ${operation.label}..."
-        } else {
-            "${operation.description}\n\nSend this command to the connected unit?"
+        val connection = gate.current()
+        val blockingReason = CarOperationPolicy.blockingReason(
+            operation = operation,
+            session = session,
+            deviceAuthenticated = connection.deviceAuthenticated,
+            unitModel = connection.unitModel,
+            unitMode = connection.unitMode,
+        )
+        val message = when {
+            sending -> "Sending ${operation.label}..."
+            blockingReason != null -> blockingReason
+            else -> "${operation.description}\n\nSend this command to the connected unit?"
         }
         val builder = MessageTemplate.Builder(message).setHeader(header)
         if (!sending) {
-            builder.addAction(
-                Action.Builder()
-                    .setTitle("Confirm")
-                    .setOnClickListener { send() }
-                    .build(),
-            )
+            if (blockingReason == null) {
+                builder.addAction(
+                    Action.Builder()
+                        .setTitle("Confirm")
+                        .setOnClickListener { send() }
+                        .build(),
+                )
+            }
             builder.addAction(
                 Action.Builder()
                     .setTitle("Cancel")
@@ -76,14 +87,22 @@ internal class ConfirmActionScreen(
         sending = true
         invalidate()
         lifecycleScope.launch {
-            outcome = executor.execute(
-                operation = operation,
-                session = session,
-                deviceAuthenticated = deviceAuthenticated,
-                unitModel = unitModel,
-                unitMode = unitMode,
-            )
-            sending = false
+            val connection = gate.current()
+            val result = try {
+                executor.execute(
+                    operation = operation,
+                    session = session,
+                    deviceAuthenticated = connection.deviceAuthenticated,
+                    unitModel = connection.unitModel,
+                    unitMode = connection.unitMode,
+                )
+            } finally {
+                // Clear the in-flight flag no matter what (mirrors OperationsScreen.readsInFlight),
+                // so a throw -- or a Back mid-send -- can't strand the screen on "Sending..." with
+                // no actions and leave followConnection unable to return to root.
+                sending = false
+            }
+            outcome = result
             invalidate()
         }
     }

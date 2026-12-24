@@ -227,9 +227,7 @@ internal class ConnectionScreen(
                     executor = executor,
                     operation = entry.operation,
                     session = session,
-                    deviceAuthenticated = true,
-                    unitModel = state.unitModel,
-                    unitMode = state.unitMode,
+                    gate = connectionGate(state),
                 ),
             )
             is CarSecurityEntry.Choose -> openOperations(state, session)
@@ -242,12 +240,13 @@ internal class ConnectionScreen(
                 carContext = carContext,
                 executor = executor,
                 session = session,
-                deviceAuthenticated = true,
-                unitModel = state.unitModel,
-                unitMode = state.unitMode,
+                gate = connectionGate(state),
             ),
         )
     }
+
+    private fun connectionGate(state: BleSessionState.Ready) =
+        CarConnectionGate(services.bleController.state, state.address)
 
     private fun scanTemplate(state: BleSessionState): Template {
         val itemList = ItemList.Builder()

@@ -11,8 +11,6 @@ import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.lifecycle.lifecycleScope
 import com.karr.key.core.Session
-import com.karr.key.protocol.KarrDeviceMode
-import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.RecoveredDeviceOperation
 import kotlinx.coroutines.launch
 
@@ -33,12 +31,16 @@ internal class OperationsScreen(
     carContext: CarContext,
     private val executor: CarCommandExecutor,
     private val session: Session,
-    private val deviceAuthenticated: Boolean,
-    private val unitModel: KarrUnitModel?,
-    private val unitMode: KarrDeviceMode?,
+    private val gate: CarConnectionGate,
     /** The group this screen shows, or null for the whole catalog. */
     private val group: List<RecoveredDeviceOperation>? = null,
 ) : Screen(carContext) {
+    /** Reads still awaiting the unit; see [followConnection]. */
+    private var readsInFlight = 0
+
+    init {
+        followConnection(gate) { readsInFlight > 0 }
+    }
 
     override fun onGetTemplate(): Template {
         val header = Header.Builder()
@@ -90,9 +92,7 @@ internal class OperationsScreen(
                         carContext = carContext,
                         executor = executor,
                         session = session,
-                        deviceAuthenticated = deviceAuthenticated,
-                        unitModel = unitModel,
-                        unitMode = unitMode,
+                        gate = gate,
                         group = operations,
                     ),
                 )
@@ -100,12 +100,13 @@ internal class OperationsScreen(
             .build()
 
     private fun operationRow(operation: RecoveredDeviceOperation): Row {
+        val connection = gate.current()
         val blockingReason = CarOperationPolicy.blockingReason(
             operation = operation,
             session = session,
-            deviceAuthenticated = deviceAuthenticated,
-            unitModel = unitModel,
-            unitMode = unitMode,
+            deviceAuthenticated = connection.deviceAuthenticated,
+            unitModel = connection.unitModel,
+            unitMode = connection.unitMode,
         )
         val builder = Row.Builder().setTitle(operation.label)
         if (blockingReason != null) {
@@ -125,21 +126,25 @@ internal class OperationsScreen(
                     executor = executor,
                     operation = operation,
                     session = session,
-                    deviceAuthenticated = deviceAuthenticated,
-                    unitModel = unitModel,
-                    unitMode = unitMode,
+                    gate = gate,
                 ),
             )
             return
         }
         lifecycleScope.launch {
-            val outcome = executor.execute(
-                operation = operation,
-                session = session,
-                deviceAuthenticated = deviceAuthenticated,
-                unitModel = unitModel,
-                unitMode = unitMode,
-            )
+            val connection = gate.current()
+            readsInFlight++
+            val outcome = try {
+                executor.execute(
+                    operation = operation,
+                    session = session,
+                    deviceAuthenticated = connection.deviceAuthenticated,
+                    unitModel = connection.unitModel,
+                    unitMode = connection.unitMode,
+                )
+            } finally {
+                readsInFlight--
+            }
             // Show the decoded detail on its own screen (also saved to phone read history), rather
             // than a transient toast that hid everything the read returned.
             screenManager.push(
