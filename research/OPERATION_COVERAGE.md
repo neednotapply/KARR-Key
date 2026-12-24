@@ -697,9 +697,11 @@ not promoted.
 
 **Irreducible — no promotable form without inventing bytes (kept documented, no interactive surface).**
 Two buckets:
-- *(a) Callerless core reads/state-changes with no recovered payload (11):* WRITE_SPECIFIC_SETTING,
+- *(a) Callerless core reads/state-changes with no recovered payload (13):* WRITE_SPECIFIC_SETTING,
   SET_TILT_SENSITIVITY, SET_MOVEMENT_SENSITIVITY, GET_MOVEMENT_SENSITIVITY, DOOR_CHANGE,
-  LOW_POWER_OR_REPAIR_MODE, REMOTE_DEBUG, SECURE_ARM, SECURE_DISARM, READ_MODE_HISTORY, ELITE_MODE.
+  LOW_POWER_OR_REPAIR_MODE, REMOTE_DEBUG, SECURE_ARM, SECURE_DISARM, READ_MODE_HISTORY, ELITE_MODE, BUS_STATE, GMLAN_TIMING_READ (the last two
+  withdrawn as guided reads 2026-12-24 — neither a recovered caller nor hardware confirmation
+  exists, so they return to this bucket; see the provenance update below).
   For these the gap is absence of evidence — no caller in any app on hand, and in several cases the
   request/response shape is unknown. Promoting any of them would mean fabricating a payload.
   (SECURE_ARM/DISARM and ELITE_MODE rest only on an a-priori profile guess; research has long flagged
@@ -717,13 +719,13 @@ Two buckets:
 **So how dark can the console go?** Fully — *without fabricating any payload* — for every command
 that has a real recovered use. After the promotions, editor routing, reclassification and drops
 above, nothing with a concrete recovered payload remains as a raw-hex row. What is left is only the
-30 irreducible opcodes, which cannot become guided operations without inventing bytes. Two defensible
+32 irreducible opcodes, which cannot become guided operations without inventing bytes. Two defensible
 end states, and the choice is the maintainer's — the one open decision in this workstream:
-- **Option A (matches the stated goal):** delete the raw console entirely. The 30 keep their
+- **Option A (matches the stated goal):** delete the raw console entirely. The 32 keep their
   `QtCommand` enum and profile documentation for completeness but have no interactive surface. Net
   result: no testing area, and nothing promoted on a fabricated payload.
 - **Option B:** keep one clearly-labelled, installer-gated, hidden-by-default "advanced protocol
-  (unverified)" surface holding *only* the 30 irreducible opcodes, with raw entry and the existing
+  (unverified)" surface holding *only* the 32 irreducible opcodes, with raw entry and the existing
   accept/reject/timeout compatibility logging — i.e. a hardware-RE instrument, explicitly not
   presented as product features, retained only while on-hardware RE of the parked opcodes continues.
 Either way the raw-hex surface disappears for every command that has a real recovered use, which is
@@ -759,10 +761,10 @@ standalone query could only ever time out. Reproducing that read faithfully need
 advertisement layout (a tracked research gap); the boundary is disclosed in-app via
 `limitationFor("dealer.snow_window")`.
 
-The console now lists exactly the 30 irreducible opcodes (11 callerless-with-no-recovered-payload +
+The console now lists exactly the 32 irreducible opcodes (13 callerless-with-no-recovered-payload +
 19 out-of-scope-by-safety). Nothing promotable remains. The only open item is the console-fate
 decision — Option A (delete the console entirely) vs Option B (keep one hidden, installer-gated
-bench for the parked opcodes) — which is the maintainer's call. The 30 stay documented in the
+bench for the parked opcodes) — which is the maintainer's call. The 32 stay documented in the
 QtCommand enum and QtCommandProfile regardless of that choice.
 
 ### Inbound decode re-verification (2026-12-23)
