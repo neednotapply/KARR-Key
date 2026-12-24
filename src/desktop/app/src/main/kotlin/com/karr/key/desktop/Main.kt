@@ -126,7 +126,8 @@ private fun selectController(deviceKeys: EncryptedDeviceKeyStore): BleController
         WindowsBleController(
             authenticator = LegacyDeviceAuthenticator(deviceKeys),
             transport = WindowsBleTransport(resolveBleHelperCommand()),
-        )
+        // The desktop host has no background restriction, so reconnect is always allowed.
+        ).apply { setReconnectAllowed(true) }
     }.getOrElse { failure ->
         KarrTrace.warn(
             KarrTrace.BLE,
