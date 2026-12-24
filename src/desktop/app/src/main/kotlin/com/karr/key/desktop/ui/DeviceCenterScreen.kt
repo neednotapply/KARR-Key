@@ -443,14 +443,24 @@ private fun ConnectionSection(
         }
         if (karrDevices.isEmpty()) {
             item {
-                Text(
-                    if (state is BleSessionState.Scanning) {
-                        "Scanning for KARR signals."
-                    } else {
-                        "No KARR signals found."
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (state is BleSessionState.Scanning) {
+                    Text(
+                        "Scanning for KARR signals.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "No KARR signals found.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "Make sure the unit is powered and within Bluetooth range.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         } else {
             items(karrDevices, key = { "karr:${it.address}" }) { device ->
