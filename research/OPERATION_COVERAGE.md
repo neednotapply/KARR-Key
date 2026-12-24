@@ -918,3 +918,23 @@ intentional divergence from the safety-gated consumer apps, not an oversight, an
 
 No recovered payload was fabricated or guessed at any step; the change only withdraws unverified
 exposures and makes the remaining reads' provenance honest.
+
+## Update 2026-12-24 — settings-read surface confirmed complete (no per-selector build)
+
+Chasing "edge out every bit of functionality", the DR1 field survey
+(`dr1_field_compatibility.md`) was re-examined for `READ_SPECIFIC_SETTING` (`0x02`). It confirms a
+two-byte `[echoed selector, value]` response and captures 13 meaningful selectors on real DR1
+hardware (`0x00`–`0x0B`, `0x0E`, `0x14`, `0x15`; `0x08`/`0x09` respond but are unmapped, and
+`0x0C`/`0x0D`/`0x0F`–`0x13` were not captured). The app exposes `READ_SPECIFIC_SETTING` only with
+selector `0x00`, which raised the question of surfacing the rest as named reads.
+
+It is **not worth building.** Every DR1-meaningful selector is already read, decoded, grouped and
+**made editable** by the shipped `READ_ALL_SETTINGS` operation ("Read all unit settings"). The
+specific-setting selector id equals the all-settings byte offset — e.g. `0x00`→offset 0 "Auto-lock
+with ignition", `0x0E`→14 "Alarm output", `0x14`→20 "Dealer arming", `0x15`→21 "Auto-lock on
+Bluetooth disconnect" — so `decodeSettings()` already covers the whole set in one read, while
+per-selector operations (`qtSpecificSettingOptions` + `decodeDr1SpecificSetting()`) would only
+re-surface the same fields one at a time. They would add operations-list clutter, not functionality,
+and no setting is reachable *only* via `READ_SPECIFIC_SETTING`. The settings-read surface is
+therefore complete; the single `read-specific-setting` operation is retained as a targeted-read
+demonstration of the recovered command, and no further selectors are warranted.
