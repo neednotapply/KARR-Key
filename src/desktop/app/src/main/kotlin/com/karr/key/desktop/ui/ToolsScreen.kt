@@ -236,6 +236,7 @@ private fun OperationsCatalogPane(
                     ) {
                         Text(
                             "Connected unit",
+                            modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -607,6 +608,8 @@ private fun OperationListRow(
         )
     }
     val actionStateDescription = when {
+        executingOperationId != null && executingOperationId != operation.id &&
+            (executionAccess.canExecute || modeAutoResolvable) -> "Waiting for another operation to finish."
         executionAccess.canExecute -> null
         modeAutoResolvable ->
             "Switches to ${modeSwitchOffer.destinationDescription} on send, then runs."

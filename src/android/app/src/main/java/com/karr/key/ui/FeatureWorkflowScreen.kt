@@ -1106,7 +1106,7 @@ fun DeviceOperationScreen(
                             ) {
                                 Text(
                                     decoded.heading,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).semantics { heading() },
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 CopyButton(

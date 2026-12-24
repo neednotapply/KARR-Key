@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -980,6 +981,7 @@ private fun UnitReadDataDialog(
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     record.heading,
+                                    modifier = Modifier.semantics { heading() },
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                                 // The clickable Reported GPS row above already shows this fix, so
@@ -1314,7 +1316,7 @@ private class ConfidenceOverlay : Overlay() {
         guidePaint.color = (if (darkTheme) GUIDE_RING_DARK else GUIDE_RING_LIGHT)
             .toArgb()
             .withAlpha(90)
-        clusterTextPaint.color = (if (darkTheme) MARKER_DOT_DARK else MARKER_DOT_LIGHT).toArgb()
+        clusterTextPaint.color = Color(0xFF111111).toArgb()
         clusterTextPaint.textSize = clusterRadiusPx * CLUSTER_TEXT_SIZE_FACTOR
         if (statusGlyphPx > 0f) statusGlyphPaint.textSize = statusGlyphPx
         phoneLocation?.let { location ->

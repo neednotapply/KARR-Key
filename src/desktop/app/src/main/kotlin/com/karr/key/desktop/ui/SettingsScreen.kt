@@ -39,10 +39,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -681,6 +692,7 @@ private fun MapSettingsSection(
                 ) {
                     Text(
                         text = "Map history",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -721,6 +733,7 @@ private fun MapSettingsSection(
                 ) {
                     Text(
                         text = "Import / export",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -777,6 +790,8 @@ private fun PasteKeyFileDialog(
 ) {
     var text by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Paste key file") },
@@ -816,8 +831,24 @@ private fun PasteKeyFileDialog(
                     ),
                     minLines = 3,
                     maxLines = 6,
-                    modifier = Modifier.fillMaxWidth(),
+                    // A multiline field would otherwise swallow Tab and trap keyboard focus.
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.key == Key.Tab) {
+                                if (event.type == KeyEventType.KeyDown) {
+                                    focusManager.moveFocus(
+                                        if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next,
+                                    )
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        },
                 )
+                LaunchedEffect(Unit) { focusRequester.requestFocus() }
             }
         },
         confirmButton = {
@@ -873,7 +904,11 @@ private fun AccessKeysSection(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("Import from JSON", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Import from JSON",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                     Text(
                         "Load a key file containing Customer_Key and/or Dealer_Key as 16-byte " +
                             "hex strings. Keys are encrypted locally and the file is not retained.",
@@ -943,6 +978,7 @@ private fun KeyProvisioningCard(
         ) {
             Text(
                 title,
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -1029,6 +1065,7 @@ private fun DiagnosticsSection(
                 ) {
                     Text(
                         "Protocol checks",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(

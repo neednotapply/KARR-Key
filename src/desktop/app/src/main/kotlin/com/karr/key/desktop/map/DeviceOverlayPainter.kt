@@ -126,7 +126,7 @@ class DeviceOverlayPainter : Painter<JXMapViewer> {
         g.color = color
         strokeCircle(g, cluster.centerX, cluster.centerY, CLUSTER_RADIUS)
         g.font = CLUSTER_FONT
-        g.color = markerDot()
+        g.color = Color(0x111111)
         val text = cluster.members.size.toString()
         val fm = g.fontMetrics
         g.drawString(text, (cluster.centerX - fm.stringWidth(text) / 2.0).toFloat(),

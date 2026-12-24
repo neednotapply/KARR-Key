@@ -537,6 +537,7 @@ private fun ConsoleIntroCard(deviceAuthenticated: Boolean) {
         ) {
             Text(
                 "Raw command console",
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )

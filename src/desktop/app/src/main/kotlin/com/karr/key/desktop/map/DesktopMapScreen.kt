@@ -42,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
@@ -252,7 +254,7 @@ fun DesktopMapScreen(
                 .verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Map", style = MaterialTheme.typography.titleMedium)
+            Text("Map", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -454,7 +456,7 @@ private fun UnitReadDataContent(
         } else {
             ordered.forEach { record ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(record.heading, style = MaterialTheme.typography.labelLarge)
+                    Text(record.heading, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge)
                     record.lines.filterNot { reportedPosition != null && it.startsWith("Position:") }
                         .forEach { line ->
                             Text(line, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)

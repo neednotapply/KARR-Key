@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -678,6 +679,7 @@ private fun MapSettingsSection(
                 ) {
                     Text(
                         text = "Map history",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -718,6 +720,7 @@ private fun MapSettingsSection(
                 ) {
                     Text(
                         text = "Import / export",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -871,6 +874,7 @@ private fun AccessKeysSection(
                 ) {
                     Text(
                         "Import from JSON",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -947,6 +951,7 @@ private fun KeyProvisioningCard(
         ) {
             Text(
                 title,
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -1033,6 +1038,7 @@ private fun DiagnosticsSection(
                 ) {
                     Text(
                         "Protocol checks",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(

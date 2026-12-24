@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -873,6 +874,7 @@ private fun KeyShell(
                             Text(
                                 text = title,
                                 maxLines = 1,
+                                modifier = Modifier.semantics { heading() },
                             )
                         },
                         navigationIcon = {
@@ -1252,7 +1254,8 @@ internal fun DashboardScreen(
                             "Device",
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("home-device-title"),
+                                .testTag("home-device-title")
+                                .semantics { heading() },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -1342,7 +1345,7 @@ internal fun DashboardScreen(
                         ) {
                             Text(
                                 text = "Recent unit events",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).semantics { heading() },
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -1402,6 +1405,7 @@ internal fun DashboardScreen(
                 ) {
                     Text(
                         text = "What is KARR/SWDS?",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -1421,6 +1425,7 @@ internal fun DashboardScreen(
                         )
                         Text(
                             text = "Why this matters",
+                            modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -1632,7 +1637,7 @@ private fun UnitStatusCard(
             ) {
                 Text(
                     text = "Unit status (last known)",
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
