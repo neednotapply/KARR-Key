@@ -137,6 +137,23 @@ object RecoveredWorkflowCatalog {
     private const val DEALER_SOURCE = "KARR BT Dealer 3.131 managed caller"
     private const val INSTALLER_SOURCE = "KARR Installer 1.39 managed caller"
 
+    // A read whose only provenance is an on-hardware capture: no managed app caller was recovered
+    // for it in any of the three decompiled clients, but it was confirmed to respond on a real DR1
+    // CAN unit (User mode, 2026-08-17 field capture, recorded in the evidence repo's
+    // dr1_field_compatibility.md). Reads only, empty payload — an empirical basis for exposure that
+    // is weaker than a recovered caller and is cited honestly as such, never blurred into a
+    // "recovered caller" claim.
+    private const val HARDWARE_DR1_SOURCE =
+        "Confirmed on a real DR1 CAN unit (User mode, 2026-08-17 capture); no managed caller recovered"
+
+    // READ_SPECIFIC_SETTING is a hybrid and NOT payload-free: it carries a one-byte selector. It has
+    // no recovered managed SEND caller, but its selector send was confirmed on the real DR1 CAN unit
+    // (2026-08-17 field survey, selectors 0x00-0x15) and its response is decoded from the recovered
+    // FullSettings tables. Cited distinctly so neither the hardware nor the caller basis is overstated.
+    private const val HARDWARE_DR1_SELECTOR_SOURCE =
+        "Selector send confirmed on a real DR1 CAN unit (2026-08-17 field survey); response decoded " +
+            "from recovered FullSettings tables; no managed send caller recovered"
+
     private val QT6_RED_ONLY = RecoveredModelRequirement(
         supportedModels = setOf(KarrUnitModel.QT6_RED),
         supportedDescription = "QT6 RED",
@@ -229,9 +246,14 @@ object RecoveredWorkflowCatalog {
         read("read-violations", "Read violations", QtCommand.READ_VIOLATIONS),
     )
 
-    // Reads promoted out of the raw command console after being confirmed working on real hardware
-    // (a DR1 CAN unit, User mode). All are harmless, payload-free reads. Grouped so identity/info
-    // reads read at the Customer floor and the deeper CAN/bus reads at the Dealer floor.
+    // Reads promoted out of the raw command console. Each read's provenance is carried per-command
+    // in [read] below: a recovered managed caller where one was decompiled, otherwise the on-DR1
+    // hardware capture that confirmed it responds. All are harmless, payload-free reads. Grouped so
+    // identity/info reads read at the Customer floor and the deeper CAN reads at the Dealer floor.
+    // BUS_STATE and GMLAN_TIMING_READ are deliberately NOT here: neither has a recovered caller, and
+    // the DR1 capture lists both under "not captured", so exposing them as guided operations would
+    // rest on enum/profile classification alone, which the closing rule forbids. They stay in
+    // QtCommand/QtCommandProfile and remain reachable only through the raw console.
     private val recoveredIdentityReads = listOf(
         read("read-vin", "Read stored VIN", QtCommand.READ_VIN),
         read("read-serial", "Read unit serial", QtCommand.READ_SERIAL),
@@ -249,8 +271,6 @@ object RecoveredWorkflowCatalog {
         read("can-file-version", "Read CAN file version", QtCommand.CAN_FILE_VERSION),
         read("can-read-flag", "Read CAN flag", QtCommand.CAN_READ_FLAG),
         read("check-can-errors", "Check CAN errors", QtCommand.CHECK_CAN_ERRORS),
-        read("bus-state", "Read bus state", QtCommand.BUS_STATE),
-        read("gmlan-timing-read", "Read GM-LAN timing", QtCommand.GMLAN_TIMING_READ),
     )
 
     private val actions = mapOf(
@@ -836,10 +856,41 @@ object RecoveredWorkflowCatalog {
         payload = payload,
         modelRequirement = modelRequirement,
         source = when (command) {
+            // Caller-recovered: a managed read caller or response parser was decompiled from the
+            // customer client (QTAP 2.15) — StartPage's mode/state/battery/firmware reads, the
+            // FullSettings and ViolationViewModel readers, and the recovered response handlers.
             QtCommand.READ_ALL_SETTINGS,
             QtCommand.READ_VIOLATION_INHIBIT,
+            QtCommand.READ_STATE,
+            QtCommand.READ_MODE,
+            QtCommand.READ_VIN,
+            QtCommand.READ_VEHICLE_BATTERY_VOLTAGE,
+            QtCommand.READ_FIRMWARE_VERSION,
+            QtCommand.READ_VIOLATIONS,
+            QtCommand.CAN_READ_FLAG,
+            QtCommand.CHECK_CAN_ERRORS,
+            QtCommand.READ_REMOTES,
             -> CUSTOMER_SOURCE
-            else -> "Shared recovered BLE callers"
+            // Hardware-confirmed only: no managed caller recovered, but confirmed responding on a
+            // real DR1 CAN unit (see HARDWARE_DR1_SOURCE / dr1_field_compatibility.md).
+            QtCommand.READ_SERIAL,
+            QtCommand.DEBUG_MESSAGE,
+            QtCommand.GET_TILT_SENSITIVITY,
+            QtCommand.READ_RESET_CAUSE,
+            QtCommand.READ_IO_PROTECTION,
+            QtCommand.CAN_FILENAME,
+            QtCommand.CAN_FILE_VERSION,
+            -> HARDWARE_DR1_SOURCE
+            // Hybrid, not payload-free: a hardware-confirmed selector send plus a caller-derived
+            // decoder (see HARDWARE_DR1_SELECTOR_SOURCE).
+            QtCommand.READ_SPECIFIC_SETTING -> HARDWARE_DR1_SELECTOR_SOURCE
+            // Fail closed: a read may not be exposed without an explicit provenance decision above.
+            // Never fall back to a generic "recovered" claim — that is how BUS_STATE and
+            // GMLAN_TIMING_READ were once exposed on classification alone.
+            else -> error(
+                "read() has no provenance mapping for $command: add it to the caller-recovered or " +
+                    "hardware-confirmed list, or do not expose it as a guided read.",
+            )
         },
     )
 

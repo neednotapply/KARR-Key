@@ -20,13 +20,13 @@ notes.
 |---|---|
 | `shared/protocol/.../QtCommand.kt` | The recovered command space: `0..78`, `253`, `254`, `255`. |
 | `shared/protocol/.../QtCommandProfile.kt` | A-priori risk/layer classification of **every** command (exhaustive `when`, no `else`). |
-| `shared/protocol/.../RecoveredWorkflowCatalog.kt` | The curated, caller-backed operations the apps actually surface. Invariant: every visible operation sends one distinct recovered packet. |
+| `shared/protocol/.../RecoveredWorkflowCatalog.kt` | The curated operations the apps actually surface — caller-backed, or for payload-free reads hardware-confirmed (see the 2026-12-24 provenance update). Invariant: every visible operation sends one distinct recovered packet. |
 | `shared/protocol/.../QtResponseDecoder.kt` | The recovered response decoders (14 commands decoded to human-readable fields). |
 | `karr_*/KNOWN_DATA.md` | Per-app recovered feature lists (Customer v2.15, Dealer v3.131, Installer v1.39). |
 
 ## What is exposed today
 
-The catalog surfaces **32 distinct commands** as guided operations or reads
+The catalog surfaces **33 distinct commands** as guided operations or reads
 (authorization- and model-gated), covering the common field workflow:
 
 - **Controls:** `LOCK_DOORS`, `UNLOCK_DOORS`, `SILENT_LOCK`, `SILENT_UNLOCK`,
@@ -35,16 +35,19 @@ The catalog surfaces **32 distinct commands** as guided operations or reads
   `CHANGE_MODE` (Installer/Dealer/User/No-sale/BCA + valet/return), `BUMP_TEST`,
   `REMOTE_LEARN` (start/stop), `CLEAR_REMOTES`, `CLEAR_VIOLATIONS`,
   `RESET_TO_DEFAULT` (factory reset, installer-only, confirm-gated).
-- **Reads (20):** `READ_ALL_SETTINGS`, `READ_SPECIFIC_SETTING`, `READ_STATE`,
+- **Reads (19):** `READ_ALL_SETTINGS`, `READ_SPECIFIC_SETTING`, `READ_STATE`,
   `READ_MODE`, `READ_VIN`, `READ_SERIAL`, `READ_FIRMWARE_VERSION`,
   `READ_VIOLATIONS`, `READ_VIOLATION_INHIBIT`, `READ_VEHICLE_BATTERY_VOLTAGE`,
   `READ_RESET_CAUSE`, `READ_IO_PROTECTION`, `GET_TILT_SENSITIVITY`,
-  `READ_REMOTES`, `BUS_STATE`, `CAN_FILENAME`, `CAN_FILE_VERSION`,
-  `CAN_READ_FLAG`, `CHECK_CAN_ERRORS`, `GMLAN_TIMING_READ`, `DEBUG_MESSAGE`.
+  `READ_REMOTES`, `CAN_FILENAME`, `CAN_FILE_VERSION`,
+  `CAN_READ_FLAG`, `CHECK_CAN_ERRORS`, `DEBUG_MESSAGE`. (`BUS_STATE` and
+  `GMLAN_TIMING_READ` were withdrawn — see the 2026-12-24 provenance update.)
 
-The raw command console can additionally send **any** classified command with
-its risk/layer tag; this audit is about the *guided* operation surface, which is
-deliberately narrower (caller-backed only).
+The raw command console additionally lists the classified commands that are
+neither guided operations nor protocol internals (the irreducible set — see the
+console-retirement updates below); this audit is about the *guided* operation
+surface, which is deliberately narrower (caller-backed or, for payload-free
+reads, hardware-confirmed — see the 2026-12-24 provenance update).
 
 ## Update 2026-12-22 — evidence-repo callers decompiled first-hand
 
@@ -262,8 +265,8 @@ the live notification stream and both apps show a "Recent vehicle events" feed
 on the dashboard. `READ_STATE`'s GPS position is already decoded.
 
 The remaining exposed reads shown raw (`READ_SERIAL`, `READ_RESET_CAUSE`,
-`READ_IO_PROTECTION`, `GET_TILT_SENSITIVITY`, `CAN_FILENAME`, `CAN_FILE_VERSION`,
-`BUS_STATE`, `GMLAN_TIMING_READ`) stay raw by evidence, not omission: a
+`READ_IO_PROTECTION`, `GET_TILT_SENSITIVITY`, `CAN_FILENAME`, `CAN_FILE_VERSION`)
+stay raw by evidence, not omission: a
 first-hand sweep of all three decompiled apps (2026-12-22) found them
 **enum-only** — no caller sends or parses them — as are `READ_GPIO` (9),
 `CONFIGURE_GPIO` (10) and `DOOR_CHANGE` (51). With no recovered caller a decoder
@@ -859,3 +862,59 @@ remain a hardware re-run to-do, not a code defect. The capture *did* record one 
 this unit, though: the lock variants (`LOCK_DOORS`, `SILENT_LOCK`) drew no unit reply while the
 unlock variants ACK'd — a per-unit behavior note, not a send-surface gap, since both opcodes are
 recovered and issued correctly.
+
+## Update 2026-12-24 — provenance audit: two reads withdrawn, read citations made honest
+
+An independent three-way audit of the catalog against this doc and the evidence — exposure
+accounting, provenance, and an evidence gap-hunt, each a separate reader not primed by this doc's
+conclusions — confirmed the functional surface is complete (every opcode is accounted for and no
+user-operated BLE function with a recovered caller is missing), but caught a real provenance defect
+that this doc's own "every catalog operation is caller-backed" invariant had masked.
+
+**The defect.** The catalog's private `read()` helper stamped a single generic
+`source = "Shared recovered BLE callers"` on every read but two. That string was applied both to
+reads with a genuine recovered caller (`READ_MODE`, `READ_STATE`, `READ_VIOLATIONS`, `CAN_READ_FLAG`,
+`CHECK_CAN_ERRORS`, `READ_REMOTES`, …) and to the eight this doc already recorded as **enum-only, no
+caller** — blurring the exact distinction the closing rule turns on. Cross-checking those eight
+against the evidence repo's `dr1_field_compatibility.md` split them cleanly:
+
+- **Seven are hardware-confirmed.** `READ_SERIAL`, `DEBUG_MESSAGE`, `GET_TILT_SENSITIVITY`,
+  `READ_RESET_CAUSE`, `READ_IO_PROTECTION`, `CAN_FILENAME`, and `CAN_FILE_VERSION` all appear in the
+  DR1 capture's **Accepted (confirmed working)** table. No managed caller was recovered, but they
+  provably respond on a real DR1 CAN unit — a legitimate, if weaker, empirical basis for exposing a
+  payload-free read. They are now cited `HARDWARE_DR1_SOURCE`, not a false "recovered caller" claim.
+  `READ_SPECIFIC_SETTING` is a related but distinct case: it carries a one-byte selector (so it is
+  **not** payload-free) and has no recovered send caller, but its selector send was confirmed in the
+  DR1 field survey and its response is decoded from the recovered FullSettings tables — cited
+  `HARDWARE_DR1_SELECTOR_SOURCE` to state that hybrid basis exactly, not as a plain payload-free read.
+- **Two have no basis at all.** `BUS_STATE` (`0x34`) and `GMLAN_TIMING_READ` are both in the
+  capture's **"Not captured"** group and have no recovered caller, so they had been exposed as guided
+  operations on enum/profile classification alone — precisely what the closing rule forbids.
+  `GMLAN_TIMING_READ` is GM-LAN-specific and cannot even apply to the CAN units the dealer read was
+  offered on. **Both are withdrawn** from the guided catalog. They stay classified in `QtCommand`/
+  `QtCommandProfile` and reachable through the raw console, which grows **30 → 32** as a result — the
+  honest home for a classified-but-unverified opcode.
+
+**The fix in code.** `read()` now maps each command to an explicit provenance — caller-recovered
+(`CUSTOMER_SOURCE`) or hardware-confirmed (`HARDWARE_DR1_SOURCE`) — and **fails closed**
+(`error(...)`) on any unmapped read, so a read can never again be exposed under a generic "recovered"
+label. The guided surface drops from 35 to **33 distinct commands** (49 command+payload operations);
+the counts above are reconciled to match.
+
+**The invariant reconciled.** This doc previously called every catalog operation "caller-backed". The
+honest statement is **caller-backed _or_ hardware-confirmed**: a payload-free read confirmed on real
+hardware is an acknowledged, named basis distinct from caller-recovery, never extended to a mutating
+command. The one selector-carrying read, `READ_SPECIFIC_SETTING`, is cited distinctly
+(`HARDWARE_DR1_SELECTOR_SOURCE`) as a hardware-confirmed selector plus a caller-derived decoder, so
+its one-byte payload is never passed off as a plain payload-free read. Everything mutating still
+requires a recovered caller.
+
+**Firmware alarm sweep — examined, not a bug.** The audit also flagged that the M5Stick firmware's
+`AutoSweep` can fire the alarm output (`VEHICLE_CONTROL` selector `0x07`, the siren) at each unit it
+authenticates, where the Kotlin app excludes that experimental output from `autoConnectOperations`.
+The firmware (`ui.cpp`) documents this as a deliberate, **explicit-user-requested** change — every
+row sweepable and single-press-no-confirm — on the maintainer's own hardware RE bench. It is an
+intentional divergence from the safety-gated consumer apps, not an oversight, and is left as-is.
+
+No recovered payload was fabricated or guessed at any step; the change only withdraws unverified
+exposures and makes the remaining reads' provenance honest.

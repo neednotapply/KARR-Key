@@ -62,8 +62,14 @@ class RecoveredWorkflowCatalogTest {
             "read-vin", "read-serial",
             "read-io-protection", "read-reset-cause", "get-tilt-sensitivity", "debug-message",
             "can-filename", "can-file-version", "can-read-flag",
-            "check-can-errors", "bus-state", "gmlan-timing-read",
+            "check-can-errors",
         ).forEach { id -> assertTrue("$id should be a promoted operation", id in ids) }
+
+        // Withdrawn: BUS_STATE and GMLAN_TIMING_READ have neither a recovered caller nor hardware
+        // confirmation (the DR1 capture lists both under "not captured"), so they are no longer
+        // guided operations — they remain reachable only through the raw console.
+        assertFalse("bus-state" in ids)
+        assertFalse("gmlan-timing-read" in ids)
 
         // Identity/info reads read at the Customer floor; the deeper CAN/bus reads at the Dealer floor.
         assertEquals(UserRole.CUSTOMER, RecoveredWorkflowCatalog.operationById("read-vin")!!.lowestRole)
@@ -72,9 +78,23 @@ class RecoveredWorkflowCatalogTest {
             RecoveredWorkflowCatalog.operationById("can-filename")!!.lowestRole,
         )
         // All promoted reads are non-mutating.
-        listOf("read-vin", "can-filename", "gmlan-timing-read").forEach { id ->
+        listOf("read-vin", "can-filename", "can-file-version").forEach { id ->
             assertFalse(RecoveredWorkflowCatalog.operationById(id)!!.mutating)
         }
+
+        // Provenance is cited honestly per read: hardware-confirmed reads name the DR1 capture and
+        // never claim a managed caller; caller-recovered reads name the managed client.
+        fun sourceOf(id: String) =
+            RecoveredWorkflowCatalog.operationById(id)!!.bindings.first().action.source
+        assertTrue(sourceOf("read-serial").contains("DR1 CAN"))
+        assertTrue(sourceOf("can-filename").contains("DR1 CAN"))
+        assertFalse(sourceOf("read-serial").contains("KARR BT"))
+        assertTrue(sourceOf("read-mode").contains("KARR BT"))
+        // READ_SPECIFIC_SETTING carries a selector byte, so its operation id gets the "-00" payload
+        // suffix, and it is cited with its hybrid hardware-selector + recovered-decoder basis, never
+        // a plain caller or payload-free claim.
+        assertTrue(sourceOf("read-specific-setting-00").contains("DR1 CAN"))
+        assertFalse(sourceOf("read-specific-setting-00").contains("KARR BT"))
     }
 
     @Test
@@ -151,7 +171,7 @@ class RecoveredWorkflowCatalogTest {
             operation.command to operation.payload
         }
 
-        assertEquals(51, operations.size)
+        assertEquals(49, operations.size)
         assertEquals(operationPackets.size, operationPackets.distinct().size)
 
         val readState = operations.single { operation ->

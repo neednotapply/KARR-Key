@@ -64,7 +64,11 @@ class CommandConsolePayloadTest {
         ).forEach { command -> assertTrue("$command should be suppressed", command !in commands) }
         // SNOW_MODE is a curated operation now, so the console no longer lists it.
         assertTrue(QtCommand.SNOW_MODE !in commands)
-        assertEquals(30, commands.size)
+        // BUS_STATE and GMLAN_TIMING_READ are classified but have neither a recovered caller nor
+        // hardware confirmation, so they are not guided operations; the console is their only surface.
+        assertTrue(QtCommand.BUS_STATE in commands)
+        assertTrue(QtCommand.GMLAN_TIMING_READ in commands)
+        assertEquals(32, commands.size)
     }
 
     @Test
