@@ -1098,3 +1098,35 @@ gap for either.
 Net: no new protocol surface. This is a completeness checkpoint plus an independent re-verification of the
 firmware/CAN-profile determination. No-device progress is exhausted; the remaining frontier is hardware-
 or dealer-credential-gated.
+
+### Residuals closed first-hand (2026-12-24) — VEHICLE_EVENT 14–17 and REMOTE_TEST_RECEIVED
+
+The two verification residuals the sweep flagged were closed this session by re-extracting the dealer and
+installer managed assemblies first-hand (XABA AssemblyStore → XALZ/LZ4 inflate → ILSpy; both APKs' SHA-256
+matched `manifest.json`). The installer assembly `FRMSWTBLEInstaller.dll` carries the full-fidelity
+`EnumQTInputs` — the dealer app's copy stops at `Remote_Start = 10`, so it has no 14–17 at all.
+
+**VEHICLE_EVENT sources 14–17.** Caller chain confirmed: the BLE characteristic-updated handler
+`DataUpdate` → `UpdateDisplay(QT_Protocol)` dispatches `Vehicle_Event` through `HandleVehicleEvents` plus a
+`switch ((EnumQTInputs)message.Data[0])`. Of the four:
+
+- **17 `GPS_Position_Update` — a real, recovered decode (confirmed caller + known payload).** The installer
+  parses two little-endian `uint32`s from the payload into a latitude/longitude:
+  `lat = u32LE(Data[1..4]) / 1_000_000 − 90`, `lon = u32LE(Data[5..8]) / 1_000_000 − 180`, stored as
+  `UnitModel.Current.Position`. (Endianness is the Android runtime's `BitConverter`, little-endian on ARM.)
+  This is the one `VEHICLE_EVENT` source beyond the already-decoded set whose handler reads payload bytes.
+- **14 `GSM_Test_Result`, 15 `GPS_Test_Result`, 16 `Server_Test_Result` — name-only.** All three sit in a
+  single grouped fall-through `case` with an empty `break` in the real dispatcher, and reach only the enum
+  `.ToString()` name in `HandleVehicleEvents`. No payload byte beyond `Data[0]` is read.
+
+**REMOTE_TEST_RECEIVED (opcode 60 / 0x3C) — name-only (confirmed).** Only the installer handles it (in
+`UpdateDisplay`, on `message.Command == Remote_Test_Received`): it sets a UI label to "Remote Pressed",
+flips and persists a validation flag, and logs "Remote Test". It never touches `message.Data` — there is no
+field-bearing parse. The dealer app defines the enum value but has no dispatcher branch for it.
+
+Net for the app: `GPS_Position_Update` (source 17) is the only newly-confirmed decodable field, and it is a
+vehicle GPS position. Decoding it is provenance-clean (confirmed caller + exact layout recovered), but
+**surfacing a unit-reported position falls under the standing "where-I-parked" privacy decision**, so it is
+recorded here and left for the maintainer to green-light rather than surfaced unilaterally. Sources 14–16
+and `REMOTE_TEST_RECEIVED` carry nothing to decode. This closes the two residuals with first-hand evidence;
+no new autonomously-shippable decode results, and the no-device frontier stands exhausted.
