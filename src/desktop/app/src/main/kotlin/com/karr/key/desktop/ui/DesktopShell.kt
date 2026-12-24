@@ -170,7 +170,7 @@ fun KarrDesktopApp(
         }
     }
 
-    // Newest-first log of decoded unsolicited unit pushes (VEHICLE_EVENT + REMOTE_LEARNT).
+    // Newest-first log of decoded unsolicited unit pushes (VEHICLE_EVENT, REMOTE_LEARNT, REMOTE_TEST_RECEIVED).
     // Independent collector on the same notifications SharedFlow, matching the Android wiring.
     val vehicleEventLog = remember { mutableStateListOf<TimedVehicleEvent>() }
     LaunchedEffect(controller) {

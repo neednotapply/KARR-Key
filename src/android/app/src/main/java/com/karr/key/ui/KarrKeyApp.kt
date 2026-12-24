@@ -241,7 +241,7 @@ fun KarrKeyApp(
         }
     }
 
-    // Newest-first log of decoded unsolicited unit pushes (VEHICLE_EVENT + REMOTE_LEARNT).
+    // Newest-first log of decoded unsolicited unit pushes (VEHICLE_EVENT, REMOTE_LEARNT, REMOTE_TEST_RECEIVED).
     // Independent collector on the same notifications SharedFlow, so it doesn't interfere with
     // BleCommandExchange's own command/response handling.
     val vehicleEventLog = remember { mutableStateListOf<TimedVehicleEvent>() }

@@ -82,6 +82,7 @@ object QtResponseDecoder {
         QtCommand.READ_REMOTES -> decodeRemotes(packet.payload)
         QtCommand.VEHICLE_EVENT -> decodeVehicleEvent(packet.payload)
         QtCommand.REMOTE_LEARNT -> decodeRemoteLearnt(packet.payload)
+        QtCommand.REMOTE_TEST_RECEIVED -> decodeRemoteTestReceived()
         else -> null
     }
 
@@ -545,6 +546,16 @@ object QtResponseDecoder {
             lines = listOf("A remote was learned — raw payload $hex (undecoded)."),
         )
     }
+
+    /**
+     * Unsolicited REMOTE_TEST_RECEIVED push: the unit reports that a test remote was pressed. The
+     * installer's UpdateDisplay shows "Remote Pressed" on this command without reading
+     * message.Data, so the frame is only recognised and no payload is interpreted.
+     */
+    private fun decodeRemoteTestReceived() = QtDecodedResponse(
+        heading = "Remote test",
+        lines = listOf("Test remote detected"),
+    )
 
     private fun hex2(value: Int): String = value.toString(16).padStart(2, '0').uppercase(Locale.US)
 

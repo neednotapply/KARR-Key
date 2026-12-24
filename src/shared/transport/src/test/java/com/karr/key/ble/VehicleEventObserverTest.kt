@@ -61,6 +61,16 @@ class VehicleEventObserverTest {
     }
 
     @Test
+    fun parseVehicleEventSurfacesRemoteTestReceivedPush() {
+        val received = QtProtocolCodec.generateOriginal(QtCommand.REMOTE_TEST_RECEIVED)
+        assertEquals("Test remote detected", parseVehicleEvent(received)?.description)
+        // REMOTE_TEST_MODE is the start/stop request we send, not the unit's confirmation.
+        val testMode =
+            QtProtocolCodec.generateOriginal(QtCommand.REMOTE_TEST_MODE, byteArrayOf(0x01))
+        assertNull(parseVehicleEvent(testMode))
+    }
+
+    @Test
     fun parseVehicleEventDecodesSourceOnlyArmPush() {
         val arm = QtProtocolCodec.generateOriginal(QtCommand.VEHICLE_EVENT, byteArrayOf(0x04))
         assertEquals("Arm", parseVehicleEvent(arm)?.description)

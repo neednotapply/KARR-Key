@@ -449,6 +449,14 @@ class QtResponseDecoderTest {
         assertTrue(decoded.lines.single().contains("(no payload)"))
     }
 
+    @Test
+    fun confirmsRemoteTestReceivedPush() {
+        val decoded = decode(command = QtCommand.REMOTE_TEST_RECEIVED, payload = ByteArray(0))
+
+        assertEquals("Remote test", decoded.heading)
+        assertEquals("Test remote detected", decoded.lines.single())
+    }
+
     private fun decode(
         command: QtCommand,
         payload: ByteArray,
