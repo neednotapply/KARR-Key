@@ -1040,3 +1040,61 @@ Net: a verification and provenance upgrade, not new function. The command space 
 exhausted to the standard recorded above — now confirmed against the actual dealer and installer source —
 and the firmware and CAN-profile delivery/crypto are documented, with the one static key deliberately left
 uncommitted.
+
+## Update 2026-12-24 — no-hardware frontier: independent completeness sweep + APK re-verification
+
+A four-agent adversarial sweep — three independent survey lenses (protocol/decoder completeness,
+cross-platform UX/parity, and extractable research artifacts) plus a completeness critic that
+re-verified every "implementable now" candidate against on-disk source — was run to decide, with
+evidence rather than memory, whether any app or research work remains that does not need a real unit.
+Verdict: the **functional and research frontiers are exhausted**; the only genuinely new no-hardware
+work was client-side UX polish, now shipped. No fabricated surface was proposed or accepted — every
+candidate was held to the closing rule (confirmed caller + known payload).
+
+**Protocol & decoder — exhausted (concur).** `QtResponseDecoder.decode` dispatches the same 14 commands
+one-for-one with the confirmed QTAP parse sites, and `decodeVehicleEvent` is a superset reproducing the
+installer `HandleVehicleEvents` dispatcher; no command with a recovered parser reaches the decoder's
+`else -> null`. The five residual candidates are all correctly withheld: the pre-connect advertisement
+**battery byte** (confirmed caller + known formula `byte5 × 60 / 1000`, reconstruction infra already in
+`BleAdvertisementData.kt`) is **hardware-gated** on the exact `ScanRecord` offset vs Xamarin's Plugin.BLE
+layout — a mis-map would show a wrong voltage; `REMOTE_TEST_RECEIVED` (60), `VEHICLE_EVENT` sources 14–17
+(GSM/GPS/server-test/GPS-position — telematics, outside the BLE-only scope), and the `READ_SERIAL` ASCII
+body have **no recovered parse layout**; and the `READ_MODE` hardware-revision nibble `(Data[1] >> 4) + 1`
+is computed by `UnitTypeQT.Update` but **never displayed** by the original, so surfacing it would breach
+the closing rule.
+
+**Extractable artifacts — exhausted, and independently re-verified.** A fresh read-only `zipfile`
+enumeration of all three APKs (customer, dealer, installer) — SHA-256 of each matched
+`research/manifest.json` — swept every entry (top-level dirs, extension histogram, full `assets/` and
+`res/raw/` listings, and a firmware/CAN/key/db/baud/profile name-pattern pass). It confirms the
+`Firmware — not bundled` and `CAN profiles — not bundled` findings above **byte-for-byte**: no firmware
+image, no CAN profile/baud/config blob, and no key/cert/db artifact file ships in any package. The only
+substantive non-UI binary is each app's Xamarin `assemblies.blob`, already extracted and mined. The
+bundled-vs-server question therefore stays settled: both are server-fetched (firmware needs dealer
+credentials; CAN profiles decrypt client-side with the already-recovered scheme).
+
+**UX/parity — four hardware-free items, now shipped (`a3eba3f`).** The only genuinely new no-hardware
+work the sweep surfaced was client-side polish, implemented and pushed to `main`: the desktop dashboard
+gained the phone's credits/support card and "Why this matters" explainer; both platforms now surface an
+app version (desktop from a build-stamped `karr-version.properties`, one source of truth for the About
+line and the outbound user agents); the desktop "Locate me" control now discloses that it estimates
+location via a third-party service (`ipwho.is`), not GPS, before the click; and desktop scan-ordering plus
+the user-disconnect journaling were de-duplicated onto the shared `orderedForConnection` helper and a new
+`OperationJournal` / `journalDisconnect`. An independent Opus review verified the disconnect refactor
+preserves the `DISCONNECT_BT` behavior across all three call sites.
+
+**The hardware-gated next tier** (unchanged by this sweep, recorded for the live-unit session): the
+advertisement battery byte (one real-unit advertisement capture settles the offset); the uncaptured
+hardware groups in `dr1_field_compatibility.md` — RF remotes (incl. `REMOTE_TEST_RECEIVED` result fields),
+GM-LAN, PIC2, bootloader, protocol/response, and `CHECK_CAN_ERRORS` / `LEARN_DOORS` / `DOOR_CHANGE` /
+`BUS_STATE` behavior; and `VEHICLE_EVENT` on a telematics-capable unit (it is rejected `code 01` on the
+DR1 CAN test unit, and sources 14–17 are name-only). Firmware images and CAN-profile blobs remain
+**server-gated** (backend fetch with dealer credentials), not unlocked by bench hardware. Two small
+verification residuals — the `REMOTE_TEST_RECEIVED` handler shape and whether the installer
+`HandleVehicleEvents` expands sources 14–17 — could be closed in-session by re-extracting the APK managed
+assemblies (a decompile step, not a hardware one); the most recent first-hand pass reported no decoder
+gap for either.
+
+Net: no new protocol surface. This is a completeness checkpoint plus an independent re-verification of the
+firmware/CAN-profile determination. No-device progress is exhausted; the remaining frontier is hardware-
+or dealer-credential-gated.
