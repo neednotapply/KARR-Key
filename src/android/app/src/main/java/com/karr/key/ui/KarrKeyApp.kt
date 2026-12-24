@@ -1043,6 +1043,7 @@ private fun KeyShell(
                                 onFavoriteAutoConnectEnabledChanged = onFavoriteAutoConnectEnabledChanged,
                                 requestPermissions = requestBlePermissions,
                                 snackbar = snackbar,
+                                operationStore = operationStore,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

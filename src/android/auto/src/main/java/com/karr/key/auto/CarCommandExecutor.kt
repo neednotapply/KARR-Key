@@ -7,10 +7,14 @@ import com.karr.key.ble.BleModeChangeExchange
 import com.karr.key.ble.BleModeChangeResult
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.ModeChangeStage
+import com.karr.key.ble.disconnectByUser
 import com.karr.key.core.Session
+import com.karr.key.core.UserRole
+import com.karr.key.data.DISCONNECT_OPERATION_TYPE
 import com.karr.key.data.LocalDeviceReadStore
 import com.karr.key.data.LocalOperationState
 import com.karr.key.data.LocalOperationStore
+import com.karr.key.data.journalState
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS
@@ -26,6 +30,7 @@ import com.karr.key.protocol.RecoveredPreflightDecision
 import com.karr.key.protocol.evaluate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,8 +109,31 @@ internal class CarCommandExecutor(
     val mutatingInFlight = MutableStateFlow(false)
 
     fun close() {
-        operationStore.close()
         deviceReadStore.close()
+    }
+
+    /**
+     * The user's Disconnect row: the polite disconnect, journaled like the phone's. Starts at once
+     * on the session scope and cannot be cancelled, so leaving the screen never strands the link.
+     */
+    fun disconnectByUser() {
+        val unit = (controller.state.value as? BleSessionState.Ready)?.let { it.name ?: it.address }
+        sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                val state = controller.disconnectByUser().journalState() ?: return@withContext
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val created = operationStore.enqueue(
+                            role = UserRole.CUSTOMER,
+                            type = DISCONNECT_OPERATION_TYPE,
+                            scope = unit ?: "no-ready-device",
+                            payload = "payload_bytes=0",
+                        )
+                        operationStore.updateState(created.id, state, attempts = 1)
+                    }
+                }
+            }
+        }
     }
 
     /** A mutating operation is refused, and not logged, while another one is still running. */

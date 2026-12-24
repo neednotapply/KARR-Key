@@ -48,6 +48,8 @@ import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.KarrCandidateTier
 import com.karr.key.ble.orderedForConnection
+import com.karr.key.data.LocalOperationStore
+import com.karr.key.launchUserDisconnect
 import com.karr.key.protocol.KarrVulnerabilityStatus
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
@@ -68,6 +70,7 @@ internal fun DeviceCenterScreen(
     onFavoriteAutoConnectEnabledChanged: (Boolean) -> Unit,
     requestPermissions: (((Boolean) -> Unit) -> Unit),
     snackbar: SnackbarHostState,
+    operationStore: LocalOperationStore,
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
@@ -122,7 +125,7 @@ internal fun DeviceCenterScreen(
         onFavoriteAutoConnectEnabledChanged = onFavoriteAutoConnectEnabledChanged,
         onScan = startScan,
         onStopScan = controller::stopScan,
-        onDisconnect = controller::disconnect,
+        onDisconnect = { scope.launchUserDisconnect(controller, { operationStore }) },
         onRetryReconnect = {
             // With the adapter off, a retry is accepted and only fails later inside the reconnect
             // cycle, so check up front.

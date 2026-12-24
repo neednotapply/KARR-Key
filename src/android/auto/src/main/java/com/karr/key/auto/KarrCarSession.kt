@@ -9,7 +9,6 @@ import androidx.lifecycle.lifecycleScope
 import com.karr.key.data.KarrCarServices
 import com.karr.key.data.LocalDeviceReadStore
 import com.karr.key.data.LocalMapHistoryStore
-import com.karr.key.data.LocalOperationStore
 import kotlinx.coroutines.job
 
 class KarrCarSession : Session() {
@@ -17,11 +16,11 @@ class KarrCarSession : Session() {
         val services = carContext.applicationContext as KarrCarServices
         val executor = CarCommandExecutor(
             controller = services.bleController,
-            operationStore = LocalOperationStore(carContext),
+            operationStore = services.operationStore,
             deviceReadStore = LocalDeviceReadStore(carContext),
             sessionScope = lifecycleScope,
         )
-        // Cancelled with the session; the stores close once the work on its scope (sends and their
+        // Cancelled with the session; the read store closes once the work on its scope (sends and their
         // refreshes) has wound down. Reads run on screen scopes and aren't awaited.
         lifecycleScope.coroutineContext.job.invokeOnCompletion { executor.close() }
         val mapHistoryStore = LocalMapHistoryStore(carContext)

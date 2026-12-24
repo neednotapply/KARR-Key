@@ -1,6 +1,4 @@
 package com.karr.key.desktop.ui
-import com.karr.key.desktop.resources.*
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -46,10 +43,21 @@ import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.KarrCandidateTier
+import com.karr.key.ble.disconnectByUser
+import com.karr.key.core.UserRole
+import com.karr.key.data.DISCONNECT_OPERATION_TYPE
+import com.karr.key.data.journalState
+import com.karr.key.desktop.data.DesktopOperationStore
+import com.karr.key.desktop.resources.*
 import com.karr.key.protocol.KarrVulnerabilityStatus
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.painterResource
 
 @Composable
 internal fun DeviceCenterScreen(
@@ -66,6 +74,7 @@ internal fun DeviceCenterScreen(
     onFavoriteAutoConnectEnabledChanged: (Boolean) -> Unit,
     requestPermissions: (((Boolean) -> Unit) -> Unit),
     snackbar: SnackbarHostState,
+    operationStore: DesktopOperationStore,
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
@@ -113,7 +122,28 @@ internal fun DeviceCenterScreen(
         onFavoriteAutoConnectEnabledChanged = onFavoriteAutoConnectEnabledChanged,
         onScan = startScan,
         onStopScan = controller::stopScan,
-        onDisconnect = controller::disconnect,
+        onDisconnect = {
+            val unit = (controller.state.value as? BleSessionState.Ready)?.let { it.name ?: it.address }
+            // Starts at once and cannot be cancelled, so leaving the screen never strands the link.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                withContext(NonCancellable) {
+                    val signalState = controller.disconnectByUser().journalState()
+                    if (signalState != null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val created = operationStore.enqueue(
+                                    role = UserRole.CUSTOMER,
+                                    type = DISCONNECT_OPERATION_TYPE,
+                                    scope = unit ?: "no-ready-device",
+                                    payload = "payload_bytes=0",
+                                )
+                                operationStore.updateState(created.id, signalState, attempts = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        },
         onRetryReconnect = {
             controller.retryReconnect().onFailure { failure ->
                 scope.launch {

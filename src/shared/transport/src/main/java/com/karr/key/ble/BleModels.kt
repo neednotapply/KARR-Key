@@ -127,8 +127,8 @@ fun BleSessionState.withLinkDiagnostics(
  * challenge ([sawLegacyAuthChallenge] is false) — the behaviour a patched KARR unit shows, whether
  * it stayed silent or replied with a non-legacy frame. Excludes automatic-reconnect drops
  * ([isReconnect]) and post-authentication drops ([previousState] already [BleSessionState.Ready]),
- * neither of which says anything about the legacy challenge. A user-initiated disconnect never
- * reaches this check because it nulls the active GATT first.
+ * neither of which says anything about the legacy challenge. A user-initiated disconnect before
+ * authentication never reaches this check because it nulls the active GATT first.
  */
 fun isPatchedUnitDisconnect(
     uartSubscribed: Boolean,
@@ -160,6 +160,14 @@ interface BleController {
     fun stopScan()
     fun connect(address: String): Result<Unit>
     fun disconnect()
+
+    /**
+     * Marks a user-initiated teardown in progress; the controller suppresses the auto-reconnect
+     * that the unit's own link-drop during this window would otherwise trigger. Ended by
+     * [endUserDisconnect], after [disconnect].
+     */
+    fun beginUserDisconnect() {}
+    fun endUserDisconnect() {}
     fun setReconnectAllowed(allowed: Boolean)
     fun retryReconnect(): Result<Unit>
     suspend fun send(packet: ByteArray): Result<Unit>

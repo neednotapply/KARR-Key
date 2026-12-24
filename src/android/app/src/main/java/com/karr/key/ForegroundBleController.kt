@@ -44,6 +44,10 @@ internal class ForegroundBleController(
 
     override fun disconnect() = delegate.disconnect()
 
+    override fun beginUserDisconnect() = delegate.beginUserDisconnect()
+
+    override fun endUserDisconnect() = delegate.endUserDisconnect()
+
     override fun setReconnectAllowed(allowed: Boolean) {
         delegate.setReconnectAllowed(allowed)
     }

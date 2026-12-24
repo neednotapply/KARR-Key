@@ -80,6 +80,8 @@ class AndroidBleController(
     @Volatile
     private var reconnectAllowed = false
     @Volatile
+    private var userDisconnecting = false
+    @Volatile
     private var reconnectScanResult: CompletableDeferred<DiscoveredDevice?>? = null
     @Volatile
     private var reconnectScanFailure: String? = null
@@ -322,6 +324,10 @@ class AndroidBleController(
 
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 val previousState = _state.value
+                // Read userDisconnecting once, here at binder-thread entry. Reading it later in the
+                // `when` could let the caller's finally (disconnect() then endUserDisconnect()) clear
+                // it between entry and the read, misrouting the unit's own drop into auto-reconnect.
+                val userDisconnectingNow = userDisconnecting
                 val failure = GattStatus.disconnectMessage(status, previousState)
                 pendingWrite?.complete(GattWriteResult.LinkLost(failure))
                 authentication.reset()
@@ -334,9 +340,9 @@ class AndroidBleController(
                         previousState = previousState,
                     ) -> {
                         // Patched signature: the unit accepted the UART link but dropped it without
-                        // ever issuing the legacy REQUEST_AUTH challenge. A user-initiated
-                        // disconnect nulls `gatt` first and returns early above, so reaching here
-                        // means the unit itself closed the pre-auth link.
+                        // ever issuing the legacy REQUEST_AUTH challenge. A user-initiated disconnect
+                        // from Ready is caught by the userDisconnectingNow branch below, so reaching
+                        // this pre-auth branch means the unit itself closed the link.
                         _state.value = BleSessionState.PatchedUnitDetected(
                             address = callbackGatt.device.address,
                             name = patchedCandidateName,
@@ -348,6 +354,14 @@ class AndroidBleController(
                                     "legacy 8-byte challenge."
                             },
                         )
+                    }
+                    previousState is BleSessionState.Ready && userDisconnectingNow -> {
+                        // The unit dropped the link in answer to the user's disconnect, before
+                        // disconnect() ran. Go idle as it does, without reconnecting.
+                        gatt = null
+                        activeConnectionTarget = null
+                        connectionOrigin = ConnectionOrigin.MANUAL
+                        _state.value = BleSessionState.Idle
                     }
                     previousState is BleSessionState.Ready -> {
                         val target = lastAuthenticatedTarget
@@ -571,6 +585,14 @@ class AndroidBleController(
                 "acknowledged the pending UART write.",
         )
         _state.value = BleSessionState.Idle
+    }
+
+    override fun beginUserDisconnect() {
+        userDisconnecting = true
+    }
+
+    override fun endUserDisconnect() {
+        userDisconnecting = false
     }
 
     override fun setReconnectAllowed(allowed: Boolean) {

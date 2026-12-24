@@ -72,7 +72,10 @@ class BluetoothSessionService : Service() {
 
         when (intent?.action) {
             ACTION_STOP_SCAN -> controller.stopScan()
-            ACTION_DISCONNECT -> controller.disconnect()
+            ACTION_DISCONNECT -> serviceScope.launchUserDisconnect(
+                controller = controller,
+                openStore = { (application as KarrApplication).operationStore },
+            )
         }
         return START_NOT_STICKY
     }

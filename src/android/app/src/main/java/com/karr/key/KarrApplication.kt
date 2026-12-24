@@ -11,6 +11,7 @@ import com.karr.key.data.EncryptedDeviceKeyStore
 import com.karr.key.data.EncryptedLocalValueStore
 import com.karr.key.data.FavoriteDevicePreferences
 import com.karr.key.data.KarrCarServices
+import com.karr.key.data.LocalOperationStore
 import com.karr.key.protocol.LegacyDeviceAuthenticator
 
 class KarrApplication : Application(), KarrCarServices {
@@ -19,6 +20,9 @@ class KarrApplication : Application(), KarrCarServices {
 
     override lateinit var bleController: BleController
         private set
+
+    // One helper, so one connection pool, on the journal database. Lives as long as the process.
+    override val operationStore: LocalOperationStore by lazy { LocalOperationStore(this) }
 
     override val favoriteAddress: String?
         get() = favoriteDevicePreferences.favoriteAddress

@@ -109,6 +109,7 @@ class WindowsBleController(
     // reconnect cycle run on different threads, so they all go through [lock].
     private val lock = Any()
     private var reconnectAllowed = false
+    private var userDisconnecting = false
     private var shuttingDown = false
     private var authenticatedLink = false
     private var activeTarget: ReconnectTarget? = null
@@ -165,6 +166,14 @@ class WindowsBleController(
         transport.disconnect()
         resetSession()
         _state.value = BleSessionState.Idle
+    }
+
+    override fun beginUserDisconnect(): Unit = synchronized(lock) {
+        userDisconnecting = true
+    }
+
+    override fun endUserDisconnect(): Unit = synchronized(lock) {
+        userDisconnecting = false
     }
 
     override fun setReconnectAllowed(allowed: Boolean): Unit = synchronized(lock) {
@@ -544,6 +553,11 @@ class WindowsBleController(
                 name = connectedName,
                 evidence = evidence,
             )
+            resetSession()
+        } else if (userDisconnecting) {
+            // The unit dropped the link in answer to the user's disconnect, before disconnect()
+            // ran: go idle without reconnecting.
+            _state.value = BleSessionState.Idle
             resetSession()
         } else if (wasAuthenticated && reconnectAllowed && !shuttingDown && target != null) {
             KarrTrace.log(KarrTrace.BLE) { "link dropped (status $status); reconnecting ${target.serial}" }

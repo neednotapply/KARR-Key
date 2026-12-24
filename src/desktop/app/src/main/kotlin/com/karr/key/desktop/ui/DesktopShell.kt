@@ -497,6 +497,7 @@ fun KarrDesktopApp(
                                 },
                                 requestPermissions = requestPermissions,
                                 snackbar = snackbar,
+                                operationStore = operationStore,
                                 modifier = Modifier.fillMaxSize(),
                             )
                             AppRoute.Operations -> OperationsRouteContent(

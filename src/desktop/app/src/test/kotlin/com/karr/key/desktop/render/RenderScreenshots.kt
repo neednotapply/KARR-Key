@@ -380,6 +380,7 @@ private fun renderReadmeScreenshots(out: File, model: KarrUnitModel) {
             onFavoriteAutoConnectEnabledChanged = {},
             requestPermissions = { onResult -> onResult(true) },
             snackbar = SnackbarHostState(),
+            operationStore = operationStore,
         )
     }
 

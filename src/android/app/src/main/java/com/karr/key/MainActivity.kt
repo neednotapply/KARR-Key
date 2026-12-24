@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as KarrApplication
         val repository = LocalKeyRepository()
-        operationStore = LocalOperationStore(this)
+        operationStore = app.operationStore
         mapHistoryStore = LocalMapHistoryStore(this)
         deviceReadStore = LocalDeviceReadStore(this)
         deviceProfileStore = LocalDeviceProfileStore(this)
@@ -198,7 +198,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         activityScope.cancel()
-        operationStore.close()
         mapHistoryStore.close()
         deviceReadStore.close()
         deviceProfileStore.close()

@@ -1,6 +1,8 @@
 package com.karr.key.desktop
 
 import com.karr.key.ble.BleSessionState
+import com.karr.key.ble.DisconnectSignal
+import com.karr.key.ble.disconnectByUser
 import com.karr.key.ble.ReconnectPolicy
 import com.karr.key.data.EncryptedDeviceKeyStore
 import com.karr.key.desktop.data.FileSecureValueStore
@@ -14,15 +16,19 @@ import com.karr.key.protocol.PacketParseResult
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtProtocolCodec
 import java.nio.file.Files
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -387,6 +393,45 @@ class WindowsBleControllerTest {
     }
 
     @Test
+    fun aDropAnsweringTheUsersDisconnectDoesNotReconnect() = reconnectTest {
+        authenticate()
+        val states = mutableListOf<BleSessionState>()
+        val collecting = launch(UnconfinedTestDispatcher(test.testScheduler)) { controller.state.collect { states += it } }
+
+        val signal = async { controller.disconnectByUser() }
+        runCurrent()
+        assertTrue(transport.lastCommand(QtCommand.DISCONNECT_BT))
+        // The unit drops the link while the signal is still waiting, before disconnect() runs.
+        assertEquals(0, transport.disconnects)
+        drop()
+        advanceToIdle()
+
+        assertTrue(signal.isCompleted)
+        assertEquals(DisconnectSignal.SENT, signal.getCompleted())
+        assertEquals(BleSessionState.Idle, controller.state.value)
+        assertTrue(states.none { it is BleSessionState.Reconnecting })
+        assertEquals(0, transport.startScans)
+        assertTrue(controller.retryReconnect().isFailure)
+        collecting.cancel()
+    }
+
+    @Test
+    fun onlyDropsInsideTheUserDisconnectWindowSkipReconnect() = reconnectTest {
+        authenticate()
+        controller.beginUserDisconnect()
+        drop()
+        assertEquals(BleSessionState.Idle, controller.state.value)
+        controller.disconnect()
+        controller.endUserDisconnect()
+        advanceToIdle()
+        assertEquals(0, transport.startScans)
+
+        authenticate()
+        drop()
+        assertTrue(controller.state.value is BleSessionState.Reconnecting)
+    }
+
+    @Test
     fun disallowingPausesAndReallowingResumes() = reconnectTest {
         authenticate()
         drop()
@@ -430,7 +475,7 @@ class WindowsBleControllerTest {
     }
 
     private class Harness(
-        private val test: TestScope,
+        val test: TestScope,
         val transport: FakeRawTransport,
         val controller: WindowsBleController,
     ) {
@@ -447,6 +492,11 @@ class WindowsBleControllerTest {
         fun advanceToIdle() = test.advanceUntilIdle()
 
         fun runCurrent() = test.runCurrent()
+
+        fun launch(context: CoroutineContext, block: suspend () -> Unit) =
+            test.launch(context) { block() }
+
+        fun <T> async(block: suspend () -> T) = test.async { block() }
 
         fun drop() = push(RawBleEvent.Disconnected(status = 8))
 

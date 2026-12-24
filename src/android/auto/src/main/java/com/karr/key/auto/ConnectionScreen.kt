@@ -249,7 +249,7 @@ internal class ConnectionScreen(
             .addItem(
                 Row.Builder()
                     .setTitle("Disconnect")
-                    .setOnClickListener { services.bleController.disconnect() }
+                    .setOnClickListener { executor.disconnectByUser() }
                     .build(),
             )
             .addItem(mapRow())

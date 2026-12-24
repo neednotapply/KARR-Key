@@ -14,6 +14,9 @@ interface KarrCarServices {
     val bleController: BleController
     val deviceKeys: DeviceKeyProvisioning
 
+    /** The one operation journal. Shared by every surface and never closed by them. */
+    val operationStore: LocalOperationStore
+
     /** The starred favorite unit's uppercased BLE address, or null. Lets the car scan list show it first. */
     val favoriteAddress: String?
 
