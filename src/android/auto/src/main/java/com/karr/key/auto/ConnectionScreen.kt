@@ -11,7 +11,9 @@ import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.constraints.ConstraintManager
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.karr.key.ble.BleController
@@ -19,6 +21,8 @@ import com.karr.key.ble.BlePermissions
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.orderedForConnection
+import com.karr.key.ble.shouldConnectFavorite
+import com.karr.key.core.KarrTrace
 import com.karr.key.core.ResearchAccess
 import com.karr.key.core.Session
 import com.karr.key.data.KarrCarServices
@@ -48,6 +52,9 @@ internal class ConnectionScreen(
     /** Polled vehicle state of the connected unit; reset whenever the connection changes. */
     private var live = CarLiveStatus()
 
+    /** Set on this screen's first start, so the favorite auto-scan is considered only that once. */
+    private var favoriteAutoScanConsidered = false
+
     init {
         services.bleController.state
             .onEach { state ->
@@ -63,6 +70,69 @@ internal class ConnectionScreen(
                 if (services.bleController.state.value is BleSessionState.Scanning) invalidate()
             }
             .launchIn(lifecycleScope)
+        connectFavoriteOnSight()
+        scanForFavoriteOnFirstStart()
+    }
+
+    /**
+     * Mirrors the phone's opt-in "auto-connect to my vehicle": connects to the starred favorite
+     * when a running scan sees it, whoever started that scan. Connect only; nothing is sent.
+     */
+    private fun connectFavoriteOnSight() {
+        services.bleController.scanObservations
+            .onEach { observation ->
+                val isScanning = services.bleController.state.value is BleSessionState.Scanning
+                if (!shouldConnectFavorite(
+                        observation,
+                        services.favoriteAddress,
+                        enabled = services.favoriteAutoConnectEnabled,
+                        isScanning = isScanning,
+                    )
+                ) {
+                    return@onEach
+                }
+                val address = observation.device.address
+                KarrTrace.log(KarrTrace.SWEEP) {
+                    "car favorite auto-connect: connecting to ${observation.device.name ?: address}"
+                }
+                services.bleController.connect(address).onFailure { failure ->
+                    KarrTrace.warn(
+                        KarrTrace.SWEEP,
+                        "car favorite auto-connect $address rejected: ${failure.message}",
+                    )
+                }
+            }
+            .launchIn(lifecycleScope)
+    }
+
+    /**
+     * The car has no always-on scan, so start one for the favorite. Only on the first start: a
+     * later return to this screen (say, after Disconnect) must not scan and reconnect by itself.
+     */
+    private fun scanForFavoriteOnFirstStart() {
+        lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) {
+                    if (favoriteAutoScanConsidered) return
+                    favoriteAutoScanConsidered = true
+                    if (!shouldAutoScanForFavorite(
+                            state = services.bleController.state.value,
+                            enabled = services.favoriteAutoConnectEnabled,
+                            favoriteAddress = services.favoriteAddress,
+                            hasPermissions = hasBlePermissions(),
+                        )
+                    ) {
+                        return
+                    }
+                    services.bleController.startScan().onFailure { failure ->
+                        KarrTrace.warn(
+                            KarrTrace.SWEEP,
+                            "car favorite auto-scan rejected: ${failure.message}",
+                        )
+                    }
+                }
+            },
+        )
     }
 
     /**
@@ -346,6 +416,7 @@ internal class ConnectionScreen(
 /** A way out of a connection state that the car screen offers as its own row. */
 internal enum class ScanStateAction(val title: String, val perform: (BleController) -> Unit) {
     SCAN("Scan for units", { it.startScan() }),
+    STOP("Stop scanning", { it.stopScan() }),
     CANCEL("Cancel", { it.disconnect() }),
     RETRY("Retry", { it.retryReconnect() }),
 }
@@ -364,10 +435,21 @@ internal fun scanStateActions(state: BleSessionState): List<ScanStateAction> = w
     is BleSessionState.Authenticating,
     is BleSessionState.Reconnecting,
     -> listOf(ScanStateAction.CANCEL)
-    is BleSessionState.Scanning,
-    is BleSessionState.Ready,
-    -> emptyList()
+    is BleSessionState.Scanning -> listOf(ScanStateAction.STOP)
+    is BleSessionState.Ready -> emptyList()
 }
+
+/**
+ * Whether the car should start a scan to find the favorite: opted in, a favorite starred, Bluetooth
+ * permitted, and the controller idle so no scan, connection or reconnect is disturbed.
+ */
+internal fun shouldAutoScanForFavorite(
+    state: BleSessionState,
+    enabled: Boolean,
+    favoriteAddress: String?,
+    hasPermissions: Boolean,
+): Boolean =
+    enabled && !favoriteAddress.isNullOrBlank() && hasPermissions && state is BleSessionState.Idle
 
 /**
  * Emits only when the set of addresses [visible] in the scan list changes, so RSSI ticks don't

@@ -16,4 +16,7 @@ interface KarrCarServices {
 
     /** The starred favorite unit's uppercased BLE address, or null. Lets the car scan list show it first. */
     val favoriteAddress: String?
+
+    /** The user's phone-set opt-in to connect (never send) to [favoriteAddress] when a scan sees it. */
+    val favoriteAutoConnectEnabled: Boolean
 }

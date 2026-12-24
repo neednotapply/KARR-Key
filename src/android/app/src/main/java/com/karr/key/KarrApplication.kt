@@ -23,6 +23,9 @@ class KarrApplication : Application(), KarrCarServices {
     override val favoriteAddress: String?
         get() = favoriteDevicePreferences.favoriteAddress
 
+    override val favoriteAutoConnectEnabled: Boolean
+        get() = favoriteDevicePreferences.favoriteAutoConnectEnabled
+
     lateinit var autoConnectReadPreferences: AutoConnectReadPreferences
         private set
 

@@ -34,4 +34,10 @@ class ScanStateActionsTest {
             scanStateActions(BleSessionState.ReconnectFailed("serial", attempts = 3, message = "gone")),
         )
     }
+
+    @Test
+    fun aRunningScanCanBeStopped() {
+        // Auto-scan for a favorite can open the car straight into Scanning, so it needs an off switch.
+        assertEquals(listOf(ScanStateAction.STOP), scanStateActions(BleSessionState.Scanning))
+    }
 }
