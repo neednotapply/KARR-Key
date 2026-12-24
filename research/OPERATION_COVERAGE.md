@@ -761,3 +761,37 @@ The console now lists exactly the 30 irreducible opcodes (11 callerless-with-no-
 decision — Option A (delete the console entirely) vs Option B (keep one hidden, installer-gated
 bench for the parked opcodes) — which is the maintainer's call. The 30 stay documented in the
 QtCommand enum and QtCommandProfile regardless of that choice.
+
+### Inbound decode re-verification (2026-12-23)
+
+A fresh independent dual-sweep of the on-hand QTAP decompile — one pass mapping every
+command-response parse site, one mapping scan-time advertisement parsing — re-confirms the
+inbound decode surface is complete.
+
+Every confirmed response parse site in QTAP is already decoded by `QtResponseDecoder`: unit
+identity and armed state (Read_Mode), the full per-model settings layouts (Read_all_settings),
+the violation-inhibit bitmap (Read_Violation_Inhibit), the violation history with each entry's
+trigger source and age (Read_Violations), live vehicle events by input source (Vehicle_Event),
+vehicle battery voltage (Read_VehicleBatteryVoltage), CAN-controller fault flags
+(Check_CAN_Errors), the CAN read flag (CAN_ReadFlag), learned remotes (Read_Remotes), and the
+deliberately-undecoded remote-learnt push. In several cases our decoder is a superset: the
+Vehicle_Event dispatcher reproduces the installer's fuller HandleVehicleEvents (door, bump,
+valet and bus detail), which the customer app only partially implements.
+
+The sweep separately confirmed that enum definitions with no parse site — outputs, error codes,
+learning state, and the door/bump/valet enums outside the event dispatcher — are correctly NOT
+surfaced, consistent with the closing rule (a definition is not a caller).
+
+One scan-time field remains. QTAP reads a battery-voltage byte carried in the advertisement and
+shows it (a value, a colour band, and a pre-connect low-battery hint) before connecting. The
+parse site is confirmed, but QTAP reads it from any advertisement record long enough to contain
+it with no record-type check, substitutes a nominal placeholder when it is absent, and expresses
+the position against the Xamarin Plugin.BLE record representation, which does not map one-to-one
+onto the Android ScanRecord layout our client uses. Pinning the exact field in our representation
+needs a real-unit advertisement capture, so it stays a tracked hardware-gated item: deliberately
+not shipped, because a mis-mapped offset would display a wrong voltage. (Post-connect battery is
+already decoded from Read_State and Read_VehicleBatteryVoltage.)
+
+Net: the protocol's receive surface is exhausted to the same standard as its send surface. The
+only remaining frontiers are hardware-gated (the advertisement battery) or require re-opening the
+dealer/installer decompiles, which are not on hand this session.
