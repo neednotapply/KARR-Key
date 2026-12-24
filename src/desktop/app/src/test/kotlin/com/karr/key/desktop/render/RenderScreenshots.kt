@@ -1,0 +1,113 @@
+package com.karr.key.desktop.render
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.karr.key.ble.TimedVehicleEvent
+import com.karr.key.ble.VehicleEventRecord
+import com.karr.key.desktop.ui.InhibitEditor
+import com.karr.key.desktop.ui.KarrDesktopTheme
+import com.karr.key.desktop.ui.UnitSettingsEditor
+import com.karr.key.desktop.ui.UnitStatusCard
+import com.karr.key.protocol.KarrUnitModel
+import com.karr.key.protocol.LiveUnitStatus
+import com.karr.key.protocol.QtSecurityState
+import com.karr.key.protocol.QtUnitSettings
+import com.karr.key.protocol.ViolationInhibit
+import com.karr.key.protocol.ViolationInhibitInput
+import org.jetbrains.skia.EncodedImageFormat
+import java.io.File
+
+private const val SCALE = 2f
+
+/**
+ * Renders key desktop screens to PNGs with synthetic state, without a display or a unit.
+ * Run with `./gradlew :desktop:app:renderScreenshots`; the argument is the output directory.
+ */
+fun main(args: Array<String>) {
+    val out = File(args.single()).apply { mkdirs() }
+    val model = KarrUnitModel.QT6_CAN
+
+    render(out, "unit-status-populated", widthDp = 640, heightDp = 232) {
+        UnitStatusCard(
+            unitMode = null,
+            liveUnitStatus = LiveUnitStatus(
+                armed = QtSecurityState.ARMED,
+                batteryVolts = 12.6,
+                unitVersion = 200,
+            ),
+            // Synthetic event text, not captured from a unit.
+            mostRecentVehicleEvent = TimedVehicleEvent(
+                record = VehicleEventRecord(description = "Sample unit event", rawHex = ""),
+                receivedAtMillis = 0L,
+            ),
+        )
+    }
+    render(out, "unit-status-empty", widthDp = 640, heightDp = 232) {
+        UnitStatusCard(
+            unitMode = null,
+            liveUnitStatus = LiveUnitStatus(),
+            mostRecentVehicleEvent = null,
+        )
+    }
+    render(out, "inhibit-editor", widthDp = 640, heightDp = 760) {
+        InhibitEditor(
+            currentMask = ViolationInhibit.maskOf(
+                setOf(ViolationInhibitInput.SHOCK, ViolationInhibitInput.TRUNK),
+                model,
+            ),
+            model = model,
+            onWrite = {},
+            onDismiss = {},
+        )
+    }
+
+    // Same captured settings payload the protocol form tests use.
+    val payload = intArrayOf(
+        0x00, 0x00, 0x01, 0x01, 0x02, 0x01, 0x01, 0x00,
+        0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x0A, 0x03, 0x00, 0x00, 0x00,
+    ).let { values -> ByteArray(values.size) { values[it].toByte() } }
+    val settings = checkNotNull(QtUnitSettings.parse(payload, model))
+    render(out, "unit-settings-editor", widthDp = 640, heightDp = 2200) {
+        UnitSettingsEditor(current = settings, model = model, onWrite = {}, onDismiss = {})
+    }
+}
+
+private fun render(
+    out: File,
+    name: String,
+    widthDp: Int,
+    heightDp: Int,
+    content: @Composable () -> Unit,
+) {
+    val scene = ImageComposeScene(
+        width = (widthDp * SCALE).toInt(),
+        height = (heightDp * SCALE).toInt(),
+        density = Density(SCALE),
+    ) {
+        KarrDesktopTheme(darkTheme = true) {
+            Surface(Modifier.fillMaxSize()) {
+                Box(Modifier.padding(16.dp)) { content() }
+            }
+        }
+    }
+    try {
+        // Advance the clock so dialog entrance animations have finished before capturing.
+        var image = scene.render(0L)
+        for (frame in 1..60) {
+            image = scene.render(frame * 16_000_000L)
+        }
+        val png = checkNotNull(image.encodeToData(EncodedImageFormat.PNG)) { "PNG encode failed" }.bytes
+        val file = File(out, "$name.png").apply { writeBytes(png) }
+        println("Wrote ${file.absolutePath} (${png.size} bytes)")
+    } finally {
+        scene.close()
+    }
+}

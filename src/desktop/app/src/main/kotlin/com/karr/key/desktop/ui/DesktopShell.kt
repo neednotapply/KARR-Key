@@ -780,7 +780,7 @@ private fun OperationsRouteContent(
  * `UnitStatusCard` in `com.karr.key.ui`.
  */
 @Composable
-private fun UnitStatusCard(
+internal fun UnitStatusCard(
     unitMode: KarrDeviceMode?,
     liveUnitStatus: LiveUnitStatus,
     mostRecentVehicleEvent: TimedVehicleEvent?,

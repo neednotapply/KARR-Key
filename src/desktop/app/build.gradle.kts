@@ -93,3 +93,16 @@ compose.desktop {
         }
     }
 }
+
+// Headless UI screenshots: renders selected screens to PNG with no display. The
+// renderer lives in the test source set so it never ships in the app, and it has
+// no @Test methods, so the normal test task never runs it.
+tasks.register<JavaExec>("renderScreenshots") {
+    group = "verification"
+    description = "Renders key desktop screens to PNGs in build/render-output."
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "com.karr.key.desktop.render.RenderScreenshotsKt"
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    systemProperty("java.awt.headless", "true")
+    args(layout.buildDirectory.dir("render-output").get().asFile.absolutePath)
+}
