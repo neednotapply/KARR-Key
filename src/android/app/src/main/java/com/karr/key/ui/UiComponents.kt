@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -351,9 +352,12 @@ internal fun CopyButton(
     val clipboard = LocalClipboardManager.current
     TextButton(
         onClick = { clipboard.setText(AnnotatedString(text)) },
-        modifier = modifier.semantics { this.contentDescription = contentDescription },
+        modifier = modifier,
     ) {
-        Text(label)
+        Text(
+            label,
+            modifier = Modifier.clearAndSetSemantics { this.contentDescription = contentDescription },
+        )
     }
 }
 
