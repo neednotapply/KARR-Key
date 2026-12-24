@@ -143,8 +143,10 @@ internal class ConnectionScreen(
         }
     }
 
-    // Status is folded into two rows to stay within the host's list limit (as low as six rows).
-    // Row titles stay fixed and only the text changes, so the host treats a poll as a refresh.
+    // Every row's title is fixed and only its text (and tap target) changes, so an arm/disarm or a
+    // status poll is a ListTemplate refresh, not a new template step. The list is exactly six rows
+    // -- the host's guaranteed minimum -- so nothing may be added here without first capping to
+    // ConstraintManager.getContentLimit, or it would silently drop the map or Disconnect row.
     private fun readyTemplate(state: BleSessionState.Ready, session: Session): Template {
         val (vehicleLine, batteryAndDoorsLine) = vehicleStatusLines(live.status)
         val itemList = ItemList.Builder()
@@ -158,6 +160,8 @@ internal class ConnectionScreen(
                     .addText(securityLine(state.armed, state.unitMode))
                     .build(),
             )
+        itemList.addItem(securityRow(state, session))
+        itemList
             .addItem(
                 Row.Builder()
                     .setTitle("Vehicle status")
@@ -169,18 +173,7 @@ internal class ConnectionScreen(
                 Row.Builder()
                     .setTitle("Operations")
                     .addText("View available commands")
-                    .setOnClickListener {
-                        screenManager.push(
-                            OperationsScreen(
-                                carContext = carContext,
-                                executor = executor,
-                                session = session,
-                                deviceAuthenticated = true,
-                                unitModel = state.unitModel,
-                                unitMode = state.unitMode,
-                            ),
-                        )
-                    }
+                    .setOnClickListener { openOperations(state, session) }
                     .build(),
             )
             .addItem(
@@ -190,11 +183,70 @@ internal class ConnectionScreen(
                     .build(),
             )
             .addItem(mapRow())
-            .build()
         return ListTemplate.Builder()
             .setHeader(Header.Builder().setStartHeaderAction(Action.APP_ICON).setTitle("KARR Key").build())
-            .setSingleList(itemList)
+            .setSingleList(itemList.build())
             .build()
+    }
+
+    /**
+     * The lock/unlock shortcut, so neither is buried in the operations list while driving. Fixed
+     * title and always present: only the text and tap target follow the armed state, keeping the
+     * Ready list a refresh (see readyTemplate) instead of spending a template step on each change.
+     */
+    private fun securityRow(state: BleSessionState.Ready, session: Session): Row {
+        val entry = securityEntry(
+            armed = state.armed,
+            operations = CarOperationPolicy.carVisibleOperations(session),
+        ) { operation ->
+            CarOperationPolicy.blockingReason(
+                operation = operation,
+                session = session,
+                deviceAuthenticated = true,
+                unitModel = state.unitModel,
+                unitMode = state.unitMode,
+            ) == null
+        }
+        return Row.Builder()
+            .setTitle("Lock / unlock doors")
+            .addText(entry.detail)
+            .setOnClickListener { onSecurityRowTap(entry, state, session) }
+            .build()
+    }
+
+    /** A Direct entry confirms its action; a Choose opens the full operations list. */
+    private fun onSecurityRowTap(
+        entry: CarSecurityEntry,
+        state: BleSessionState.Ready,
+        session: Session,
+    ) {
+        when (entry) {
+            is CarSecurityEntry.Direct -> screenManager.push(
+                ConfirmActionScreen(
+                    carContext = carContext,
+                    executor = executor,
+                    operation = entry.operation,
+                    session = session,
+                    deviceAuthenticated = true,
+                    unitModel = state.unitModel,
+                    unitMode = state.unitMode,
+                ),
+            )
+            is CarSecurityEntry.Choose -> openOperations(state, session)
+        }
+    }
+
+    private fun openOperations(state: BleSessionState.Ready, session: Session) {
+        screenManager.push(
+            OperationsScreen(
+                carContext = carContext,
+                executor = executor,
+                session = session,
+                deviceAuthenticated = true,
+                unitModel = state.unitModel,
+                unitMode = state.unitMode,
+            ),
+        )
     }
 
     private fun scanTemplate(state: BleSessionState): Template {

@@ -17,17 +17,17 @@ import com.karr.key.protocol.RecoveredDeviceOperation
 import kotlinx.coroutines.launch
 
 /**
- * The whole car-visible catalog in one flat list — every Customer read and command, reads first.
+ * The whole car-visible catalog — every Customer read and command, everyday actions first.
  * Each row is just the operation label: no per-row description (it was distracting on the head
- * unit) and no category drill-down (that split a short list across screens and hid most of it).
+ * unit) and no category drill-down.
  * Tapping a read runs it and reports success/failure in a toast — the decoded detail is logged to
  * the phone's read history rather than opening a sub-screen in the car. Tapping a command routes
  * through [ConfirmActionScreen] first; there is still no one-tap path to anything that actuates the
  * vehicle.
  *
  * The host rejects a list longer than [ConstraintManager.CONTENT_LIMIT_TYPE_LIST], so when the
- * catalog is longer than that cap the last row pages to the next slice ([pageStart]) — every
- * operation stays reachable in the car rather than being dropped to "phone only".
+ * catalog is longer than that cap the trailing rows each open a group of the remainder (see
+ * [operationsMenu]) — every operation stays reachable within the host's template-depth limit.
  */
 internal class OperationsScreen(
     carContext: CarContext,
@@ -36,7 +36,8 @@ internal class OperationsScreen(
     private val deviceAuthenticated: Boolean,
     private val unitModel: KarrUnitModel?,
     private val unitMode: KarrDeviceMode?,
-    private val pageStart: Int = 0,
+    /** The group this screen shows, or null for the whole catalog. */
+    private val group: List<RecoveredDeviceOperation>? = null,
 ) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
@@ -44,7 +45,7 @@ internal class OperationsScreen(
             .setStartHeaderAction(Action.BACK)
             .setTitle("Operations")
             .build()
-        val operations = carVisibleOperationsSorted()
+        val operations = group ?: CarOperationPolicy.carVisibleOperations(session).frequentFirst()
         val itemList = ItemList.Builder()
 
         if (operations.isEmpty()) {
@@ -61,31 +62,13 @@ internal class OperationsScreen(
         }
 
         val limit = carContext.contentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
-        val page = operationsPage(total = operations.size, limit = limit, start = pageStart)
+        val menu = operationsMenu(total = operations.size, limit = limit)
 
-        operations.subList(page.fromIndex, page.toIndex).forEach { operation ->
+        operations.take(menu.directCount).forEach { operation ->
             itemList.addItem(operationRow(operation))
         }
-        page.nextStart?.let { nextStart ->
-            itemList.addItem(
-                Row.Builder()
-                    .setTitle("More operations")
-                    .addText("${operations.size - nextStart} more")
-                    .setOnClickListener {
-                        screenManager.push(
-                            OperationsScreen(
-                                carContext = carContext,
-                                executor = executor,
-                                session = session,
-                                deviceAuthenticated = deviceAuthenticated,
-                                unitModel = unitModel,
-                                unitMode = unitMode,
-                                pageStart = nextStart,
-                            ),
-                        )
-                    }
-                    .build(),
-            )
+        menu.groups.forEach { range ->
+            itemList.addItem(groupRow(operations.slice(range)))
         }
         return listTemplate(header, itemList)
     }
@@ -96,10 +79,25 @@ internal class OperationsScreen(
             .setSingleList(itemList.build())
             .build()
 
-    /** Every car-visible operation, reads before commands, alphabetical within each. */
-    private fun carVisibleOperationsSorted(): List<RecoveredDeviceOperation> =
-        CarOperationPolicy.carVisibleOperations(session)
-            .sortedWith(compareBy({ operation -> operation.category != "Reads" }, { it.label }))
+    private fun groupRow(operations: List<RecoveredDeviceOperation>): Row =
+        Row.Builder()
+            .setTitle("More: ${operations.first().label}")
+            .addText(operations.drop(1).joinToString { it.label }.ifEmpty { "1 operation" })
+            .setBrowsable(true)
+            .setOnClickListener {
+                screenManager.push(
+                    OperationsScreen(
+                        carContext = carContext,
+                        executor = executor,
+                        session = session,
+                        deviceAuthenticated = deviceAuthenticated,
+                        unitModel = unitModel,
+                        unitMode = unitMode,
+                        group = operations,
+                    ),
+                )
+            }
+            .build()
 
     private fun operationRow(operation: RecoveredDeviceOperation): Row {
         val blockingReason = CarOperationPolicy.blockingReason(
