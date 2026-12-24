@@ -17,6 +17,7 @@ import com.karr.key.protocol.PacketParseResult
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtProtocolCodec
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,9 +59,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  * DiscoveringUart corrects. Closing it needs the Disconnected event to carry the
  * connection address or epoch (a helper-protocol change).
  *
- * TODO: `discovered` and `connectedAddress` are still written outside the lock
- * (Android uses ConcurrentHashMap and @Volatile).
- *
  * Not included: PHY diagnostics. Real-hardware validation (including reconnect)
  * is pending — treat as source-backed until observed, matching the project's
  * convention for un-exercised paths.
@@ -85,11 +83,26 @@ class WindowsBleController(
     private val _notifications = MutableSharedFlow<ByteArray>(extraBufferCapacity = 32)
     override val notifications: SharedFlow<ByteArray> = _notifications.asSharedFlow()
 
-    private val discovered = mutableMapOf<String, DiscoveredDevice>()
+    // Touched on both the UI thread (connect/disconnect/resetSession, under [lock]) and the single
+    // transport-event collector (handleEvent and its callees, off-lock), so they must publish safely
+    // across threads: a ConcurrentHashMap for the device map and @Volatile for the session scalars,
+    // as the Android controller does. No single field is part of a compound check-then-act that would
+    // need the lock -- reads capture into a local first, and the map's get/put/values are each
+    // independent. @Volatile gives per-field visibility, not group atomicity: the connectedAddress/
+    // connectedName pair is deliberately not a consistent snapshot (a reader can see a new address
+    // with a stale name) -- that is the pre-existing epoch limitation in the class KDoc above, bounded
+    // by the resetSession() that brackets each paired write, and closing it needs the address-carrying
+    // Disconnected event, not a wider lock.
+    private val discovered = ConcurrentHashMap<String, DiscoveredDevice>()
+    @Volatile
     private var connectedAddress: String? = null
+    @Volatile
     private var connectedName: String? = null
+    @Volatile
     private var uartSubscribed = false
+    @Volatile
     private var sawLegacyChallenge = false
+    @Volatile
     private var sawNonLegacyFrame = false
 
     // Reconnect bookkeeping. User calls (UI thread), transport events and the
