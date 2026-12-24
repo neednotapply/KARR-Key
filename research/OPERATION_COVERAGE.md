@@ -630,3 +630,109 @@ null-payload framing artifact, not a selector; our empty-payload reads are equiv
 hardware-confirmed in the empty form (CAN flag, on a DR1 CAN unit) recorded the `00` explicitly as
 an ignored placeholder. Confirming the remaining recovered reads in the empty form on hardware stays
 a research to-do, not a code defect.
+
+## Update 2026-12-23 — command-console retirement: full RE pass over every raw-console opcode
+
+Goal from the maintainer: bring every "command console" listing forward into the guided operation
+menu, fully RE each command so no operator ever types hex, and remove the "testing" area once that is
+done. This update records the RE pass behind that work — a complete classification of every opcode
+the raw console still exposes — and states, honestly, how far the console can go dark without
+fabricating a single payload (which the closing rule forbids).
+
+**What the raw console is.** It is the expert escape hatch: it lists every `QtCommand` that is *not*
+already backed by a guided operation and *not* on the protocol (internal-only) layer, and lets an
+operator send it by hand. Today that is exactly 40 of the 82 enum entries (82 − 33 operation-backed −
+9 protocol-layer = 40). The retirement question for each of the 40 is: does it have a confirmed
+caller *and* a concrete recovered payload (so it can become a no-hex operation), or not (so it
+cannot, without inventing bytes)?
+
+**The honest arithmetic.** 40 = 3 promotable + 2 already-covered-by-an-editor + 35 irreducible. Of
+the 35 irreducible: 4 are inbound/automatic internals wrongly shown as operator-sendable (a defect,
+fixed here); 1 is redundant with an existing operation; and 30 genuinely have no promotable form — 11
+callerless core reads/state-changes with no recovered payload, and 19 destructive/parked workstreams
+that were out of scope by safety from the start. Only the first 5 (3 + 2) plus the 5 defect/redundant
+rows leave the console cleanly; the remaining 30 can only *lose their interactive surface*, not become
+guided operations.
+
+**Promotable (recovered caller + concrete payload → guided no-hex surface).**
+- **REMOTE_TEST_MODE** — a start/stop RF remote-test window, recovered from the dealer and installer
+  apps. Becomes two one-tap operations over the recovered start/stop bytes, mirroring the existing
+  remote-learning start/stop pair. Floor: Dealer (the recovered callers lived in the dealer/installer
+  apps).
+- **SNOW_MODE** — the dealer "snow mode" temporary reduced-sensitivity window, recovered byte-exact
+  from the dealer app's set/query callers: a set carrying a one-byte duration in hours, and an
+  empty-payload query. The duration makes this a small no-hex editor (a duration field plus a query
+  action), not a fixed one-tap, so it is promoted as its own feature-menu editor rather than a packet.
+  Nuance preserved: the dealer reads current snow state from the unit's BLE *advertisement*, not from
+  a reply to the query command, so a promoted "query" reads advertised state and does not expect a
+  command reply. Floor: Dealer.
+- **DISCONNECT_BT** — mechanically it qualifies (confirmed caller, fixed empty payload), but its only
+  recovered caller is the app's *automatic* BLE-session teardown, not an operator action, and the
+  app's own Disconnect control already ends the session through the transport. Disposition: drop the
+  console row rather than promote a redundant "end session" button.
+
+**Already covered by a no-hex editor (remove the duplicate console row).**
+- **WRITE_ALL_SETTINGS** → the unit-settings editor (a confirmed whole-blob settings write).
+- **WRITE_VIOLATION_INHIBIT** → the "Disable triggers" inhibit editor (replaces the entire inhibit
+  mask, exactly as the customer app does).
+Both are already reachable, no-hex and confirm-gated from the feature surface; their raw-console rows
+are pure duplication and are suppressed.
+
+**Inbound / automatic internals wrongly shown as sendable (a real defect, fixed).** Four commands
+render today as hand-sendable console rows even though the RE shows they are never operator sends:
+**VEHICLE_EVENT** (a unit→app event push — already surfaced correctly as the live event feed),
+**REQUEST_AUTH** (the challenge the *unit* emits during the auth handshake), **PIC2_READY** (a
+unit-emitted second-MCU handshake marker), and **PROVIDE_AUTH** (sent only automatically inside the
+auth handshake, its payload a per-challenge computed response the trace deliberately redacts). The
+three unit-emitted ones belong on the protocol (internal-only) layer, and the automatic auth response
+is suppressed from the console; none loses any real capability. This is a no-fabrication correctness
+fix and part of making the console go dark.
+
+**Redundant (drop).** **ALARM_TRIGGER** — the siren is already reachable through the vehicle-control
+alarm-output operation; the bare opcode did nothing on real DR1 hardware. Its console row is dropped,
+not promoted.
+
+**Irreducible — no promotable form without inventing bytes (kept documented, no interactive surface).**
+Two buckets:
+- *(a) Callerless core reads/state-changes with no recovered payload (11):* WRITE_SPECIFIC_SETTING,
+  SET_TILT_SENSITIVITY, SET_MOVEMENT_SENSITIVITY, GET_MOVEMENT_SENSITIVITY, DOOR_CHANGE,
+  LOW_POWER_OR_REPAIR_MODE, REMOTE_DEBUG, SECURE_ARM, SECURE_DISARM, READ_MODE_HISTORY, ELITE_MODE.
+  For these the gap is absence of evidence — no caller in any app on hand, and in several cases the
+  request/response shape is unknown. Promoting any of them would mean fabricating a payload.
+  (SECURE_ARM/DISARM and ELITE_MODE rest only on an a-priori profile guess; research has long flagged
+  them "pending".)
+- *(b) Out-of-scope-by-safety workstreams (19), parked even where a caller plausibly exists:* the
+  bootloader/firmware-flash set (BOOTLOAD_ENTER/START/CHUNK/COMPLETE/STATUS and the second-MCU
+  BOOTLOAD_ENTER_PIC2), the CAN-file transfer set (START_CAN_FILE_DOWNLOAD, CAN_FILE_CHUNK,
+  CAN_FILE_DOWNLOAD_COMPLETE, CAN_BAUD_FILE, CAN_FILE_DELETE, CAN_LEARN_MODE), the secure-key transfer
+  (SET_SECURE_KEY), the identity write (WRITE_VIN), the destructive reboot (RESET_UNIT), the raw
+  IO/register ops (READ_GPIO, CONFIGURE_GPIO, READ_REGISTER), and the GM-LAN bus-timing write
+  (GMLAN_TIMING_WRITE). These are signed-artifact, dynamic-slice, lock-out or raw-register operations
+  — a multi-step workstream, not a one-tap guided op — and several carry a real brick/lock-out risk.
+  They stay parked.
+
+**So how dark can the console go?** Fully — *without fabricating any payload* — for every command
+that has a real recovered use. After the promotions, editor routing, reclassification and drops
+above, nothing with a concrete recovered payload remains as a raw-hex row. What is left is only the
+30 irreducible opcodes, which cannot become guided operations without inventing bytes. Two defensible
+end states, and the choice is the maintainer's — the one open decision in this workstream:
+- **Option A (matches the stated goal):** delete the raw console entirely. The 30 keep their
+  `QtCommand` enum and profile documentation for completeness but have no interactive surface. Net
+  result: no testing area, and nothing promoted on a fabricated payload.
+- **Option B:** keep one clearly-labelled, installer-gated, hidden-by-default "advanced protocol
+  (unverified)" surface holding *only* the 30 irreducible opcodes, with raw entry and the existing
+  accept/reject/timeout compatibility logging — i.e. a hardware-RE instrument, explicitly not
+  presented as product features, retained only while on-hardware RE of the parked opcodes continues.
+Either way the raw-hex surface disappears for every command that has a real recovered use, which is
+the substance of the goal.
+
+**Provenance caveat (SNOW_MODE, REMOTE_TEST_MODE).** Their payloads were recovered from
+dealer/installer decompiles that are no longer on hand. The bytes are preserved in-code and attested
+here, which meets the closing-rule bar (confirmed caller + concrete payload); but because the
+original managed decompiles cannot be re-opened, their Dealer role/gating is inferred from which app
+held the caller, not re-verified line-by-line.
+
+**Implementation status.** The promotions, editor routing, reclassification and drops land in the
+apps as small increments (guided-operation catalog + console filter + protocol-layer profile); the
+SNOW_MODE duration editor and the final A/B disposition of the raw console follow. No recovered
+payload is fabricated or guessed at any step.
