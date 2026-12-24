@@ -635,7 +635,7 @@ private fun DesktopTopBar(
 }
 
 @Composable
-private fun DesktopDashboard(
+internal fun DesktopDashboard(
     session: Session,
     bleState: BleSessionState,
     deviceAuthenticated: Boolean,

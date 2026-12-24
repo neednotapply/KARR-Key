@@ -480,7 +480,7 @@ fun KarrKeyApp(
     // Record what a connection reveals about a unit — its auth vulnerability (from the challenge
     // width at AuthenticationRequired) and, once authenticated, its model — for EVERY connection,
     // manual or auto-connect. Kept separate from the auto-connect sweep (which only runs when
-    // auto-connect-read is on and only sends a command) so a hand-connected unit — a neighbour's
+    // auto-connect-read is on and only sends a command) so a hand-connected unit — someone else's
     // patched car reached from the Device screen — still lands its patched/vulnerable status on the
     // map. A patched unit issues a wider-than-legacy challenge and is rejected before Ready, so the
     // AuthenticationRequired capture is the only place its status can be observed.

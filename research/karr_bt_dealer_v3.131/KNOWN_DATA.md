@@ -100,7 +100,7 @@ Dealer supports an 8-byte legacy challenge and a newer 32-byte/AES path.
 Authorized customer, dealer, master, and per-unit material is obtained through
 the data/backend layer and stored with `SecureStorage`.
 
-The observed `DR 1A2B3C4D` and `DR 2B3C4D5E` units sent an Original-mode
+The observed units sent an Original-mode
 `RequestAuth` (`0x0E`) with an 8-byte challenge after UART subscription. GATT
 status 19 was the peripheral ending the still-unauthenticated link. Android
 bonding or a universal numeric PIN cannot replace application authentication.
