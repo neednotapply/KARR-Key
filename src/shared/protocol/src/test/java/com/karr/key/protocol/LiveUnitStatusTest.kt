@@ -88,6 +88,43 @@ class LiveUnitStatusTest {
         )
     }
 
+    @Test
+    fun stateFieldMergeNeverTouchesArmedOrVersion() {
+        // The live-status poll must not let READ_STATE's armed (a different byte+mask than READ_MODE)
+        // overwrite the heartbeat-owned security state, nor touch unitVersion.
+        val merged = known.mergedWithStateFields(
+            QtDecodedResponse(
+                heading = "Test",
+                lines = emptyList(),
+                securityState = QtSecurityState.DISARMED,
+                unitVersion = 99,
+                batteryVolts = 11.8,
+                ignitionOn = true,
+                hoodOpen = true,
+                trunkOpen = true,
+                openDoors = listOf("Front driver"),
+            ),
+        )
+        assertEquals(
+            known.copy(
+                batteryVolts = 11.8,
+                ignitionOn = true,
+                hoodOpen = true,
+                trunkOpen = true,
+                openDoors = listOf("Front driver"),
+            ),
+            merged,
+        )
+        // armed and unitVersion stay at `known` (ARMED, 42) despite the response carrying DISARMED/99.
+        assertEquals(QtSecurityState.ARMED, merged.armed)
+        assertEquals(42, merged.unitVersion)
+    }
+
+    @Test
+    fun stateFieldMergeOfNullIsANoOp() {
+        assertEquals(known, known.mergedWithStateFields(null))
+    }
+
     private fun response(
         securityState: QtSecurityState? = null,
         batteryVolts: Double? = null,

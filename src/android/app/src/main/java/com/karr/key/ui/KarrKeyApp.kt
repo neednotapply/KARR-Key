@@ -104,6 +104,8 @@ import com.karr.key.protocol.DeviceKeyProvisioning
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.KarrVulnerabilityStatus
+import com.karr.key.protocol.LIVE_STATUS_POLL_INTERVAL_MILLIS
+import com.karr.key.protocol.LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS
 import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.QtResponseDecoder
 import com.karr.key.protocol.RecoveredDeviceOperation
@@ -275,57 +277,63 @@ fun KarrKeyApp(
         }
     }
 
-    // Seed the live-status card with a full read on a manual/favorite connection (NOT the sweep,
-    // which already reads on its own Ready). The connect handshake (READ_MODE) only ever carries
-    // armed/mode/unitVersion, so battery/doors/ignition/hood/trunk would otherwise stay blank until
-    // the user runs a manual read. Fires exactly one READ_STATE per connection, read-only (never
-    // drives mode, never disconnects, never retries) and silently skips if execution is blocked —
-    // this is a convenience seed, not a guaranteed read. Independent of the two effects above so it
-    // never competes with them over which fields to write; it only merges in new non-null values.
-    // The reset effect above keys on the same connection change and runs first, so this merge lands
-    // on top of a freshly cleared card rather than the reverse.
-    LaunchedEffect(autoConnectReadEnabled, bleController) {
+    // Live-status poll: while a unit is connected (and the research sweep is off, since it does its
+    // own reads), re-read the unit's full state on a fixed interval so battery / doors / ignition /
+    // hood / trunk stay current on the card instead of freezing at the connect-time snapshot. The
+    // first read fires immediately (subsuming the old once-per-connection seed) and later reads keep
+    // it live. Keyed on the connected address so it restarts on a unit change and stops on
+    // disconnect; the reset effect above keys on the same address and runs first, so each read
+    // merges onto a freshly cleared card. Read-only (never drives mode, disconnects, or retries) and
+    // silently skips a tick whenever execution is blocked. Every read is serialized with the user's
+    // own commands by the controller's command lock, so a poll never crosses a user command's reply.
+    // Only the first successful read per connection is written to the read store (as the seed did);
+    // later polls refresh only the in-memory card, so the cadence does not churn encrypted storage.
+    // The poll keeps running while connected even when the app is backgrounded (the foreground
+    // service keeps the link up); the extra read every 10 s is a conscious, bounded cost, and
+    // pausing it while backgrounded is a possible battery follow-up.
+    LaunchedEffect(readyState?.address, autoConnectReadEnabled) {
         if (autoConnectReadEnabled) return@LaunchedEffect
-        var seededAddress: String? = null
-        bleController.state.collect { current ->
-            when (current) {
-                is BleSessionState.Ready -> {
-                    val address = current.address
-                    if (seededAddress == address) return@collect
-                    val operation = readStateOperation ?: return@collect
-                    val access = operation.executionAccess(
-                        session = session,
-                        deviceAuthenticated = true,
-                        unitModel = current.unitModel,
-                        unitMode = current.unitMode,
-                    )
-                    if (access.blockingReason != null) return@collect
-                    // Claim the once-per-connection guard only now that a read is actually going
-                    // out: a blocked or unsupported Ready leaves it clear, so a later Ready (e.g.
-                    // once access is granted) can still seed. Still set before the suspend below, so
-                    // a Ready heartbeat re-emission mid-read cannot double-fire.
-                    seededAddress = address
+        readyState ?: return@LaunchedEffect
+        val operation = readStateOperation ?: return@LaunchedEffect
+        var recordedThisConnection = false
+        while (true) {
+            // A transient non-Ready blip just skips this tick (continue, never break): a real
+            // disconnect changes readyState?.address and relaunches the effect, so the loop never
+            // self-terminates and cannot silently stop on a state emission Compose happens to coalesce.
+            val current = bleController.state.value as? BleSessionState.Ready
+            if (current != null) {
+                val access = operation.executionAccess(
+                    session = session,
+                    deviceAuthenticated = true,
+                    unitModel = current.unitModel,
+                    unitMode = current.unitMode,
+                )
+                if (access.blockingReason == null) {
                     val action = access.action
                     val result = autoReadExchange.sendAndAwait(
                         packet = action.packet(),
                         expectedCommand = action.command,
+                        timeoutMillis = LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS,
                     )
                     if (result is BleCommandExchangeResult.Acknowledged) {
                         val decoded = QtResponseDecoder.decode(result.response, current.unitModel)
-                        liveUnitStatus = liveUnitStatus.mergedWith(decoded)
-                        deviceReadStore.recordReadIfApplicable(
-                            controller = bleController,
-                            command = action.command,
-                            mutating = action.mutating,
-                            decoded = decoded,
-                            fallbackUnitModel = current.unitModel,
-                        )
+                        // State-only merge: armed/version stay owned by the READ_MODE heartbeat path,
+                        // so a poll can never flip the security indicator to a stale value.
+                        liveUnitStatus = liveUnitStatus.mergedWithStateFields(decoded)
+                        if (!recordedThisConnection) {
+                            deviceReadStore.recordReadIfApplicable(
+                                controller = bleController,
+                                command = action.command,
+                                mutating = action.mutating,
+                                decoded = decoded,
+                                fallbackUnitModel = current.unitModel,
+                            )
+                            recordedThisConnection = true
+                        }
                     }
                 }
-                // Leaving Ready (or a later re-connect to a different address) resets the guard so
-                // the next distinct connection is seeded again.
-                else -> seededAddress = null
             }
+            delay(LIVE_STATUS_POLL_INTERVAL_MILLIS)
         }
     }
 
