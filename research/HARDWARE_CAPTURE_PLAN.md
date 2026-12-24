@@ -4,7 +4,7 @@ Authorized research on a live DR1 CAN unit and, later, a live QT unit. This is a
 recovered or captured basis; write down what the unit does and do not fill it in from the name.
 
 Sources: `QtCommand.kt`, `QtCommandProfile.kt`, `RecoveredWorkflowCatalog.kt`,
-`CommandCompatStore.kt`, the console and operation screens, `OPERATION_COVERAGE.md`, and the evidence
+`CommandCompatStore.kt`, the console and operation screens, `OPERATION_COVERAGE.md` (with its 2026-12-24 first-hand-decompile and no-hardware-frontier updates), and the evidence
 repo's `dr1_field_compatibility.md` (capture of 2026-08-17).
 
 ## 1. Objective and scope
@@ -101,7 +101,10 @@ The app's trace logs only a count of manufacturer records, not their bytes.
 
 `OPERATION_COVERAGE.md` records that the customer app computes `byte5 x 60 / 1000` from a record in
 its own library's representation. **Which byte that is in the Android advertisement is unknown.** Do
-not conclude from one sample. Where snow-mode state sits in the advertisement is also **unknown**.
+not conclude from one sample. The app's `BleAdvertisementData` already rebuilds the manufacturer record
+to the layout the customer app indexed (restoring the 2-byte company id), so capture the **full**
+manufacturer-specific record each sample; pinning `byte5` against two voltages turns the known formula
+into a shippable scan-card value. Where snow-mode state sits in the advertisement is also **unknown**.
 DR1 rejected `SNOW_MODE`, so on DR1 this is a baseline only.
 
 ### Step 2: identify the unit
@@ -164,7 +167,7 @@ present and agrees to each one.
 
 | Command | How | Verify | Revert |
 |---|---|---|---|
-| `REMOTE_TEST_MODE` | Start remote test, press a fob, note any pushes | Unit pushes, if any | **Stop remote test** |
+| `REMOTE_TEST_MODE` | Start remote test, press a fob | Unit pushes, if any; the app now logs `REMOTE_TEST_RECEIVED` (0x3C) as **"Test remote detected"** in unit events | **Stop remote test** |
 | `REMOTE_LEARN` | Start remote learning. Press no fob you do not want paired | Unit pushes, if any | **Stop remote learning** at once. A learned fob can only be removed by clearing all of them (Tier 3) |
 | `UNLOCK_DOORS` / `SILENT_UNLOCK` | Guided | Look at the doors; Read unit state | Lock with the fob |
 | `LOCK_DOORS` / `SILENT_LOCK` | Guided, door open, fob in hand | Look at the doors; Read unit state | Unlock with the app or fob |
@@ -369,3 +372,16 @@ Skipping it is fine. Never follow it with any other bootloader command.
 `ACK_OK` 0x00, `VEHICLE_EVENT` 0x0D, `REQUEST_AUTH` 0x0E, `AUTH_SUCCESS` 0x10, `AUTH_FAILED` 0x11,
 `REMOTE_LEARNT` 0x36, `REMOTE_LEARN_TIMEOUT` 0x37, `REMOTE_TEST_RECEIVED` 0x3C, `PIC2_READY` 0x43,
 `CAN_MESSAGE` 0xFD, `NONE` 0xFE, `ACK_ERROR` 0xFF.
+
+**If the unit emits one of these, what to record (2026-12-24 first-hand decode of the installer):**
+
+- `VEHICLE_EVENT` 0x0D — record the source byte (`Data[0]`) and the full payload. DR1 rejects it `01`,
+  so it fires only on a telematics-capable unit. The installer parses source **17**
+  (`GPS_Position_Update`) as `lat = u32LE(Data[1..4]) / 1_000_000 − 90`,
+  `lon = u32LE(Data[5..8]) / 1_000_000 − 180` — capture those 8 bytes to confirm the layout, then
+  **redact the coordinates** before anything leaves the car. Sources 14–16 (GSM/GPS/server test) are
+  name-only (no payload parse).
+- `REMOTE_TEST_RECEIVED` 0x3C — payload-free. The app now recognises it and logs "Test remote
+  detected"; record that it fired (nothing to decode). Pair with `REMOTE_TEST_MODE` in step 7.
+- `REMOTE_LEARNT` 0x36 — the app decodes it and keeps the undecoded payload; capture the full frame so
+  the payload can be read later.
