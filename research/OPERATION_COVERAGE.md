@@ -597,3 +597,36 @@ Two differences surfaced by the same pass, under verification next (NOT hex gaps
    change-mode operations under `installer.mode_switches`. Verifying whether our role gating
    under-serves a customer-role user relative to what QTAP's customer can do (an "edge out every bit
    of functionality" question), being careful that a mode change still needs the right key.
+
+## Update 2026-12-23 — role-access verification: customer violation-clear restored; mode-switch gating confirmed correct
+
+Observation 2 above resolved against primary sources (a four-way verification, then an adversarial
+review of the fix).
+
+**Violations — a real gap, now closed.** QTAP reaches its violations screen from `btnViolations`, a
+button on the main `StartPage` (StartPage.cs:2270 -> :697 `PushModalAsync(new Violations())`), with
+`ViolationViewModel` a global singleton (Shared.cs:716) — no diagnostic/dealer gate, no key prompt.
+That screen both reads and clears violations over BLE. QTAP is the customer app with no role
+switching of its own, so clearing violations is a plain customer action there. Our catalog, however,
+built the violation operations only under the dealer-role `dealer.violations` feature: a customer
+could read violations (they sit at the customer floor via the diagnostics feature) but not clear
+them. We now expose read+clear at the customer floor through a new `customer.violation_log` feature,
+faithful to the original. Two safety points preserved: the recovered clear is unchanged in payload
+and still gated by the per-unit key and an authenticated BLE session; and because the erase is now
+customer-reachable and also offered by the blanket auto-connect sweep, it was promoted from a
+one-tap state-change to a *confirming* state-change (the tier the siren already uses) so every
+surface confirms before wiping the log. It stays reversible-tier, not destructive — it cannot brick
+or lock out a unit. The separate server-backed violation-history screen QTAP syncs to its account is
+still out of scope (we hold nothing server-side).
+
+**Mode switches — confirmed correct, no change.** The only mode changes QTAP's customer makes itself
+are enter-valet and return-to-user, and both are already at our customer floor (the valet feature).
+The Installer / Dealer / No-sale / Borrowed-Car transitions are split under the installer/dealer
+surfaces because they come from the separate dealer and installer apps and each still requires the
+corresponding key — gating them above the customer is faithful, not an over-restriction.
+
+**Read framing — benign, no change.** The single `00` byte QTAP emits for a data-less read is a
+null-payload framing artifact, not a selector; our empty-payload reads are equivalent. The one read
+hardware-confirmed in the empty form (CAN flag, on a DR1 CAN unit) recorded the `00` explicitly as
+an ignored placeholder. Confirming the remaining recovered reads in the empty form on hardware stays
+a research to-do, not a code defect.
