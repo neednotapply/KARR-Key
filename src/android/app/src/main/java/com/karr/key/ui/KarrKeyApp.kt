@@ -74,6 +74,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import com.karr.key.R
@@ -288,52 +291,57 @@ fun KarrKeyApp(
     // own commands by the controller's command lock, so a poll never crosses a user command's reply.
     // Only the first successful read per connection is written to the read store (as the seed did);
     // later polls refresh only the in-memory card, so the cadence does not churn encrypted storage.
-    // The poll keeps running while connected even when the app is backgrounded (the foreground
-    // service keeps the link up); the extra read every 10 s is a conscious, bounded cost, and
-    // pausing it while backgrounded is a possible battery follow-up.
-    LaunchedEffect(readyState?.address, autoConnectReadEnabled) {
+    // Runs only while the app is in the foreground: repeatOnLifecycle(STARTED) suspends the loop when
+    // the Activity is backgrounded (the foreground service keeps the BLE link up regardless) and
+    // resumes it -- reading once immediately -- when the app returns, so a backgrounded phone spends
+    // no radio on a card nobody is looking at. This refreshes only the state fields; armed stays owned
+    // by the passive READ_MODE path, so pausing the poll never affects the security indicator.
+    val liveStatusLifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(readyState?.address, autoConnectReadEnabled, liveStatusLifecycleOwner) {
         if (autoConnectReadEnabled) return@LaunchedEffect
         readyState ?: return@LaunchedEffect
         val operation = readStateOperation ?: return@LaunchedEffect
         var recordedThisConnection = false
-        while (true) {
-            // A transient non-Ready blip just skips this tick (continue, never break): a real
-            // disconnect changes readyState?.address and relaunches the effect, so the loop never
-            // self-terminates and cannot silently stop on a state emission Compose happens to coalesce.
-            val current = bleController.state.value as? BleSessionState.Ready
-            if (current != null) {
-                val access = operation.executionAccess(
-                    session = session,
-                    deviceAuthenticated = true,
-                    unitModel = current.unitModel,
-                    unitMode = current.unitMode,
-                )
-                if (access.blockingReason == null) {
-                    val action = access.action
-                    val result = autoReadExchange.sendAndAwait(
-                        packet = action.packet(),
-                        expectedCommand = action.command,
-                        timeoutMillis = LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS,
+        liveStatusLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                // A transient non-Ready blip just skips this tick (continue, never break): a real
+                // disconnect changes readyState?.address and relaunches the effect, so the loop never
+                // self-terminates and cannot silently stop on a state emission Compose happens to coalesce.
+                val current = bleController.state.value as? BleSessionState.Ready
+                if (current != null) {
+                    val access = operation.executionAccess(
+                        session = session,
+                        deviceAuthenticated = true,
+                        unitModel = current.unitModel,
+                        unitMode = current.unitMode,
                     )
-                    if (result is BleCommandExchangeResult.Acknowledged) {
-                        val decoded = QtResponseDecoder.decode(result.response, current.unitModel)
-                        // State-only merge: armed/version stay owned by the READ_MODE heartbeat path,
-                        // so a poll can never flip the security indicator to a stale value.
-                        liveUnitStatus = liveUnitStatus.mergedWithStateFields(decoded)
-                        if (!recordedThisConnection) {
-                            deviceReadStore.recordReadIfApplicable(
-                                controller = bleController,
-                                command = action.command,
-                                mutating = action.mutating,
-                                decoded = decoded,
-                                fallbackUnitModel = current.unitModel,
-                            )
-                            recordedThisConnection = true
+                    if (access.blockingReason == null) {
+                        val action = access.action
+                        val result = autoReadExchange.sendAndAwait(
+                            packet = action.packet(),
+                            expectedCommand = action.command,
+                            timeoutMillis = LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS,
+                        )
+                        if (result is BleCommandExchangeResult.Acknowledged) {
+                            val decoded = QtResponseDecoder.decode(result.response, current.unitModel)
+                            // State-only merge: armed/version stay owned by the READ_MODE heartbeat path,
+                            // so a poll can never flip the security indicator to a stale value.
+                            liveUnitStatus = liveUnitStatus.mergedWithStateFields(decoded)
+                            if (!recordedThisConnection) {
+                                deviceReadStore.recordReadIfApplicable(
+                                    controller = bleController,
+                                    command = action.command,
+                                    mutating = action.mutating,
+                                    decoded = decoded,
+                                    fallbackUnitModel = current.unitModel,
+                                )
+                                recordedThisConnection = true
+                            }
                         }
                     }
                 }
+                delay(LIVE_STATUS_POLL_INTERVAL_MILLIS)
             }
-            delay(LIVE_STATUS_POLL_INTERVAL_MILLIS)
         }
     }
 
