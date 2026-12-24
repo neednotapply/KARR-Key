@@ -457,6 +457,7 @@ fun KarrDesktopApp(
                             )
                             AppRoute.Device -> DeviceCenterScreen(
                                 controller = controller,
+                                accessConfigured = session.roles.isNotEmpty(),
                                 vulnerabilityByAddress = vulnerabilityBadges,
                                 autoConnectReadEnabled = autoConnectReadEnabled,
                                 onAutoConnectReadEnabledChanged = {

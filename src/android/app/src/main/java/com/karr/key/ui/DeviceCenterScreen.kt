@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun DeviceCenterScreen(
     controller: BleController,
+    accessConfigured: Boolean,
     vulnerabilityByAddress: Map<String, KarrVulnerabilityStatus>,
     autoConnectReadEnabled: Boolean,
     onAutoConnectReadEnabledChanged: (Boolean) -> Unit,
@@ -103,6 +104,7 @@ internal fun DeviceCenterScreen(
 
     ConnectionSection(
         state = state,
+        accessConfigured = accessConfigured,
         vulnerabilityByAddress = vulnerabilityByAddress,
         nearbyCount = nearbyCount,
         karrDevices = karrDevices,
@@ -154,6 +156,7 @@ internal fun DeviceCenterScreen(
 private fun FavoriteAutoConnectCard(
     favoriteAddress: String?,
     enabled: Boolean,
+    accessConfigured: Boolean,
     onEnabledChange: (Boolean) -> Unit,
 ) {
     val hasFavorite = !favoriteAddress.isNullOrBlank()
@@ -164,7 +167,7 @@ private fun FavoriteAutoConnectCard(
                 .padding(16.dp)
                 .toggleable(
                     value = enabled,
-                    enabled = hasFavorite,
+                    enabled = (accessConfigured || enabled) && hasFavorite,
                     role = Role.Switch,
                     onValueChange = onEnabledChange,
                 ),
@@ -192,7 +195,7 @@ private fun FavoriteAutoConnectCard(
             }
             Switch(
                 checked = enabled && hasFavorite,
-                enabled = hasFavorite,
+                enabled = (accessConfigured || enabled) && hasFavorite,
                 onCheckedChange = null,
             )
         }
@@ -202,6 +205,7 @@ private fun FavoriteAutoConnectCard(
 @Composable
 private fun AutoConnectCard(
     enabled: Boolean,
+    accessConfigured: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     selectedOperationId: String,
     onOperationSelected: (String) -> Unit,
@@ -233,6 +237,7 @@ private fun AutoConnectCard(
                     .fillMaxWidth()
                     .toggleable(
                         value = enabled,
+                        enabled = accessConfigured || enabled,
                         role = Role.Switch,
                         onValueChange = onAutoConnectToggle,
                     ),
@@ -257,6 +262,7 @@ private fun AutoConnectCard(
                 }
                 Switch(
                     checked = enabled,
+                    enabled = accessConfigured || enabled,
                     onCheckedChange = null,
                 )
             }
@@ -322,6 +328,7 @@ private class PendingSweepArm(
 @Composable
 private fun ConnectionSection(
     state: BleSessionState,
+    accessConfigured: Boolean,
     vulnerabilityByAddress: Map<String, KarrVulnerabilityStatus>,
     nearbyCount: Int,
     karrDevices: List<DiscoveredDevice>,
@@ -373,6 +380,13 @@ private fun ConnectionSection(
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
+                    if (!accessConfigured) {
+                        Text(
+                            "Enter an access key before connecting to a KARR unit.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -435,12 +449,14 @@ private fun ConnectionSection(
             FavoriteAutoConnectCard(
                 favoriteAddress = favoriteAddress,
                 enabled = favoriteAutoConnectEnabled,
+                accessConfigured = accessConfigured,
                 onEnabledChange = onFavoriteAutoConnectEnabledChanged,
             )
         }
         item {
             AutoConnectCard(
                 enabled = autoConnectReadEnabled,
+                accessConfigured = accessConfigured,
                 onEnabledChange = onAutoConnectReadEnabledChanged,
                 selectedOperationId = autoConnectSendOperationId,
                 onOperationSelected = onAutoConnectSendOperationSelected,
@@ -487,6 +503,7 @@ private fun ConnectionSection(
                     },
                     isFavorite = device.address.equals(favoriteAddress, ignoreCase = true),
                     onToggleFavorite = { onToggleFavorite(device) },
+                    connectEnabled = accessConfigured,
                 )
             }
         }
@@ -529,6 +546,7 @@ internal fun DiscoveredDeviceCard(
     onConnect: (() -> Unit)?,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    connectEnabled: Boolean = true,
 ) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(
@@ -608,6 +626,7 @@ internal fun DiscoveredDeviceCard(
             if (onConnect != null) {
                 OutlinedButton(
                     onClick = onConnect,
+                    enabled = connectEnabled,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(device.connectionActionLabel())

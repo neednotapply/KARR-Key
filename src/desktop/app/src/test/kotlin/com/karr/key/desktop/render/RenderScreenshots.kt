@@ -143,11 +143,13 @@ fun main(args: Array<String>) {
             FavoriteAutoConnectCard(
                 favoriteAddress = "C8:2B:96:0A:1F:34",
                 enabled = true,
+                accessConfigured = true,
                 onEnabledChange = {},
             )
             FavoriteAutoConnectCard(
                 favoriteAddress = null,
                 enabled = false,
+                accessConfigured = true,
                 onEnabledChange = {},
             )
         }

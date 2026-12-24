@@ -121,6 +121,15 @@ class CarConnectDevicesTest {
         )
     }
 
+    @Test
+    fun theFavoriteRowIsLabeledOnItsSecondaryLine() {
+        val device = unit("AA:BB:CC:DD:EE:01", rssi = -60)
+
+        assertEquals("Favorite \u00b7 Signal -60 dBm", carScanRowText(device, "aa:bb:cc:dd:ee:01"))
+        assertEquals("Signal -60 dBm", carScanRowText(device, "11:22:33:44:55:66"))
+        assertEquals("Signal -60 dBm", carScanRowText(device, null))
+    }
+
     private fun unit(
         address: String,
         rssi: Int,

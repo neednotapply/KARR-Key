@@ -126,7 +126,8 @@ class KarrAuthenticationSession(
         }
         reset()
         return AuthenticationAction.Failed(
-            "KARR application authentication was rejected.",
+            "KARR application authentication was rejected. " +
+                "Verify the provisioned key matches this unit, then scan again.",
         )
     }
 

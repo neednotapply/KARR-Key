@@ -1031,6 +1031,7 @@ private fun KeyShell(
                         entry<AppRoute.Device> {
                             DeviceCenterScreen(
                                 controller = bleController,
+                                accessConfigured = session.roles.isNotEmpty(),
                                 vulnerabilityByAddress = vulnerabilityByAddress,
                                 autoConnectReadEnabled = autoConnectReadEnabled,
                                 onAutoConnectReadEnabledChanged = onAutoConnectReadEnabledChanged,

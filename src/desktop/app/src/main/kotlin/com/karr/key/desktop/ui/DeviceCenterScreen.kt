@@ -54,6 +54,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun DeviceCenterScreen(
     controller: BleController,
+    accessConfigured: Boolean,
     vulnerabilityByAddress: Map<String, KarrVulnerabilityStatus>,
     autoConnectReadEnabled: Boolean,
     onAutoConnectReadEnabledChanged: (Boolean) -> Unit,
@@ -94,6 +95,7 @@ internal fun DeviceCenterScreen(
 
     ConnectionSection(
         state = state,
+        accessConfigured = accessConfigured,
         vulnerabilityByAddress = vulnerabilityByAddress,
         nearbyCount = nearbyCount,
         karrDevices = karrDevices,
@@ -138,6 +140,7 @@ internal fun DeviceCenterScreen(
 internal fun FavoriteAutoConnectCard(
     favoriteAddress: String?,
     enabled: Boolean,
+    accessConfigured: Boolean,
     onEnabledChange: (Boolean) -> Unit,
 ) {
     val hasFavorite = !favoriteAddress.isNullOrBlank()
@@ -148,7 +151,7 @@ internal fun FavoriteAutoConnectCard(
                 .padding(16.dp)
                 .toggleable(
                     value = enabled,
-                    enabled = hasFavorite,
+                    enabled = (accessConfigured || enabled) && hasFavorite,
                     role = Role.Switch,
                     onValueChange = onEnabledChange,
                 ),
@@ -164,12 +167,9 @@ internal fun FavoriteAutoConnectCard(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    // Desktop's WindowsBleController has no auto-reconnect yet, so this promises
-                    // only the initial connect -- not "stays connected", which Android's reconnect
-                    // subsystem delivers and the Android card's copy mentions.
                     if (hasFavorite) {
-                        "Connects automatically when your starred vehicle is nearby. " +
-                            "Turns off the research sweep."
+                        "Connects automatically when your starred vehicle is nearby, then " +
+                            "stays connected. Turns off the research sweep."
                     } else {
                         "Star a vehicle in the list below to enable this."
                     },
@@ -179,7 +179,7 @@ internal fun FavoriteAutoConnectCard(
             }
             Switch(
                 checked = enabled && hasFavorite,
-                enabled = hasFavorite,
+                enabled = (accessConfigured || enabled) && hasFavorite,
                 onCheckedChange = null,
             )
         }
@@ -189,6 +189,7 @@ internal fun FavoriteAutoConnectCard(
 @Composable
 private fun AutoConnectCard(
     enabled: Boolean,
+    accessConfigured: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     selectedOperationId: String,
     onOperationSelected: (String) -> Unit,
@@ -220,6 +221,7 @@ private fun AutoConnectCard(
                     .fillMaxWidth()
                     .toggleable(
                         value = enabled,
+                        enabled = accessConfigured || enabled,
                         role = Role.Switch,
                         onValueChange = onAutoConnectToggle,
                     ),
@@ -244,6 +246,7 @@ private fun AutoConnectCard(
                 }
                 Switch(
                     checked = enabled,
+                    enabled = accessConfigured || enabled,
                     onCheckedChange = null,
                 )
             }
@@ -337,6 +340,7 @@ internal fun ScanEmptyState(scanning: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun ConnectionSection(
     state: BleSessionState,
+    accessConfigured: Boolean,
     vulnerabilityByAddress: Map<String, KarrVulnerabilityStatus>,
     nearbyCount: Int,
     karrDevices: List<DiscoveredDevice>,
@@ -388,6 +392,13 @@ private fun ConnectionSection(
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
+                    if (!accessConfigured) {
+                        Text(
+                            "Enter an access key before connecting to a KARR unit.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -450,12 +461,14 @@ private fun ConnectionSection(
             FavoriteAutoConnectCard(
                 favoriteAddress = favoriteAddress,
                 enabled = favoriteAutoConnectEnabled,
+                accessConfigured = accessConfigured,
                 onEnabledChange = onFavoriteAutoConnectEnabledChanged,
             )
         }
         item {
             AutoConnectCard(
                 enabled = autoConnectReadEnabled,
+                accessConfigured = accessConfigured,
                 onEnabledChange = onAutoConnectReadEnabledChanged,
                 selectedOperationId = autoConnectSendOperationId,
                 onOperationSelected = onAutoConnectSendOperationSelected,
@@ -485,6 +498,7 @@ private fun ConnectionSection(
                     },
                     isFavorite = device.address.equals(favoriteAddress, ignoreCase = true),
                     onToggleFavorite = { onToggleFavorite(device) },
+                    connectEnabled = accessConfigured,
                 )
             }
         }
@@ -527,6 +541,7 @@ internal fun DiscoveredDeviceCard(
     onConnect: (() -> Unit)?,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    connectEnabled: Boolean = true,
 ) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(
@@ -593,8 +608,8 @@ internal fun DiscoveredDeviceCard(
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
-            vulnerability?.takeIf { it != KarrVulnerabilityStatus.UNKNOWN }?.let { status ->
-                VulnerabilityBadge(status)
+            device.vulnerabilityBadgeStatus(vulnerability)?.let { status ->
+                VulnerabilityBadge(status, canConnect = device.manualProbeEligible)
             }
             if (device.classification.isCandidate && !device.connectable) {
                 Text(
@@ -606,6 +621,7 @@ internal fun DiscoveredDeviceCard(
             if (onConnect != null) {
                 OutlinedButton(
                     onClick = onConnect,
+                    enabled = connectEnabled,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(device.connectionActionLabel())
@@ -618,10 +634,11 @@ internal fun DiscoveredDeviceCard(
 /**
  * A proven-status chip on a scanned unit's card. Both units advertise identically, so this is the
  * only at-a-glance tell between the vulnerable unit and a patched one; it appears once a connection
- * has proved the unit's status (and persists via its stored profile across later scans).
+ * has proved the unit's status (and persists via its stored profile across later scans). Until
+ * then a KARR candidate carries a neutral "unknown" chip.
  */
 @Composable
-private fun VulnerabilityBadge(status: KarrVulnerabilityStatus) {
+private fun VulnerabilityBadge(status: KarrVulnerabilityStatus, canConnect: Boolean) {
     val (label, color) = when (status) {
         KarrVulnerabilityStatus.VULNERABLE ->
             "⚠️ Vulnerable — answers the legacy challenge" to
@@ -629,15 +646,28 @@ private fun VulnerabilityBadge(status: KarrVulnerabilityStatus) {
         KarrVulnerabilityStatus.PATCHED ->
             "🛡️ Patched — refused the legacy handshake" to
                 MaterialTheme.colorScheme.primary
-        KarrVulnerabilityStatus.UNKNOWN -> return
+        KarrVulnerabilityStatus.UNKNOWN ->
+            (if (canConnect) "Status unknown — connect to test" else "Status unknown") to
+                MaterialTheme.colorScheme.onSurfaceVariant
     }
     Text(
         label,
         color = color,
         style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        // Only a proven verdict is announced; every untested card would otherwise speak up.
+        modifier = if (status == KarrVulnerabilityStatus.UNKNOWN) {
+            Modifier
+        } else {
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        },
     )
 }
+
+/** The status chip for a scan result, or null for devices that are not KARR candidates. */
+internal fun DiscoveredDevice.vulnerabilityBadgeStatus(
+    recorded: KarrVulnerabilityStatus?,
+): KarrVulnerabilityStatus? =
+    if (classification.isCandidate) recorded ?: KarrVulnerabilityStatus.UNKNOWN else null
 
 private fun BleSessionState.canDisconnect(): Boolean =
     this is BleSessionState.Ready ||

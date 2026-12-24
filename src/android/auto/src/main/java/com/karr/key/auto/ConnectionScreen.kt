@@ -335,7 +335,7 @@ internal class ConnectionScreen(
                         itemList.addItem(
                             Row.Builder()
                                 .setTitle(device.name ?: device.address)
-                                .addText("Signal ${device.rssi} dBm")
+                                .addText(carScanRowText(device, services.favoriteAddress))
                                 .setOnClickListener {
                                     services.bleController.stopScan()
                                     services.bleController.connect(device.address)
@@ -460,6 +460,12 @@ internal fun Flow<List<DiscoveredDevice>>.visibleAddressChanges(
 ): Flow<Set<String>> =
     map { devices -> visible(devices).mapTo(mutableSetOf<String>()) { it.address } as Set<String> }
         .distinctUntilChanged()
+
+/** The scan row's secondary line; the favorite is labeled here so the title and row count stay put. */
+internal fun carScanRowText(device: DiscoveredDevice, favoriteAddress: String?): String {
+    val signal = "Signal ${device.rssi} dBm"
+    return if (device.address.equals(favoriteAddress, ignoreCase = true)) "Favorite · $signal" else signal
+}
 
 /**
  * The KARR units to show in the car scan list: manual-probe-eligible units, the favorite first and
