@@ -121,7 +121,11 @@ val QtCommand.profile: QtCommandProfile
         QtCommand.WRITE_SPECIFIC_SETTING ->
             stateChange(QtCommandLayer.CORE, "Payload is a setting id plus its new value.")
         QtCommand.WRITE_VIOLATION_INHIBIT -> stateChange(QtCommandLayer.CORE)
-        QtCommand.CLEAR_VIOLATIONS -> stateChange(QtCommandLayer.CORE, "Erases the violation log.")
+        // Erases the violation log irreversibly. Kept reversible-tier (it cannot brick or lock out a
+        // unit, so it is not DESTRUCTIVE), but it is customer-reachable and broadcastable by the
+        // auto-connect sweep, so like ALARM_TRIGGER it confirms before sending rather than one-tap.
+        QtCommand.CLEAR_VIOLATIONS ->
+            QtCommandProfile(QtCommandRisk.STATE_CHANGE, QtCommandLayer.CORE, true, "Erases the violation log.")
         QtCommand.BUMP_TEST -> stateChange(QtCommandLayer.CORE, "Runs the sensor bump self-test.")
         QtCommand.VEHICLE_EVENT -> stateChange(QtCommandLayer.CORE)
         QtCommand.CONFIGURE_GPIO ->

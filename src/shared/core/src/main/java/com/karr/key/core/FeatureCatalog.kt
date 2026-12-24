@@ -89,6 +89,15 @@ object FeatureCatalog {
             UserRole.CUSTOMER,
             Capability.DEVICE_SETTINGS,
         ),
+        feature(
+            "customer.violation_log",
+            "Violations",
+            "Review and clear the violation and alarm log stored on the authorized unit.",
+            "Diagnostics",
+            UserRole.CUSTOMER,
+            Capability.CUSTOMER_CONTROL,
+            safetySensitive = true,
+        ),
     )
 
     val dealer = listOf(

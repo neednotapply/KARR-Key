@@ -206,6 +206,23 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
+    fun clearViolationsSitsAtTheCustomerFloorLikeTheOriginalApp() {
+        val clear = RecoveredWorkflowCatalog.operations.single { operation ->
+            operation.command == QtCommand.CLEAR_VIOLATIONS
+        }
+        // QTAP (the customer app) cleared violations from a button on its main screen with no gate,
+        // so the recovered operation must reach the Customer floor, while the dealer service surface
+        // keeps it too. This guards against a silent regression back to dealer-only.
+        assertEquals(
+            setOf("customer.violation_log", "dealer.violations"),
+            clear.bindings.map { binding -> binding.feature.id }.toSet(),
+        )
+        assertEquals(UserRole.CUSTOMER, clear.lowestRole)
+        // It erases the violation log, so it must still confirm before sending on every surface.
+        assertTrue("clearing the violation log must confirm first", clear.requiresSendConfirmation)
+    }
+
+    @Test
     fun customerVehicleControlsMatchRecoveredPayloads() {
         val lock = RecoveredWorkflowCatalog.actionsFor("customer.controls").single()
         val unlock = RecoveredWorkflowCatalog.actionsFor("customer.unlock").single()
@@ -630,6 +647,7 @@ class RecoveredWorkflowCatalogTest {
                 "test-immobilizer-output",
                 "lock-arm",
                 "silent-lock",
+                "clear-violations",
             ),
             actions.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
         )
@@ -651,7 +669,7 @@ class RecoveredWorkflowCatalogTest {
         // binding, so they confirm before the sweep broadcasts them to every unit it finds).
         assertTrue(sweep.filterNot { it.mutating }.none { it.requiresSendConfirmation })
         assertEquals(
-            setOf("clear-remotes", "reset-to-default", "lock-doors-00", "silent-lock-00"),
+            setOf("clear-remotes", "reset-to-default", "lock-doors-00", "silent-lock-00", "clear-violations"),
             sweep.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
         )
     }

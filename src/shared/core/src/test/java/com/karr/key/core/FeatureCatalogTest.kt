@@ -59,7 +59,7 @@ class FeatureCatalogTest {
 
     @Test
     fun exposesBluetoothCapableCatalogForEachRole() {
-        assertEquals(10, FeatureCatalog.customer.size)
+        assertEquals(11, FeatureCatalog.customer.size)
         assertEquals(6, FeatureCatalog.dealer.size)
         assertEquals(10, FeatureCatalog.installer.size)
 

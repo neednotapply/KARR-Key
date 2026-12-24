@@ -368,6 +368,7 @@ object RecoveredWorkflowCatalog {
                 QtCommand.READ_VIOLATION_INHIBIT,
             ),
         ),
+        "customer.violation_log" to violationActions(CUSTOMER_SOURCE),
         "dealer.device" to commonIdentityReads + recoveredIdentityReads + listOf(
             read("read-firmware", "Read firmware version", QtCommand.READ_FIRMWARE_VERSION),
         ),
