@@ -52,15 +52,30 @@ class CommandConsolePayloadTest {
     }
 
     @Test
+    fun consoleSuppressesCommandsCoveredElsewhere() {
+        val commands = commandConsoleCommands()
+
+        listOf(
+            QtCommand.WRITE_ALL_SETTINGS,
+            QtCommand.WRITE_VIOLATION_INHIBIT,
+            QtCommand.ALARM_TRIGGER,
+            QtCommand.DISCONNECT_BT,
+            QtCommand.PROVIDE_AUTH,
+        ).forEach { command -> assertTrue("$command should be suppressed", command !in commands) }
+        // SNOW_MODE deliberately stays in the console for now.
+        assertTrue(QtCommand.SNOW_MODE in commands)
+        assertEquals(31, commands.size)
+    }
+
+    @Test
     fun researchedPayloadsExposeOnlyObservedNonDestructiveOptions() {
         assertTrue(QtCommand.READ_SPECIFIC_SETTING !in researchedConsolePayloads)
         // LEARN_DOORS is a curated operation now, so it has no console preset or console entry.
         assertTrue(QtCommand.LEARN_DOORS !in researchedConsolePayloads)
         assertTrue(QtCommand.LEARN_DOORS !in commandConsoleCommands())
-        assertEquals(
-            listOf(listOf(0x00), listOf(0x01)),
-            researchedConsolePayloads.getValue(QtCommand.REMOTE_TEST_MODE).map { it.payload },
-        )
+        // REMOTE_TEST_MODE is a curated operation now too.
+        assertTrue(QtCommand.REMOTE_TEST_MODE !in researchedConsolePayloads)
+        assertTrue(QtCommand.REMOTE_TEST_MODE !in commandConsoleCommands())
         assertTrue(QtCommand.SET_SECURE_KEY !in researchedConsolePayloads)
         assertTrue(QtCommand.READ_REGISTER !in researchedConsolePayloads)
         assertTrue(QtCommand.WRITE_SPECIFIC_SETTING !in researchedConsolePayloads)

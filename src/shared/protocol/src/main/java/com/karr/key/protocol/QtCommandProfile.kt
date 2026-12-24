@@ -68,8 +68,11 @@ val QtCommand.profile: QtCommandProfile
         QtCommand.REMOTE_LEARN_TIMEOUT -> protocol("Unit notification that remote-learn timed out.")
         QtCommand.REMOTE_TEST_RECEIVED -> protocol("Unit notification that a test remote was seen.")
         QtCommand.PIC2_READY ->
-            QtCommandProfile(QtCommandRisk.SAFE_READ, QtCommandLayer.SECOND_MCU, false,
-                "Handshake from the second MCU; only two-MCU units emit it.")
+            protocol("Unit-emitted second-MCU handshake marker; only two-MCU units emit it.")
+        QtCommand.VEHICLE_EVENT ->
+            protocol("Unit-emitted vehicle-event push; surfaced in the live event feed, never a client send.")
+        QtCommand.REQUEST_AUTH ->
+            protocol("Auth-handshake challenge the unit emits; the app answers with PROVIDE_AUTH, never sends this.")
         QtCommand.CAN_MESSAGE -> protocol("Raw CAN frame notification carried over the link.")
         QtCommand.NONE -> protocol("Placeholder/no-op code.")
         QtCommand.ACK_ERROR -> protocol("Generic rejection the unit sends, carrying an error code.")
@@ -127,11 +130,9 @@ val QtCommand.profile: QtCommandProfile
         QtCommand.CLEAR_VIOLATIONS ->
             QtCommandProfile(QtCommandRisk.STATE_CHANGE, QtCommandLayer.CORE, true, "Erases the violation log.")
         QtCommand.BUMP_TEST -> stateChange(QtCommandLayer.CORE, "Runs the sensor bump self-test.")
-        QtCommand.VEHICLE_EVENT -> stateChange(QtCommandLayer.CORE)
         QtCommand.CONFIGURE_GPIO ->
             stateChange(QtCommandLayer.CORE, "Reconfigures IO pins; wrong values can misdrive outputs.")
         QtCommand.DISCONNECT_BT -> stateChange(QtCommandLayer.CORE, "Ends the BLE session.")
-        QtCommand.REQUEST_AUTH -> stateChange(QtCommandLayer.CORE, "Part of the auth handshake.")
         QtCommand.PROVIDE_AUTH ->
             stateChange(QtCommandLayer.CORE, "Needs a correctly computed challenge response.")
         // Sounds the siren — reversible, but disruptive enough to confirm first.

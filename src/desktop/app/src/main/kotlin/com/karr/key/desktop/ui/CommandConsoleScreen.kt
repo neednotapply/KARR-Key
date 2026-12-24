@@ -336,6 +336,17 @@ internal fun commandConsoleCommands(
     // Unit-emitted response/marker codes remain documented in the protocol catalog, but are not
     // meaningful client sends and therefore do not belong in the interactive console.
     .filterNot { command -> command.profile.layer == QtCommandLayer.PROTOCOL }
+    .filterNot(consoleSuppressedCommands::contains)
+
+// Commands with a dedicated no-hex surface (an editor) or a first-class control elsewhere, so they
+// must not appear as raw sends even though they are neither Operations nor PROTOCOL-layer.
+private val consoleSuppressedCommands = setOf(
+    QtCommand.WRITE_ALL_SETTINGS,      // UnitSettingsEditor (no-hex, in the feature workflow)
+    QtCommand.WRITE_VIOLATION_INHIBIT, // InhibitEditor "Disable triggers" (no-hex, from the unit card)
+    QtCommand.ALARM_TRIGGER,           // reachable via the VEHICLE_CONTROL alarm-output operation
+    QtCommand.DISCONNECT_BT,           // the app's own Disconnect control ends the BLE session
+    QtCommand.PROVIDE_AUTH,            // sent only automatically inside the auth handshake
+)
 
 /**
  * Payloads observed at actual send call sites in the preserved Xamarin APKs under `research/`.
@@ -349,12 +360,7 @@ internal data class ConsolePayloadPreset(
     val payload: List<Int>,
 )
 
-internal val researchedConsolePayloads: Map<QtCommand, List<ConsolePayloadPreset>> = mapOf(
-    QtCommand.REMOTE_TEST_MODE to listOf(
-        ConsolePayloadPreset("Stop remote test", listOf(0x00)),
-        ConsolePayloadPreset("Start remote test", listOf(0x01)),
-    ),
-)
+internal val researchedConsolePayloads: Map<QtCommand, List<ConsolePayloadPreset>> = mapOf()
 
 private fun matchingCommands(query: String, commands: List<QtCommand>): List<QtCommand> {
     val normalized = query.trim()

@@ -772,6 +772,22 @@ object RecoveredWorkflowCatalog {
             command = QtCommand.CLEAR_REMOTES,
             source = source,
         ),
+        mutate(
+            id = "start-remote-test",
+            label = "Start remote test",
+            description = "Starts recovered RF remote-test mode.",
+            command = QtCommand.REMOTE_TEST_MODE,
+            payload = listOf(1),
+            source = source,
+        ),
+        mutate(
+            id = "stop-remote-test",
+            label = "Stop remote test",
+            description = "Stops recovered RF remote-test mode.",
+            command = QtCommand.REMOTE_TEST_MODE,
+            payload = listOf(0),
+            source = source,
+        ),
     )
 
     private fun violationActions(source: String) = listOf(

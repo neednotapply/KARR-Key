@@ -41,6 +41,10 @@ class QtCommandProfileTest {
         // The known response/marker codes land in the PROTOCOL layer.
         assertEquals(QtCommandLayer.PROTOCOL, QtCommand.ACK_OK.profile.layer)
         assertEquals(QtCommandLayer.PROTOCOL, QtCommand.ACK_ERROR.profile.layer)
+        // Unit-to-app pushes and handshake markers are never operator sends.
+        assertEquals(QtCommandLayer.PROTOCOL, QtCommand.VEHICLE_EVENT.profile.layer)
+        assertEquals(QtCommandLayer.PROTOCOL, QtCommand.REQUEST_AUTH.profile.layer)
+        assertEquals(QtCommandLayer.PROTOCOL, QtCommand.PIC2_READY.profile.layer)
     }
 
     @Test

@@ -133,7 +133,7 @@ class RecoveredWorkflowCatalogTest {
             operation.command to operation.payload
         }
 
-        assertEquals(48, operations.size)
+        assertEquals(50, operations.size)
         assertEquals(operationPackets.size, operationPackets.distinct().size)
 
         val readState = operations.single { operation ->
@@ -511,6 +511,18 @@ class RecoveredWorkflowCatalogTest {
                 setOf(KarrDeviceMode.INSTALLER),
                 action.modeRequirement?.supportedModes,
             )
+        }
+    }
+
+    @Test
+    fun remoteTestModeIsADealerFloorStartStopOperation() {
+        val operations = RecoveredWorkflowCatalog.operations
+            .filter { operation -> operation.command == QtCommand.REMOTE_TEST_MODE }
+
+        assertEquals(listOf(listOf(1), listOf(0)), operations.map { operation -> operation.payload })
+        operations.forEach { operation ->
+            assertTrue(operation.mutating)
+            assertEquals(UserRole.DEALER, operation.lowestRole)
         }
     }
 
