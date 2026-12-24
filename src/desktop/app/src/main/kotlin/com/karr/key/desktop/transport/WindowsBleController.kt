@@ -213,6 +213,8 @@ class WindowsBleController(
                     name = name,
                     unitModel = action.unitModel,
                     unitMode = action.unitMode,
+                    armed = action.armed,
+                    unitVersion = action.unitVersion,
                 )
             }
             is AuthenticationAction.Failed -> {

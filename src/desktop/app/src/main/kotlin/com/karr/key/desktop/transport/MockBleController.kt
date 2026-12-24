@@ -13,6 +13,7 @@ import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.PacketParseResult
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtProtocolCodec
+import com.karr.key.protocol.QtSecurityState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -131,6 +132,8 @@ class MockBleController(
                     transmitPhy = BlePhy.LE_1M,
                     receivePhy = BlePhy.LE_1M,
                 ),
+                armed = QtSecurityState.DISARMED,
+                unitVersion = MOCK_UNIT_VERSION,
             )
             startVehicleEventSimulation()
         }
@@ -227,6 +230,7 @@ class MockBleController(
     internal companion object {
         const val MOCK_ADDRESS = "AA:BB:CC:DD:EE:01"
         const val MOCK_NAME = "DR 1A2B3C4"
+        const val MOCK_UNIT_VERSION = 1
 
         private const val FIRST_EVENT_DELAY_MILLIS = 2_000L
         private const val EVENT_INTERVAL_MILLIS = 5_000L

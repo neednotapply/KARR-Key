@@ -4,6 +4,8 @@ import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtPacket
+import com.karr.key.protocol.QtResponseDecoder
+import com.karr.key.protocol.QtSecurityState
 import java.util.UUID
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,6 +76,8 @@ sealed interface BleSessionState {
         val unitModel: KarrUnitModel? = null,
         val unitMode: KarrDeviceMode? = null,
         val linkDiagnostics: BleLinkDiagnostics = BleLinkDiagnostics(),
+        val armed: QtSecurityState? = null,
+        val unitVersion: Int? = null,
     ) : BleSessionState
     /**
      * A patched KARR unit: it accepted the Bluetooth/UART link but never issued the legacy
@@ -99,7 +103,10 @@ fun BleSessionState.withReadModeObservation(packet: QtPacket): BleSessionState {
         return this
     }
 
+    val decoded = QtResponseDecoder.decode(packet)
     return copy(
+        armed = decoded?.securityState ?: armed,
+        unitVersion = decoded?.unitVersion ?: unitVersion,
         unitMode = KarrDeviceMode.fromStatusByte(packet.payload[0]),
         unitModel = packet.payload.getOrNull(1)?.let(KarrUnitModel::fromTypeByte) ?: unitModel,
     )

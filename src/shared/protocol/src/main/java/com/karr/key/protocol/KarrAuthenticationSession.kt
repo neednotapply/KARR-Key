@@ -11,6 +11,10 @@ sealed interface AuthenticationAction {
     data class Authenticated(
         val unitModel: KarrUnitModel?,
         val unitMode: KarrDeviceMode,
+        /** Armed state from the handshake READ_MODE; null if that response was too short. */
+        val armed: QtSecurityState?,
+        /** Unit version from the handshake READ_MODE; null if that response was too short. */
+        val unitVersion: Int?,
     ) : AuthenticationAction
 
     data class Failed(val reason: String) : AuthenticationAction
@@ -23,13 +27,15 @@ class KarrAuthenticationSession(
     private var awaitingResult = false
     private var unitModel: KarrUnitModel? = null
     private var unitMode: KarrDeviceMode? = null
+    private var armed: QtSecurityState? = null
+    private var unitVersion: Int? = null
 
     suspend fun onPacket(
         unitSerial: String,
         packet: QtPacket,
     ): AuthenticationAction = when (packet.command) {
         QtCommand.REQUEST_AUTH -> begin(packet.payload)
-        QtCommand.READ_MODE -> answer(unitSerial, packet.payload)
+        QtCommand.READ_MODE -> answer(unitSerial, packet)
         QtCommand.AUTH_SUCCESS -> complete()
         QtCommand.AUTH_FAILED -> reject()
         else -> AuthenticationAction.None
@@ -41,6 +47,8 @@ class KarrAuthenticationSession(
         awaitingResult = false
         unitModel = null
         unitMode = null
+        armed = null
+        unitVersion = null
     }
 
     private fun begin(payload: ByteArray): AuthenticationAction {
@@ -57,8 +65,9 @@ class KarrAuthenticationSession(
 
     private suspend fun answer(
         unitSerial: String,
-        payload: ByteArray,
+        packet: QtPacket,
     ): AuthenticationAction {
+        val payload = packet.payload
         val activeChallenge = challenge ?: return AuthenticationAction.None
         if (payload.isEmpty()) {
             reset()
@@ -70,6 +79,9 @@ class KarrAuthenticationSession(
         val mode = KarrDeviceMode.fromStatusByte(payload[0])
         unitMode = mode
         unitModel = payload.getOrNull(1)?.let(KarrUnitModel::fromTypeByte)
+        val decoded = QtResponseDecoder.decode(packet)
+        armed = decoded?.securityState
+        unitVersion = decoded?.unitVersion
         val response = authenticator.answerChallenge(
             unitSerial = unitSerial,
             challenge = activeChallenge,
@@ -97,10 +109,14 @@ class KarrAuthenticationSession(
         val authenticatedUnitMode = unitMode ?: return AuthenticationAction.Failed(
             "The unit operating mode was unavailable after authentication.",
         ).also { reset() }
+        val authenticatedArmed = armed
+        val authenticatedUnitVersion = unitVersion
         reset()
         return AuthenticationAction.Authenticated(
             unitModel = authenticatedUnitModel,
             unitMode = authenticatedUnitMode,
+            armed = authenticatedArmed,
+            unitVersion = authenticatedUnitVersion,
         )
     }
 

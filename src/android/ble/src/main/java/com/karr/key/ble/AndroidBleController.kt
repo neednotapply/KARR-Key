@@ -1137,6 +1137,8 @@ class AndroidBleController(
                     unitModel = action.unitModel,
                     unitMode = action.unitMode,
                     linkDiagnostics = linkDiagnostics,
+                    armed = action.armed,
+                    unitVersion = action.unitVersion,
                 )
             }
             is AuthenticationAction.Failed -> {

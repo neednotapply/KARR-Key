@@ -5,6 +5,7 @@ import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.ProtocolMode
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtPacket
+import com.karr.key.protocol.QtSecurityState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -37,6 +38,48 @@ class BleSessionModeObservationTest {
         assertEquals(KarrDeviceMode.DEALER, updated.unitMode)
         assertEquals(KarrUnitModel.QT6_RED, updated.unitModel)
         assertEquals(diagnostics, updated.linkDiagnostics)
+    }
+
+    @Test
+    fun readModeObservationRefreshesArmedStateAndUnitVersion() {
+        val ready = BleSessionState.Ready(
+            address = "00:11:22:33:44:55",
+            name = "QT000001",
+        )
+        val armedPayload = byteArrayOf(
+            (KarrDeviceMode.USER.code or 0x80).toByte(),
+            KarrUnitModel.DR1_CAN.code.toByte(),
+            0x2A,
+        )
+
+        val armed = ready.withReadModeObservation(
+            packet(QtCommand.READ_MODE, armedPayload),
+        ) as BleSessionState.Ready
+
+        assertEquals(QtSecurityState.ARMED, armed.armed)
+        assertEquals(42, armed.unitVersion)
+
+        val disarmed = armed.withReadModeObservation(
+            packet(
+                QtCommand.READ_MODE,
+                byteArrayOf(
+                    KarrDeviceMode.USER.code.toByte(),
+                    KarrUnitModel.DR1_CAN.code.toByte(),
+                    0x2B,
+                ),
+            ),
+        ) as BleSessionState.Ready
+
+        assertEquals(QtSecurityState.DISARMED, disarmed.armed)
+        assertEquals(43, disarmed.unitVersion)
+
+        // A short response carries neither value, so the last observation is kept.
+        val short = armed.withReadModeObservation(
+            packet(QtCommand.READ_MODE, byteArrayOf(KarrDeviceMode.VALET.code.toByte())),
+        ) as BleSessionState.Ready
+
+        assertEquals(QtSecurityState.ARMED, short.armed)
+        assertEquals(42, short.unitVersion)
     }
 
     @Test

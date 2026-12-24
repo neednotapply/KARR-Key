@@ -156,12 +156,30 @@ fun KarrDesktopApp(
         }
     }
 
-    // Last-known unit status (armed/battery/unit version), accumulated from decoded responses as
-    // operations are run — see [LiveUnitStatus]. Static: no polling, no extra BLE traffic. Reset
-    // whenever the session leaves Ready or the connected address changes, matching Android.
+    // Last-known unit status shown on the dashboard card. Battery is only ever known from an
+    // explicit battery read and accumulates via [LiveUnitStatus.mergedWith]; armed state and unit
+    // version mirror [BleSessionState.Ready], which the controller refreshes from every READ_MODE —
+    // the connect handshake and every later passive heartbeat / reconciliation read. Still no
+    // polling. Reset whenever the session leaves Ready or the connected address changes, matching
+    // Android.
     var liveUnitStatus by remember { mutableStateOf(LiveUnitStatus()) }
     LaunchedEffect(readyState?.address) {
-        liveUnitStatus = LiveUnitStatus()
+        // New connection / disconnect / unit change: drop the previous unit's status, then seed
+        // armed + version from the handshake snapshot (battery is not part of a READ_MODE response).
+        liveUnitStatus = readyState
+            ?.let { LiveUnitStatus(armed = it.armed, unitVersion = it.unitVersion) }
+            ?: LiveUnitStatus()
+    }
+    LaunchedEffect(readyState?.armed, readyState?.unitVersion) {
+        // Track later READ_MODE refreshes on the same connection (heartbeat / reconciliation reads
+        // fold fresh values into Ready). A null — a short mode response — keeps the last known
+        // value rather than blanking the card.
+        readyState?.let { ready ->
+            liveUnitStatus = liveUnitStatus.copy(
+                armed = ready.armed ?: liveUnitStatus.armed,
+                unitVersion = ready.unitVersion ?: liveUnitStatus.unitVersion,
+            )
+        }
     }
 
     // Record what each connection reveals — vulnerability (challenge width) and, once Ready, the
