@@ -30,7 +30,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -44,7 +43,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -1257,44 +1255,42 @@ internal fun DashboardScreen(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                            Button(
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .testTag("home-device-action"),
-                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                onClick = if (session.roles.isEmpty()) {
-                                    onOpenAccessKeys
-                                } else {
-                                    onOpenDevice
-                                },
-                            ) {
-                                if (session.roles.isNotEmpty() && !deviceAuthenticated) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_wifi),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                Text(
-                                    text = if (session.roles.isEmpty()) {
-                                        "Set up access"
-                                    } else if (deviceAuthenticated) {
-                                        "View device"
-                                    } else {
-                                        "Scan"
-                                    },
-                                    modifier = if (
-                                        session.roles.isNotEmpty() && !deviceAuthenticated
-                                    ) {
-                                        Modifier.padding(start = 6.dp)
-                                    } else {
-                                        Modifier
-                                    },
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.labelLarge,
+                        Button(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("home-device-action"),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            onClick = if (session.roles.isEmpty()) {
+                                onOpenAccessKeys
+                            } else {
+                                onOpenDevice
+                            },
+                        ) {
+                            if (session.roles.isNotEmpty() && !deviceAuthenticated) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_wifi),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
+                            Text(
+                                text = if (session.roles.isEmpty()) {
+                                    "Set up access"
+                                } else if (deviceAuthenticated) {
+                                    "View device"
+                                } else {
+                                    "Scan"
+                                },
+                                modifier = if (
+                                    session.roles.isNotEmpty() && !deviceAuthenticated
+                                ) {
+                                    Modifier.padding(start = 6.dp)
+                                } else {
+                                    Modifier
+                                },
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
                         }
                     }
                     val status = bleState.homeStatus(

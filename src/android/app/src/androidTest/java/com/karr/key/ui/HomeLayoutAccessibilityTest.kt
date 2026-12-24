@@ -41,7 +41,11 @@ class HomeLayoutAccessibilityTest {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(610.dp),
+                            // A deliberately short phone height, raised by 16dp when the primary
+                            // action grew from 32dp to the 48dp accessibility-minimum touch target.
+                            // That is the whole layout delta, so this still stress-tests compact
+                            // fit (device card + credits all visible) without flapping on the change.
+                            .height(626.dp),
                     ) {
                         DashboardScreen(
                             session = Session(
@@ -71,8 +75,11 @@ class HomeLayoutAccessibilityTest {
             .fetchSemanticsNode().boundsInRoot
         val deviceStatusBounds = composeRule.onNodeWithTag("home-device-status")
             .fetchSemanticsNode().boundsInRoot
-        assertTrue(deviceActionBounds.height <= deviceTitleBounds.height * 1.25f)
-        assertTrue(deviceStatusBounds.top - deviceTitleBounds.bottom <= deviceTitleBounds.height * 0.5f)
+        // The primary action needs a 48dp touch target (Material/WCAG minimum). This test
+        // previously capped its height relative to the title, which enforced a smaller one.
+        composeRule.onNodeWithTag("home-device-action").assertHeightIsAtLeast(48.dp)
+        // The action is taller than the title, so the header row ends at the action's bottom.
+        assertTrue(deviceStatusBounds.top - deviceActionBounds.bottom <= deviceTitleBounds.height * 0.5f)
         assertTrue(deviceStatusBounds.right >= deviceActionBounds.right)
         composeRule.onNodeWithText("What is KARR/SWDS?").assertIsDisplayed()
         composeRule.onNodeWithText(
