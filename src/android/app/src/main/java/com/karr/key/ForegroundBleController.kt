@@ -6,6 +6,7 @@ import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * Keeps the Android BLE implementation independent of UI/service concerns while
@@ -21,6 +22,7 @@ internal class ForegroundBleController(
     override val devices: StateFlow<List<DiscoveredDevice>> = delegate.devices
     override val scanObservations = delegate.scanObservations
     override val notifications: SharedFlow<ByteArray> = delegate.notifications
+    override val commandMutex: Mutex get() = delegate.commandMutex
 
     override fun startScan(): Result<Unit> {
         delegate.setReconnectAllowed(true)

@@ -4,8 +4,13 @@ import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.PacketParseResult
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtProtocolCodec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -238,6 +243,58 @@ class BleCommandExchangeTest {
             controller.sentPackets.map(ByteArray::command),
         )
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun theControllerLockSerializesConcurrentExchanges() = runTest {
+        // Two exchanges share one controller, so they share its commandMutex. The first cycle holds
+        // the lock across its whole send-and-await, so the second cannot even write until the first
+        // finishes. That one-at-a-time ordering is what stops a broadcast ACK_OK from satisfying the
+        // wrong caller — the race this lock closes. Without the lock both would write in the same
+        // turn and sendCount would reach 2 before the first response is ever delivered.
+        var sendCount = 0
+        val releaseFirst = CompletableDeferred<Unit>()
+        val controller = FakeBleController { _, notifications ->
+            val order = ++sendCount
+            // The first cycle parks here while still holding commandMutex, pinning the lock so the
+            // second cycle's write cannot slip in ahead of the first's response.
+            if (order == 1) releaseFirst.await()
+            notifications.emit(QtProtocolCodec.generateOriginal(QtCommand.ACK_OK))
+            Result.success(Unit)
+        }
+
+        val first = async {
+            BleCommandExchange(controller).sendAndAwait(
+                packet = QtProtocolCodec.generateOriginal(QtCommand.VEHICLE_CONTROL, byteArrayOf(2)),
+                expectedCommand = QtCommand.VEHICLE_CONTROL,
+                timeoutMillis = 1_000,
+            )
+        }
+        val second = async {
+            BleCommandExchange(controller).sendAndAwait(
+                packet = QtProtocolCodec.generateOriginal(QtCommand.READ_MODE),
+                expectedCommand = QtCommand.READ_MODE,
+                timeoutMillis = 1_000,
+            )
+        }
+
+        runCurrent()
+        // Only the first cycle has written; the second is still parked on the lock.
+        assertEquals(1, sendCount)
+        assertEquals(1, controller.sentPackets.size)
+
+        releaseFirst.complete(Unit)
+        advanceUntilIdle()
+
+        // The lock freed, the second cycle ran — strictly after the first, never interleaved.
+        assertEquals(2, sendCount)
+        assertEquals(
+            listOf(QtCommand.VEHICLE_CONTROL, QtCommand.READ_MODE),
+            controller.sentPackets.map(ByteArray::command),
+        )
+        assertTrue(first.await() is BleCommandExchangeResult.Acknowledged)
+        assertTrue(second.await() is BleCommandExchangeResult.Acknowledged)
+    }
 }
 
 private fun ByteArray.command(): QtCommand? =
@@ -264,6 +321,7 @@ private class FakeBleController(
         replay = 0,
         extraBufferCapacity = notificationBufferCapacity,
     )
+    override val commandMutex = Mutex()
     val sentPackets = mutableListOf<ByteArray>()
 
     override fun startScan(): Result<Unit> = Result.success(Unit)

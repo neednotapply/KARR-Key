@@ -12,6 +12,7 @@ import com.karr.key.protocol.QtProtocolCodec
 import com.karr.key.protocol.QtSecurityState
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -98,6 +99,7 @@ private class ReconciliationBleController(
         replay = 0,
         extraBufferCapacity = 32,
     )
+    override val commandMutex = Mutex()
     val sentPackets = mutableListOf<ByteArray>()
 
     override fun startScan(): Result<Unit> = Result.success(Unit)

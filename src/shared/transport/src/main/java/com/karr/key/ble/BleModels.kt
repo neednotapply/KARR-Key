@@ -9,6 +9,7 @@ import com.karr.key.protocol.QtSecurityState
 import java.util.UUID
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 
 data class DiscoveredDevice(
     val address: String,
@@ -145,6 +146,15 @@ interface BleController {
     val devices: StateFlow<List<DiscoveredDevice>>
     val scanObservations: SharedFlow<BleScanObservation>
     val notifications: SharedFlow<ByteArray>
+
+    /**
+     * Serializes [BleCommandExchange] command-response cycles on this controller. A single BLE link
+     * carries one command-response at a time; without this, two concurrent cycles would both collect
+     * [notifications] and a shared ACK_OK/ACK_ERROR frame could satisfy the wrong caller. The
+     * authentication handshake writes through [send]/the transport directly (never an exchange), so
+     * it never contends on this lock.
+     */
+    val commandMutex: Mutex
 
     fun startScan(): Result<Unit>
     fun stopScan()

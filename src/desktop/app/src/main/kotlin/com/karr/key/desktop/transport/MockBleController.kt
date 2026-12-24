@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * A simulated [BleController] for desktop development without a radio or a real
@@ -62,6 +63,7 @@ class MockBleController(
 
     private val _notifications = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16)
     override val notifications: SharedFlow<ByteArray> = _notifications.asSharedFlow()
+    override val commandMutex: Mutex = Mutex()
 
     private var scanJob: Job? = null
     private var connectJob: Job? = null

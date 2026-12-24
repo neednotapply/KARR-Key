@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface BleCommandExchangeResult {
@@ -37,6 +38,19 @@ class BleCommandExchange(
         acceptGenericAck: Boolean = true,
         timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
         onGattAccepted: suspend () -> Unit = {},
+    ): BleCommandExchangeResult =
+        // One command-response cycle at a time per controller: a single BLE link carries one at a
+        // time, so concurrent collectors could otherwise cross a shared ACK_OK/ACK_ERROR frame.
+        controller.commandMutex.withLock {
+            sendAndAwaitExclusive(packet, expectedCommand, acceptGenericAck, timeoutMillis, onGattAccepted)
+        }
+
+    private suspend fun sendAndAwaitExclusive(
+        packet: ByteArray,
+        expectedCommand: QtCommand,
+        acceptGenericAck: Boolean,
+        timeoutMillis: Long,
+        onGattAccepted: suspend () -> Unit,
     ): BleCommandExchangeResult = coroutineScope {
         require(timeoutMillis > 0) { "Response timeout must be positive." }
         val acceptedCodes = buildSet {

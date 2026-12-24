@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * A [BleController] used when no real desktop Bluetooth transport is available —
@@ -25,6 +26,7 @@ class UnavailableBleController : BleController {
         MutableSharedFlow<BleScanObservation>().asSharedFlow()
     override val notifications: SharedFlow<ByteArray> =
         MutableSharedFlow<ByteArray>().asSharedFlow()
+    override val commandMutex: Mutex = Mutex()
 
     override fun startScan(): Result<Unit> = failure()
     override fun stopScan() {}

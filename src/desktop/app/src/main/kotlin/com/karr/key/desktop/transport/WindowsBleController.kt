@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -73,6 +74,7 @@ class WindowsBleController(
 
     private val _state = MutableStateFlow<BleSessionState>(BleSessionState.Idle)
     override val state: StateFlow<BleSessionState> = _state.asStateFlow()
+    override val commandMutex: Mutex = Mutex()
 
     private val _devices = MutableStateFlow<List<DiscoveredDevice>>(emptyList())
     override val devices: StateFlow<List<DiscoveredDevice>> = _devices.asStateFlow()

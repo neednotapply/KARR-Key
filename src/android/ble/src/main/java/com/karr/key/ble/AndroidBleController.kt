@@ -110,6 +110,7 @@ class AndroidBleController(
     private var patchedCandidateName: String? = null
 
     override val state: StateFlow<BleSessionState> = _state.asStateFlow()
+    override val commandMutex: Mutex = Mutex()
     override val devices: StateFlow<List<DiscoveredDevice>> = _devices.asStateFlow()
     override val scanObservations: SharedFlow<BleScanObservation> =
         _scanObservations.asSharedFlow()

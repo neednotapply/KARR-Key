@@ -26,6 +26,7 @@ import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -202,6 +203,7 @@ private object NoOpBleController : BleController {
     override val devices = MutableStateFlow<List<DiscoveredDevice>>(emptyList())
     override val scanObservations = MutableSharedFlow<BleScanObservation>()
     override val notifications = MutableSharedFlow<ByteArray>()
+    override val commandMutex = Mutex()
 
     override fun startScan(): Result<Unit> = Result.success(Unit)
 
