@@ -926,41 +926,38 @@ internal fun UnitStatusCard(
 ) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "Unit status (last known)",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+            val statusRows = listOf(
+                "Armed" to (liveUnitStatus.armed?.displayName ?: "Not yet read"),
+                "Mode" to (unitMode?.displayName ?: "Not yet read"),
+                "Battery" to (liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read"),
+                "Ignition" to (liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read"),
+                "Doors" to formatOpenDoors(liveUnitStatus.openDoors),
+                "Hood" to (liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read"),
+                "Trunk" to (liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read"),
+                "Unit version" to (liveUnitStatus.unitVersion?.toString() ?: "Not yet read"),
+                "Last unit event" to (mostRecentVehicleEvent?.record?.description ?: "No unit events yet"),
             )
-            UnitStatusRow("Armed", liveUnitStatus.armed?.displayName ?: "Not yet read")
-            UnitStatusRow("Mode", unitMode?.displayName ?: "Not yet read")
-            UnitStatusRow(
-                "Battery",
-                liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read",
-            )
-            UnitStatusRow(
-                "Ignition",
-                liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read",
-            )
-            UnitStatusRow(
-                "Doors",
-                formatOpenDoors(liveUnitStatus.openDoors),
-            )
-            UnitStatusRow(
-                "Hood",
-                liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
-            )
-            UnitStatusRow(
-                "Trunk",
-                liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
-            )
-            UnitStatusRow(
-                "Unit version",
-                liveUnitStatus.unitVersion?.toString() ?: "Not yet read",
-            )
-            UnitStatusRow(
-                "Last unit event",
-                mostRecentVehicleEvent?.record?.description ?: "No unit events yet",
-            )
+            val report = buildString {
+                appendLine("Unit status (last known)")
+                statusRows.forEach { (label, value) -> appendLine("$label: $value") }
+            }.trim()
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Unit status (last known)",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                CopyButton(
+                    text = report,
+                    label = "Copy",
+                    contentDescription = "Copy unit status to clipboard",
+                )
+            }
+            statusRows.forEach { (label, value) -> UnitStatusRow(label, value) }
         }
     }
 }

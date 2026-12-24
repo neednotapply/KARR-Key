@@ -1586,56 +1586,64 @@ private fun UnitStatusCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = "Unit status (last known)",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+            val statusRows = listOf(
+                Triple("Armed", liveUnitStatus.armed?.displayName ?: "Not yet read", "home-unit-status-armed"),
+                Triple("Mode", unitMode?.displayName ?: "Not yet read", "home-unit-status-mode"),
+                Triple(
+                    "Battery",
+                    liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read",
+                    "home-unit-status-battery",
+                ),
+                Triple(
+                    "Ignition",
+                    liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read",
+                    "home-unit-status-ignition",
+                ),
+                Triple("Doors", formatOpenDoors(liveUnitStatus.openDoors), "home-unit-status-doors"),
+                Triple(
+                    "Hood",
+                    liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
+                    "home-unit-status-hood",
+                ),
+                Triple(
+                    "Trunk",
+                    liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
+                    "home-unit-status-trunk",
+                ),
+                Triple(
+                    "Unit version",
+                    liveUnitStatus.unitVersion?.toString() ?: "Not yet read",
+                    "home-unit-status-unit-version",
+                ),
+                Triple(
+                    "Last unit event",
+                    mostRecentVehicleEvent?.record?.description ?: "No unit events yet",
+                    "home-unit-status-last-event",
+                ),
             )
-            UnitStatusRow(
-                label = "Armed",
-                value = liveUnitStatus.armed?.displayName ?: "Not yet read",
-                testTag = "home-unit-status-armed",
-            )
-            UnitStatusRow(
-                label = "Mode",
-                value = unitMode?.displayName ?: "Not yet read",
-                testTag = "home-unit-status-mode",
-            )
-            UnitStatusRow(
-                label = "Battery",
-                value = liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read",
-                testTag = "home-unit-status-battery",
-            )
-            UnitStatusRow(
-                label = "Ignition",
-                value = liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read",
-                testTag = "home-unit-status-ignition",
-            )
-            UnitStatusRow(
-                label = "Doors",
-                value = formatOpenDoors(liveUnitStatus.openDoors),
-                testTag = "home-unit-status-doors",
-            )
-            UnitStatusRow(
-                label = "Hood",
-                value = liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
-                testTag = "home-unit-status-hood",
-            )
-            UnitStatusRow(
-                label = "Trunk",
-                value = liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
-                testTag = "home-unit-status-trunk",
-            )
-            UnitStatusRow(
-                label = "Unit version",
-                value = liveUnitStatus.unitVersion?.toString() ?: "Not yet read",
-                testTag = "home-unit-status-unit-version",
-            )
-            UnitStatusRow(
-                label = "Last unit event",
-                value = mostRecentVehicleEvent?.record?.description ?: "No unit events yet",
-                testTag = "home-unit-status-last-event",
-            )
+            val report = buildString {
+                appendLine("Unit status (last known)")
+                statusRows.forEach { (label, value, _) -> appendLine("$label: $value") }
+            }.trim()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Unit status (last known)",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                CopyButton(
+                    text = report,
+                    label = "Copy",
+                    contentDescription = "Copy unit status to clipboard",
+                )
+            }
+            statusRows.forEach { (label, value, testTag) ->
+                UnitStatusRow(label = label, value = value, testTag = testTag)
+            }
         }
     }
 }
