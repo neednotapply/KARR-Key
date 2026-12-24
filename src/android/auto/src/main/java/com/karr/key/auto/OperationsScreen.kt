@@ -18,8 +18,8 @@ import kotlinx.coroutines.launch
  * The whole car-visible catalog — every Customer read and command, everyday actions first.
  * Each row is just the operation label: no per-row description (it was distracting on the head
  * unit) and no category drill-down.
- * Tapping a read runs it and reports success/failure in a toast — the decoded detail is logged to
- * the phone's read history rather than opening a sub-screen in the car. Tapping a command routes
+ * Tapping a read runs it — its row shows "Reading..." and further taps are ignored until the unit
+ * answers — then shows the decoded detail on [CarReadResultScreen]. Tapping a command routes
  * through [ConfirmActionScreen] first; there is still no one-tap path to anything that actuates the
  * vehicle.
  *
@@ -35,11 +35,10 @@ internal class OperationsScreen(
     /** The group this screen shows, or null for the whole catalog. */
     private val group: List<RecoveredDeviceOperation>? = null,
 ) : Screen(carContext) {
-    /** Reads still awaiting the unit; see [followConnection]. */
-    private var readsInFlight = 0
+    private val reads = ReadGuard()
 
     init {
-        followConnection(gate) { readsInFlight > 0 }
+        followConnection(gate) { reads.reading != null }
     }
 
     override fun onGetTemplate(): Template {
@@ -87,6 +86,7 @@ internal class OperationsScreen(
             .addText(operations.drop(1).joinToString { it.label }.ifEmpty { "1 operation" })
             .setBrowsable(true)
             .setOnClickListener {
+                if (reads.reading != null) return@setOnClickListener
                 screenManager.push(
                     OperationsScreen(
                         carContext = carContext,
@@ -109,8 +109,10 @@ internal class OperationsScreen(
             unitMode = connection.unitMode,
         )
         val builder = Row.Builder().setTitle(operation.label)
-        if (blockingReason != null) {
-            // The one case a row keeps secondary text: why it's greyed out. Not a description.
+        if (operation == reads.reading) {
+            builder.addText("Reading...")
+        } else if (blockingReason != null) {
+            // Why it's greyed out. Not a description.
             builder.addText(blockingReason)
         } else {
             builder.setOnClickListener { onOperationTapped(operation) }
@@ -119,6 +121,8 @@ internal class OperationsScreen(
     }
 
     private fun onOperationTapped(operation: RecoveredDeviceOperation) {
+        // A result screen is about to be pushed; nothing else may be opened or started meanwhile.
+        if (reads.reading != null) return
         if (CarOperationPolicy.requiresConfirmation(operation)) {
             screenManager.push(
                 ConfirmActionScreen(
@@ -131,9 +135,10 @@ internal class OperationsScreen(
             )
             return
         }
+        if (!reads.tryStart(operation)) return
+        invalidate()
         lifecycleScope.launch {
             val connection = gate.current()
-            readsInFlight++
             val outcome = try {
                 executor.execute(
                     operation = operation,
@@ -143,13 +148,33 @@ internal class OperationsScreen(
                     unitMode = connection.unitMode,
                 )
             } finally {
-                readsInFlight--
+                reads.finish()
             }
+            // So the row is back to normal when the result screen is dismissed.
+            invalidate()
             // Show the decoded detail on its own screen (also saved to phone read history), rather
             // than a transient toast that hid everything the read returned.
             screenManager.push(
                 CarReadResultScreen(carContext, outcome.readResult(operation.label)),
             )
         }
+    }
+}
+
+/** Holds the one read a screen may have running, so a double tap can't start a second. */
+internal class ReadGuard {
+    /** The read awaiting the unit, or null. Main-thread only. */
+    var reading: RecoveredDeviceOperation? = null
+        private set
+
+    /** Claims the guard for [operation]; false, changing nothing, while another read holds it. */
+    fun tryStart(operation: RecoveredDeviceOperation): Boolean {
+        if (reading != null) return false
+        reading = operation
+        return true
+    }
+
+    fun finish() {
+        reading = null
     }
 }

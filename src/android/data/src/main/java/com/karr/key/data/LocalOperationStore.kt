@@ -150,6 +150,24 @@ class LocalOperationStore(
         check(changed == 1) { "Local operation was not found." }
     }
 
+    /**
+     * Fails [id] permanently only if it is still IN_FLIGHT, so an interrupted command can't
+     * overwrite a result that was already stored. Updating no row is normal.
+     */
+    fun failIfInFlight(id: String, lastError: String) {
+        val values = ContentValues().apply {
+            put("state", LocalOperationState.FAILED_PERMANENT.name)
+            put("updated_utc", Instant.now().toString())
+            put("encrypted_last_error", cipher.encrypt(lastError))
+        }
+        writableDatabase.update(
+            "operations",
+            values,
+            "id = ? AND state = ?",
+            arrayOf(id, LocalOperationState.IN_FLIGHT.name),
+        )
+    }
+
     private fun LocalOperation.toValues() = ContentValues().apply {
         put("id", id)
         put("role", role.name)

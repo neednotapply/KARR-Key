@@ -24,7 +24,12 @@ import com.karr.key.protocol.RecoveredDeviceAction
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredPreflightDecision
 import com.karr.key.protocol.evaluate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal sealed interface CarOperationOutcome {
@@ -79,22 +84,49 @@ internal fun CarOperationOutcome.readResult(operationLabel: String): CarReadResu
  * mode-blocked operation here just reports the block reason instead of auto-resolving it.
  *
  * The one follow-up it does make is a single read-only READ_MODE after an arm/disarm command, so
- * the connected screen's armed line isn't left stale. It neither retries nor changes the outcome.
+ * the connected screen's armed line isn't left stale. It neither retries nor changes the outcome,
+ * and the outcome doesn't wait for it.
  */
 internal class CarCommandExecutor(
     private val controller: BleController,
     private val operationStore: LocalOperationStore,
     private val deviceReadStore: LocalDeviceReadStore,
+    /** Lives as long as the car session: for work that must outlast the screen that started it. */
+    val sessionScope: CoroutineScope,
 ) {
     private val exchange = BleCommandExchange(controller)
     private val modeChangeExchange = BleModeChangeExchange(controller)
+
+    /**
+     * True while a mutating command runs, from whichever screen started it. Not the controller's
+     * command lock, which reads, preflights and refreshes also hold.
+     */
+    val mutatingInFlight = MutableStateFlow(false)
 
     fun close() {
         operationStore.close()
         deviceReadStore.close()
     }
 
+    /** A mutating operation is refused, and not logged, while another one is still running. */
     suspend fun execute(
+        operation: RecoveredDeviceOperation,
+        session: Session,
+        deviceAuthenticated: Boolean,
+        unitModel: KarrUnitModel?,
+        unitMode: KarrDeviceMode?,
+    ): CarOperationOutcome {
+        val run: suspend () -> CarOperationOutcome = {
+            executeUnguarded(operation, session, deviceAuthenticated, unitModel, unitMode)
+        }
+        if (!CarOperationPolicy.requiresConfirmation(operation)) return run()
+        return mutatingInFlight.exclusively(
+            busy = CarOperationOutcome.Blocked(COMMAND_IN_PROGRESS),
+            command = run,
+        )
+    }
+
+    private suspend fun executeUnguarded(
         operation: RecoveredDeviceOperation,
         session: Session,
         deviceAuthenticated: Boolean,
@@ -127,7 +159,8 @@ internal class CarCommandExecutor(
             is BleSessionState.Ready -> state.name ?: state.address
             else -> "no-ready-device"
         }
-        val storedOperation = withContext(Dispatchers.IO) {
+        // NonCancellable so a stored operation's id can't be lost to a cancellation.
+        val storedOperation = withContext(Dispatchers.IO + NonCancellable) {
             runCatching {
                 operationStore.enqueue(
                     role = binding.feature.requiredRole,
@@ -144,13 +177,28 @@ internal class CarCommandExecutor(
             }.getOrNull()
         }
 
-        executableAction.targetMode?.let { targetMode ->
-            return executeModeChange(executableAction, targetMode, storedOperation?.id)
+        try {
+            executableAction.targetMode?.let { targetMode ->
+                return executeModeChange(executableAction, targetMode, storedOperation?.id)
+            }
+            // Whatever the outcome: a command that timed out may still have reached the unit.
+            val refresh: (suspend () -> Unit)? =
+                if (changesSecurityState(executableAction)) ::refreshSecurityState else null
+            return sessionScope.returningBeforeFollowUp(refresh) {
+                executeStandardCommand(executableAction, unitModel, storedOperation?.id)
+            }
+        } catch (cancelled: CancellationException) {
+            // The command may or may not have reached the unit; never leave it IN_FLIGHT.
+            // Conditional: the cancellation can surface just after a final state was written.
+            storedOperation?.id?.let { id ->
+                withContext(Dispatchers.IO + NonCancellable) {
+                    runCatching {
+                        operationStore.failIfInFlight(id, "Interrupted before the result was known.")
+                    }
+                }
+            }
+            throw cancelled
         }
-        val outcome = executeStandardCommand(executableAction, unitModel, storedOperation?.id)
-        // Whatever the outcome: a command that timed out may still have reached the unit.
-        if (changesSecurityState(executableAction)) refreshSecurityState()
-        return outcome
     }
 
     /**
@@ -394,8 +442,36 @@ internal class CarCommandExecutor(
     }
 }
 
+/**
+ * Returns [command]'s result as soon as it has one; [followUp], if any, then runs on this scope
+ * without holding that result up.
+ */
+internal suspend fun <T> CoroutineScope.returningBeforeFollowUp(
+    followUp: (suspend () -> Unit)?,
+    command: suspend () -> T,
+): T {
+    val result = command()
+    if (followUp != null) launch { followUp() }
+    return result
+}
+
+/** Runs [command] holding this flag, or returns [busy] without running it if the flag is taken. */
+internal suspend fun <T> MutableStateFlow<Boolean>.exclusively(
+    busy: T,
+    command: suspend () -> T,
+): T {
+    if (!compareAndSet(expect = false, update = true)) return busy
+    return try {
+        command()
+    } finally {
+        value = false
+    }
+}
+
 /** Whether [action] arms or disarms the unit (the lock and unlock commands). */
 internal fun changesSecurityState(action: RecoveredDeviceAction): Boolean =
     action.expectedSecurityState != null
+
+internal const val COMMAND_IN_PROGRESS = "A command is already in progress."
 
 private const val SECURITY_REFRESH_TIMEOUT_MILLIS = 3_000L
