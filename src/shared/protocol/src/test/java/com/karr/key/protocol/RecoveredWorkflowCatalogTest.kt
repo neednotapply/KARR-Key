@@ -127,13 +127,31 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
+    fun snowModeOffersADealerSetOutsideAutoConnect() {
+        val snow = RecoveredWorkflowCatalog.operations
+            .filter { operation -> operation.command == QtCommand.SNOW_MODE }
+
+        // Only the recovered SET is exposed; the current window is reported in the unit's
+        // advertisement, whose layout is not reproduced, so no standalone query read is offered.
+        assertEquals(1, snow.size)
+        val set = snow.single()
+        assertTrue(set.payload.isNotEmpty())
+        assertTrue(set.mutating)
+        assertEquals(UserRole.DEALER, set.lowestRole)
+        assertTrue(
+            RecoveredWorkflowCatalog.autoConnectOperations
+                .none { operation -> operation.command == QtCommand.SNOW_MODE },
+        )
+    }
+
+    @Test
     fun canonicalOperationsDeduplicateIdenticalPacketsAndRetainBindings() {
         val operations = RecoveredWorkflowCatalog.operations
         val operationPackets = operations.map { operation ->
             operation.command to operation.payload
         }
 
-        assertEquals(50, operations.size)
+        assertEquals(51, operations.size)
         assertEquals(operationPackets.size, operationPackets.distinct().size)
 
         val readState = operations.single { operation ->

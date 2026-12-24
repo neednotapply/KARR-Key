@@ -566,6 +566,19 @@ object RecoveredWorkflowCatalog {
                 experimental = true,
             ),
         ),
+        "dealer.snow_window" to listOf(
+            mutate(
+                id = "set-snow-window",
+                label = "Set snow-mode window",
+                description =
+                    "Sets a temporary reduced-sensitivity window (duration in hours).",
+                command = QtCommand.SNOW_MODE,
+                // The recovered minimum duration; the operation screen replaces it at send time
+                // with the hours the user enters.
+                payload = listOf(SnowMode.MIN_HOURS),
+                source = DEALER_SOURCE,
+            ),
+        ),
         "installer.mode_switches" to listOf(
             modeSwitch(
                 id = "switch-installer-mode",
@@ -721,6 +734,8 @@ object RecoveredWorkflowCatalog {
             // physical context across a fleet is meaningless, so it stays a per-unit operation
             // like the other interactive / per-unit cases excluded above.
             .filterNot { operation -> operation.command == QtCommand.LEARN_DOORS }
+            // Snow mode: the set needs a user-entered duration, so it is not a blanket fleet action.
+            .filterNot { operation -> operation.command == QtCommand.SNOW_MODE }
             .sortedWith(compareBy({ operation -> operation.category != "Reads" }, { it.label }))
     }
 
@@ -744,6 +759,12 @@ object RecoveredWorkflowCatalog {
                 "CHANGE_MODE once, then requires a fresh READ_MODE to confirm the unit's actual " +
                 "mode. Bootload uses a separate protocol path, and no ordinary Unconfigured " +
                 "transition was recovered, so neither is exposed here."
+        "dealer.snow_window" ->
+            "This sets the recovered snow-mode window (a temporary reduced-sensitivity duration) " +
+                "with a no-hex hours field. The recovered dealer app reads the current window back " +
+                "from the unit's live status / BLE advertisement, not from a reply to this command; " +
+                "that advertisement field is not yet reproduced here, so the app can set the window " +
+                "but cannot display the current one. Reading it back is a tracked research item."
         else -> null
     }
 

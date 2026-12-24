@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -18,6 +19,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +40,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleCommandExchange
 import com.karr.key.ble.BleCommandExchangeResult
@@ -70,6 +73,7 @@ import com.karr.key.protocol.QtErrorCode
 import com.karr.key.protocol.QtPacket
 import com.karr.key.protocol.QtProtocolCodec
 import com.karr.key.protocol.QtResponseDecoder
+import com.karr.key.protocol.SnowMode
 import com.karr.key.protocol.ViolationInhibit
 import com.karr.key.protocol.compatibilityWith
 import com.karr.key.protocol.dangerScore
@@ -109,10 +113,19 @@ fun DeviceOperationScreen(
         mutableIntStateOf(action.payload.firstOrNull() ?: 0)
     }
     var settingMenuExpanded by remember(operation.id) { mutableStateOf(false) }
-    val selectedAction = if (action.command == QtCommand.READ_SPECIFIC_SETTING) {
-        action.copy(payload = listOf(selectedSetting))
-    } else {
-        action
+    // Only the snow-mode SET carries a payload; its query is sent as-is.
+    val takesSnowHours = action.command == QtCommand.SNOW_MODE && action.payload.isNotEmpty()
+    var snowHoursText by remember(operation.id) {
+        mutableStateOf(SnowMode.hoursFromPayload(action.payload)?.toString().orEmpty())
+    }
+    val snowPayload = snowHoursText.toIntOrNull()?.let(SnowMode::payloadForHours).orEmpty()
+    // An empty SET payload would go out as the query, so it must never be sendable.
+    val inputValid = !takesSnowHours || snowPayload.isNotEmpty()
+    val selectedAction = when {
+        action.command == QtCommand.READ_SPECIFIC_SETTING ->
+            action.copy(payload = listOf(selectedSetting))
+        takesSnowHours -> action.copy(payload = snowPayload)
+        else -> action
     }
     val decision = RolePolicy().authorize(session, feature, deviceAuthenticated)
     val modeSwitchOffer = modeSwitchOffer(
@@ -697,6 +710,7 @@ fun DeviceOperationScreen(
     val canSendMutation = decision == AuthorizationDecision.Allowed &&
         deviceAuthenticated &&
         modeReady &&
+        inputValid &&
         recoveryStatus?.available != false &&
         !sending
     // A pending confirmation never carries over to another operation or connected unit.
@@ -786,6 +800,22 @@ fun DeviceOperationScreen(
                                 }
                             }
                         }
+                    }
+                    if (takesSnowHours) {
+                        OutlinedTextField(
+                            value = snowHoursText,
+                            onValueChange = { text ->
+                                snowHoursText = text.filter(Char::isDigit).take(3)
+                            },
+                            label = { Text("Duration (hours, 1–255)") },
+                            isError = !inputValid,
+                            enabled = !sending,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("snow-mode-hours"),
+                        )
                     }
                     if (action.mutating) {
                         Button(
@@ -1190,7 +1220,7 @@ fun DeviceOperationScreen(
                         style = MaterialTheme.typography.labelLarge,
                     )
                     CodeSurface(
-                        "${operation.command.name} [${action.packet().toHex()}]",
+                        "${operation.command.name} [${selectedAction.packet().toHex()}]",
                     )
                     lastResponse?.let { response ->
                         Text(

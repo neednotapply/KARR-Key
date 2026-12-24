@@ -151,6 +151,14 @@ object FeatureCatalog {
             UserRole.DEALER,
             Capability.DEVICE_DIAGNOSTICS,
         ),
+        feature(
+            "dealer.snow_window",
+            "Snow mode",
+            "Set or query a temporary reduced-sensitivity window on the connected unit.",
+            "Unit service",
+            UserRole.DEALER,
+            Capability.DEVICE_SETTINGS,
+        ),
     )
 
     val installer = listOf(

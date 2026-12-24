@@ -24,7 +24,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,7 +73,6 @@ import com.karr.key.protocol.QtProtocolCodec
 import com.karr.key.protocol.QtResponseDecoder
 import com.karr.key.protocol.RecoveredDeviceAction
 import com.karr.key.protocol.RecoveredWorkflowCatalog
-import com.karr.key.protocol.SnowMode
 import com.karr.key.protocol.ViolationInhibit
 import com.karr.key.protocol.ViolationInhibitInput
 import com.karr.key.protocol.dangerScore
@@ -761,56 +759,7 @@ private fun CommandRow(
                 }
             }
 
-            if (command == QtCommand.SNOW_MODE) {
-                Text(
-                    text = "Snow mode",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val hoursText = remember(payload) {
-                    val bytes = (parseHexPayload(payload) as? HexPayload.Bytes)?.value
-                    bytes?.let { SnowMode.hoursFromPayload(it.map { b -> b.toInt() and 0xff }) }
-                        ?.toString() ?: ""
-                }
-                OutlinedTextField(
-                    value = hoursText,
-                    onValueChange = { text ->
-                        val hours = text.filter(Char::isDigit).take(3).toIntOrNull()
-                        onPayloadChange(
-                            when {
-                                hours == null || hours < SnowMode.MIN_HOURS -> ""
-                                else -> SnowMode.payloadForHours(hours.coerceAtMost(SnowMode.MAX_HOURS))
-                                    .toPayloadHex()
-                            },
-                        )
-                    },
-                    label = { Text("Duration (hours, 1–255)") },
-                    enabled = enabled && !sending,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("snow-mode-hours"),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SuggestionChip(
-                        onClick = { onPayloadChange("") },
-                        enabled = enabled && !sending,
-                        label = { Text("Query current (send empty)") },
-                        modifier = Modifier.testTag("snow-mode-query"),
-                    )
-                }
-                Text(
-                    text = "Set a temporary snow-mode window by hours (a one-byte duration), or " +
-                        "query the current setting with an empty payload. Recovered from the dealer " +
-                        "app's UpdateSnowMode/GetSnowMode (command 71).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
             val hasNoHexControl = command == QtCommand.WRITE_VIOLATION_INHIBIT ||
-                command == QtCommand.SNOW_MODE ||
                 knownPayloads.isNotEmpty() ||
                 researchedPayloads.isNotEmpty()
             val showRawPayload = rememberSaveable { mutableStateOf(false) }

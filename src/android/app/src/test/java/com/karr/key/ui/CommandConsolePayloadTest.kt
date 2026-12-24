@@ -62,9 +62,9 @@ class CommandConsolePayloadTest {
             QtCommand.DISCONNECT_BT,
             QtCommand.PROVIDE_AUTH,
         ).forEach { command -> assertTrue("$command should be suppressed", command !in commands) }
-        // SNOW_MODE deliberately stays in the console for now.
-        assertTrue(QtCommand.SNOW_MODE in commands)
-        assertEquals(31, commands.size)
+        // SNOW_MODE is a curated operation now, so the console no longer lists it.
+        assertTrue(QtCommand.SNOW_MODE !in commands)
+        assertEquals(30, commands.size)
     }
 
     @Test
