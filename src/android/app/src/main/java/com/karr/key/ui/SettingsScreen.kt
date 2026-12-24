@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -64,6 +67,7 @@ import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtProtocolCodec
 import com.karr.key.protocol.ResearchKeyEncoding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -506,14 +510,37 @@ private fun ActivitySection(
     var loaded by remember(operationStore) {
         mutableStateOf<Pair<List<LocalOperation>, Instant>?>(null)
     }
-    LaunchedEffect(operationStore) {
+    val scope = rememberCoroutineScope()
+    var reload by remember { mutableIntStateOf(0) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    LaunchedEffect(operationStore, reload) {
         loaded = withContext(Dispatchers.IO) { operationStore.recent(limit = 200) } to Instant.now()
     }
     ActivityHistory(
         operations = loaded?.first.orEmpty(),
         now = loaded?.second,
         modifier = modifier,
+        onClear = { showClearConfirm = true },
     )
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear operation history?") },
+            text = { Text("This permanently removes every operation recorded on this device. It can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    scope.launch {
+                        withContext(Dispatchers.IO + NonCancellable) { operationStore.clear() }
+                        reload++
+                    }
+                }) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -521,6 +548,7 @@ private fun ActivityHistory(
     operations: List<LocalOperation>,
     now: Instant?,
     modifier: Modifier = Modifier,
+    onClear: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -544,6 +572,17 @@ private fun ActivityHistory(
                         modifier = Modifier.testTag("operation-history-copy"),
                         contentDescription = "Copy operation history",
                     )
+                    TextButton(
+                        onClick = onClear,
+                        modifier = Modifier.testTag("operation-history-clear"),
+                    ) {
+                        Text(
+                            "Clear",
+                            modifier = Modifier.clearAndSetSemantics {
+                                contentDescription = "Clear operation history"
+                            },
+                        )
+                    }
                 }
             }
         }

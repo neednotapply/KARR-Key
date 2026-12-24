@@ -53,6 +53,21 @@ class PersistenceRoundTripTest {
     }
 
     @Test
+    fun operationJournalClearRemovesEverything() {
+        val file = tmp.resolve("ops-clear.json")
+        val store = DesktopOperationStore(cipher, file)
+        val done = store.enqueue(UserRole.CUSTOMER, "READ_STATE", "unit", "AA 00")
+        store.updateState(done.id, LocalOperationState.SUCCEEDED, attempts = 1)
+        store.enqueue(UserRole.CUSTOMER, "READ_MODE", "unit", "AA 01")
+
+        store.clear()
+
+        assertTrue(store.recent().isEmpty())
+        assertTrue(store.pending().isEmpty())
+        assertTrue(DesktopOperationStore(cipher, file).recent().isEmpty())
+    }
+
+    @Test
     fun mapHistoryRoundTripAndDedup() {
         val store = DesktopMapHistoryStore(cipher, tmp.resolve("map.json"))
         val now = Instant.now()

@@ -88,6 +88,10 @@ class LocalOperationStore(
         ).newestFirst()
     }
 
+    fun clear() {
+        writableDatabase.delete("operations", null, null)
+    }
+
     private fun query(
         selection: String?,
         selectionArgs: Array<String>?,

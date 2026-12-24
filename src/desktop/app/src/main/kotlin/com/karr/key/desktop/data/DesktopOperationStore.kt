@@ -73,6 +73,12 @@ class DesktopOperationStore(
         }
     }
 
+    fun clear() {
+        synchronized(lock) {
+            writeAll(emptyList())
+        }
+    }
+
     private fun readAll(): List<LocalOperation> {
         val text = store.load() ?: return emptyList()
         val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
