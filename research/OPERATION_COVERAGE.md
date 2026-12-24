@@ -736,3 +736,28 @@ held the caller, not re-verified line-by-line.
 apps as small increments (guided-operation catalog + console filter + protocol-layer profile); the
 SNOW_MODE duration editor and the final A/B disposition of the raw console follow. No recovered
 payload is fabricated or guessed at any step.
+
+### Shrink landed (2026-12-23)
+
+Both code increments are committed on `agent/refine-apps` (all five test suites green; not pushed):
+- **Step 1 (10beaf1):** REMOTE_TEST_MODE promoted to two Dealer guided start/stop operations;
+  VEHICLE_EVENT, REQUEST_AUTH and PIC2_READY moved to the PROTOCOL layer (they had been rendered as
+  hand-sendable console rows — a defect); WRITE_ALL_SETTINGS, WRITE_VIOLATION_INHIBIT, ALARM_TRIGGER,
+  DISCONNECT_BT and PROVIDE_AUTH suppressed from the console (each covered by a first-class surface
+  elsewhere). Console 40 → 31.
+- **Step 2 (4c0cbb5):** SNOW_MODE's recovered SET promoted to a guided Dealer duration-operation
+  (`dealer.snow_window`, a no-hex hours field mirroring the READ_SPECIFIC_SETTING parameterized
+  pattern). Console 31 → 30.
+
+One honest refinement to the earlier "promotable" call for SNOW_MODE: its *query* (GetSnowMode) is
+**not** shipped. The recovered dealer app reads the current window from the unit's BLE advertisement,
+not from a reply to command 71, and no advertisement snow-state layout is recovered here — so a
+standalone query could only ever time out. Reproducing that read faithfully needs the recovered
+advertisement layout (a tracked research gap); the boundary is disclosed in-app via
+`limitationFor("dealer.snow_window")`.
+
+The console now lists exactly the 30 irreducible opcodes (11 callerless-with-no-recovered-payload +
+19 out-of-scope-by-safety). Nothing promotable remains. The only open item is the console-fate
+decision — Option A (delete the console entirely) vs Option B (keep one hidden, installer-gated
+bench for the parked opcodes) — which is the maintainer's call. The 30 stay documented in the
+QtCommand enum and QtCommandProfile regardless of that choice.
