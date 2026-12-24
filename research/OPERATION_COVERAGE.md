@@ -21,7 +21,7 @@ notes.
 | `shared/protocol/.../QtCommand.kt` | The recovered command space: `0..78`, `253`, `254`, `255`. |
 | `shared/protocol/.../QtCommandProfile.kt` | A-priori risk/layer classification of **every** command (exhaustive `when`, no `else`). |
 | `shared/protocol/.../RecoveredWorkflowCatalog.kt` | The curated, caller-backed operations the apps actually surface. Invariant: every visible operation sends one distinct recovered packet. |
-| `shared/protocol/.../QtResponseDecoder.kt` | The recovered response decoders (9 commands decoded to human-readable fields). |
+| `shared/protocol/.../QtResponseDecoder.kt` | The recovered response decoders (14 commands decoded to human-readable fields). |
 | `karr_*/KNOWN_DATA.md` | Per-app recovered feature lists (Customer v2.15, Dealer v3.131, Installer v1.39). |
 
 ## What is exposed today
@@ -448,3 +448,42 @@ that answered the read (bound like `readUnitAddress`) and used only while that a
 one unit's mask can never seed a write to another. We did **not** copy QTAP's `Settings.cs:763`
 force-tilt-on-load quirk. Reviewed adversarially on two lenses (write-path/provenance and Compose
 state/cross-unit safety) before landing.
+
+## Update 2026-12-23 — live status seeded from the handshake; decoder count now 14; "where I parked" provenance
+
+**Live unit status seeded from the handshake and kept current (commit `ba8755c`).** The dashboard
+status card no longer waits for the first user-run read: armed state and unit version are taken from
+the connect handshake's `READ_MODE` and shown immediately, then kept in step with every later
+`READ_MODE` (the passive heartbeats and the post-command mode re-read the controller already folds
+into connection state). The armed decode is re-confirmed first-hand against the customer app —
+`StartPage.cs:358` computes `Armed = ((Data[0] & 8) >> 3) | ((Data[0] & 0x80) >> 7)` (bit 3 OR
+bit 7), the same mask the shared decoder uses; version is `Data[2]` and type/hardware `Data[1]`
+(`UnitTypeQT.Update(Data[1], Data[2])`). No new protocol surface — the handshake already carried
+these bytes; the change only stops discarding them. An independent review caught that seeding once
+would let the card show a stale armed state after a later heartbeat refreshed the connection, so the
+card tracks the live value, not a connect-time snapshot.
+
+**Decoder count is now 14.** The "Decoder coverage" section above enumerates thirteen; the
+fourteenth is the unsolicited `REMOTE_LEARNT` push (commit `1bf96c3`), decoded as an announce plus
+the raw payload labelled undecoded — the fob-id layout is not established, so it is never read as a
+serial or matched to `READ_REMOTES` records — and surfaced in the dashboard feed, which was
+broadened from `VEHICLE_EVENT` alone and relabelled "Recent vehicle events" → "Recent unit events"
+to fit both pushes. A spot re-audit of the event/state/violation decoders confirms each renders
+every field it carries as a recovered-enum label (ignition, door id/state, bump kind, valet,
+trigger source, arm/disarm inhibits, battery, GPS position) — no command with a recovered caller is
+left as raw hex on the response card. The reads still shown raw remain the enum-only ones with no
+caller, unchanged.
+
+**Unit-reported GPS is already surfaced; QTAP's phone-location "where I parked" is a distinct,
+server-bound feature we do not reproduce.** `READ_STATE`'s extended layout carries the *unit's own*
+GPS, already decoded (`decodeVehiclePosition`) and plotted on the Map ("jump to reported").
+Separately, QTAP's "store lock location" is the *phone's* GPS, captured on a lock via
+`CrossGeolocator` (`StartPage.cs:333-336`; prompt "Please enable your gps to allow the app to store
+lock location") and uploaded to QTAP's **server** through account-tied models — `LocationSave`
+(`AccountVehicleId` + `SerialNo` + lat/lon + message) and `RequestLocation` (`accountvehicleid` +
+`messagetype` + lat/lon + battery) — then shown via a "Last Location" button. We reproduce neither
+the server upload nor the account. An on-device "where I parked" — store the phone fix locally on a
+confirmed lock, show it on the Map, include it in "Clear map history" — remains the one customer-app
+convenience not yet built. It is gated on the owner's privacy decisions, chiefly an "own / favourite
+vehicle" gate: the app can connect to units that are not the user's, and must never store a
+bystander's location. Recorded here as build-ready provenance; not built.
