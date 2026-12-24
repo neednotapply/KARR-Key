@@ -12,6 +12,11 @@ data class LiveUnitStatus(
     val armed: QtSecurityState? = null,
     val batteryVolts: Double? = null,
     val unitVersion: Int? = null,
+    val ignitionOn: Boolean? = null,
+    val hoodOpen: Boolean? = null,
+    val trunkOpen: Boolean? = null,
+    /** Empty means all doors closed; null means not yet read. */
+    val openDoors: List<String>? = null,
 ) {
     /**
      * Folds in a decoded response. Each field takes the latest non-null value; a null [decoded] or a
@@ -23,6 +28,10 @@ data class LiveUnitStatus(
             armed = decoded.securityState ?: armed,
             batteryVolts = decoded.batteryVolts ?: batteryVolts,
             unitVersion = decoded.unitVersion ?: unitVersion,
+            ignitionOn = decoded.ignitionOn ?: ignitionOn,
+            hoodOpen = decoded.hoodOpen ?: hoodOpen,
+            trunkOpen = decoded.trunkOpen ?: trunkOpen,
+            openDoors = decoded.openDoors ?: openDoors,
         )
     }
 }

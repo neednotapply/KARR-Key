@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.karr.key.ble.BleCommandExchange
+import com.karr.key.ble.BleCommandExchangeResult
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.TimedVehicleEvent
@@ -75,6 +77,7 @@ import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.KarrVulnerabilityStatus
 import com.karr.key.protocol.LiveUnitStatus
+import com.karr.key.protocol.QtResponseDecoder
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import kotlinx.coroutines.Dispatchers
@@ -190,6 +193,65 @@ fun KarrDesktopApp(
                 armed = ready.armed ?: liveUnitStatus.armed,
                 unitVersion = ready.unitVersion ?: liveUnitStatus.unitVersion,
             )
+        }
+    }
+
+    // Seed the live-status card with a full read on a manual/favorite connection (NOT the
+    // DesktopAutoConnectSweep, which already reads on its own Ready) -- mirrors Android's seed
+    // effect in KarrKeyApp.kt. The connect handshake (READ_MODE) only ever carries armed/mode/
+    // unitVersion, so battery/doors/ignition/hood/trunk would otherwise stay blank until the user
+    // runs a manual read. Fires exactly one READ_STATE per connection, read-only (never drives
+    // mode, never disconnects, never retries) and silently skips if execution is blocked -- this is
+    // a convenience seed, not a guaranteed read. DesktopShell has no readStateOperation/
+    // autoReadExchange in scope (those live only in DesktopAutoConnectSweep), so this resolves its
+    // own operation and keeps its own small exchange instance; neither DesktopAutoConnectSweep nor
+    // BleCommandExchange itself is touched. Like Android it only merges non-null fields, and the
+    // reset effect above keys on the same connection change and runs first, so this merge lands on
+    // top of a freshly cleared card rather than the reverse.
+    val seedReadOperation = remember { RecoveredWorkflowCatalog.operationById("read-state") }
+    val seedReadExchange = remember(controller) { BleCommandExchange(controller) }
+    LaunchedEffect(autoConnectReadEnabled, controller) {
+        if (autoConnectReadEnabled) return@LaunchedEffect
+        var seededAddress: String? = null
+        controller.state.collect { current ->
+            when (current) {
+                is BleSessionState.Ready -> {
+                    val address = current.address
+                    if (seededAddress == address) return@collect
+                    val operation = seedReadOperation ?: return@collect
+                    val access = operation.executionAccess(
+                        session = session,
+                        deviceAuthenticated = true,
+                        unitModel = current.unitModel,
+                        unitMode = current.unitMode,
+                    )
+                    if (access.blockingReason != null) return@collect
+                    // Claim the once-per-connection guard only now that a read is actually going
+                    // out: a blocked or unsupported Ready leaves it clear, so a later Ready (e.g.
+                    // once access is granted) can still seed. Still set before the suspend below, so
+                    // a Ready heartbeat re-emission mid-read cannot double-fire.
+                    seededAddress = address
+                    val action = access.action
+                    val result = seedReadExchange.sendAndAwait(
+                        packet = action.packet(),
+                        expectedCommand = action.command,
+                    )
+                    if (result is BleCommandExchangeResult.Acknowledged) {
+                        val decoded = QtResponseDecoder.decode(result.response, current.unitModel)
+                        liveUnitStatus = liveUnitStatus.mergedWith(decoded)
+                        deviceReadStore.recordReadIfApplicable(
+                            controller = controller,
+                            command = action.command,
+                            mutating = action.mutating,
+                            decoded = decoded,
+                            fallbackUnitModel = current.unitModel,
+                        )
+                    }
+                }
+                // Leaving Ready (or a later re-connect to a different address) resets the guard so
+                // the next distinct connection is seeded again.
+                else -> seededAddress = null
+            }
         }
     }
 
@@ -864,6 +926,22 @@ internal fun UnitStatusCard(
                 liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read",
             )
             UnitStatusRow(
+                "Ignition",
+                liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read",
+            )
+            UnitStatusRow(
+                "Doors",
+                formatOpenDoors(liveUnitStatus.openDoors),
+            )
+            UnitStatusRow(
+                "Hood",
+                liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
+            )
+            UnitStatusRow(
+                "Trunk",
+                liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
+            )
+            UnitStatusRow(
                 "Unit version",
                 liveUnitStatus.unitVersion?.toString() ?: "Not yet read",
             )
@@ -885,6 +963,12 @@ private fun UnitStatusRow(label: String, value: String) {
         )
         Text(text = value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
     }
+}
+
+private fun formatOpenDoors(openDoors: List<String>?): String = when {
+    openDoors == null -> "Not yet read"
+    openDoors.isEmpty() -> "Closed"
+    else -> "Open: ${openDoors.joinToString()}"
 }
 
 /** Mirrors [com.karr.key.protocol.QtResponseDecoder]'s millivolt formatting, from whole volts. */

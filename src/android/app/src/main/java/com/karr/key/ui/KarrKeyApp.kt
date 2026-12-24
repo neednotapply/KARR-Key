@@ -275,6 +275,60 @@ fun KarrKeyApp(
         }
     }
 
+    // Seed the live-status card with a full read on a manual/favorite connection (NOT the sweep,
+    // which already reads on its own Ready). The connect handshake (READ_MODE) only ever carries
+    // armed/mode/unitVersion, so battery/doors/ignition/hood/trunk would otherwise stay blank until
+    // the user runs a manual read. Fires exactly one READ_STATE per connection, read-only (never
+    // drives mode, never disconnects, never retries) and silently skips if execution is blocked —
+    // this is a convenience seed, not a guaranteed read. Independent of the two effects above so it
+    // never competes with them over which fields to write; it only merges in new non-null values.
+    // The reset effect above keys on the same connection change and runs first, so this merge lands
+    // on top of a freshly cleared card rather than the reverse.
+    LaunchedEffect(autoConnectReadEnabled, bleController) {
+        if (autoConnectReadEnabled) return@LaunchedEffect
+        var seededAddress: String? = null
+        bleController.state.collect { current ->
+            when (current) {
+                is BleSessionState.Ready -> {
+                    val address = current.address
+                    if (seededAddress == address) return@collect
+                    val operation = readStateOperation ?: return@collect
+                    val access = operation.executionAccess(
+                        session = session,
+                        deviceAuthenticated = true,
+                        unitModel = current.unitModel,
+                        unitMode = current.unitMode,
+                    )
+                    if (access.blockingReason != null) return@collect
+                    // Claim the once-per-connection guard only now that a read is actually going
+                    // out: a blocked or unsupported Ready leaves it clear, so a later Ready (e.g.
+                    // once access is granted) can still seed. Still set before the suspend below, so
+                    // a Ready heartbeat re-emission mid-read cannot double-fire.
+                    seededAddress = address
+                    val action = access.action
+                    val result = autoReadExchange.sendAndAwait(
+                        packet = action.packet(),
+                        expectedCommand = action.command,
+                    )
+                    if (result is BleCommandExchangeResult.Acknowledged) {
+                        val decoded = QtResponseDecoder.decode(result.response, current.unitModel)
+                        liveUnitStatus = liveUnitStatus.mergedWith(decoded)
+                        deviceReadStore.recordReadIfApplicable(
+                            controller = bleController,
+                            command = action.command,
+                            mutating = action.mutating,
+                            decoded = decoded,
+                            fallbackUnitModel = current.unitModel,
+                        )
+                    }
+                }
+                // Leaving Ready (or a later re-connect to a different address) resets the guard so
+                // the next distinct connection is seeded again.
+                else -> seededAddress = null
+            }
+        }
+    }
+
     // Records every KARR sighting to map history during ANY scan, on ANY tab. Hoisted here (like
     // the sweep below) so map persistence isn't tied to the Map screen being composed; the Map
     // screen only builds observations for its live display. Uses its own lightweight location fix.
@@ -1542,6 +1596,26 @@ private fun UnitStatusCard(
                 testTag = "home-unit-status-battery",
             )
             UnitStatusRow(
+                label = "Ignition",
+                value = liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read",
+                testTag = "home-unit-status-ignition",
+            )
+            UnitStatusRow(
+                label = "Doors",
+                value = formatOpenDoors(liveUnitStatus.openDoors),
+                testTag = "home-unit-status-doors",
+            )
+            UnitStatusRow(
+                label = "Hood",
+                value = liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
+                testTag = "home-unit-status-hood",
+            )
+            UnitStatusRow(
+                label = "Trunk",
+                value = liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
+                testTag = "home-unit-status-trunk",
+            )
+            UnitStatusRow(
                 label = "Unit version",
                 value = liveUnitStatus.unitVersion?.toString() ?: "Not yet read",
                 testTag = "home-unit-status-unit-version",
@@ -1574,6 +1648,12 @@ private fun UnitStatusRow(label: String, value: String, testTag: String) {
             fontWeight = FontWeight.Medium,
         )
     }
+}
+
+private fun formatOpenDoors(openDoors: List<String>?): String = when {
+    openDoors == null -> "Not yet read"
+    openDoors.isEmpty() -> "Closed"
+    else -> "Open: ${openDoors.joinToString()}"
 }
 
 /** Mirrors [com.karr.key.protocol.QtResponseDecoder]'s millivolt formatting, from whole volts. */

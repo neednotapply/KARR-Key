@@ -43,6 +43,51 @@ class LiveUnitStatusTest {
         assertEquals(known, known.mergedWith(response()))
     }
 
+    @Test
+    fun vehicleStateFieldsTakeLatestNonNullValue() {
+        val read = known.mergedWith(
+            QtDecodedResponse(
+                heading = "Test",
+                lines = emptyList(),
+                ignitionOn = true,
+                hoodOpen = true,
+                trunkOpen = true,
+                openDoors = listOf("Front driver"),
+            ),
+        )
+        assertEquals(
+            known.copy(
+                ignitionOn = true,
+                hoodOpen = true,
+                trunkOpen = true,
+                openDoors = listOf("Front driver"),
+            ),
+            read,
+        )
+        assertEquals(read, read.mergedWith(response()))
+
+        // false and an empty door list are real readings and replace the prior values.
+        val closed = read.mergedWith(
+            QtDecodedResponse(
+                heading = "Test",
+                lines = emptyList(),
+                ignitionOn = false,
+                hoodOpen = false,
+                trunkOpen = false,
+                openDoors = emptyList(),
+            ),
+        )
+        assertEquals(
+            known.copy(
+                ignitionOn = false,
+                hoodOpen = false,
+                trunkOpen = false,
+                openDoors = emptyList(),
+            ),
+            closed,
+        )
+    }
+
     private fun response(
         securityState: QtSecurityState? = null,
         batteryVolts: Double? = null,

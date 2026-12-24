@@ -42,13 +42,17 @@ fun main(args: Array<String>) {
     val out = File(args.single()).apply { mkdirs() }
     val model = KarrUnitModel.QT6_CAN
 
-    render(out, "unit-status-populated", widthDp = 640, heightDp = 232) {
+    render(out, "unit-status-populated", widthDp = 640, heightDp = 344) {
         UnitStatusCard(
             unitMode = null,
             liveUnitStatus = LiveUnitStatus(
                 armed = QtSecurityState.ARMED,
                 batteryVolts = 12.6,
                 unitVersion = 200,
+                ignitionOn = false,
+                hoodOpen = false,
+                trunkOpen = false,
+                openDoors = listOf("Front driver / wired doors"),
             ),
             // Synthetic event text, not captured from a unit.
             mostRecentVehicleEvent = TimedVehicleEvent(
@@ -57,7 +61,7 @@ fun main(args: Array<String>) {
             ),
         )
     }
-    render(out, "unit-status-empty", widthDp = 640, heightDp = 232) {
+    render(out, "unit-status-empty", widthDp = 640, heightDp = 344) {
         UnitStatusCard(
             unitMode = null,
             liveUnitStatus = LiveUnitStatus(),

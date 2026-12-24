@@ -17,8 +17,9 @@ data class QtDecodedResponse(
     val editableSettings: QtUnitSettings? = null,
     /**
      * Vehicle battery voltage from a READ_VEHICLE_BATTERY_VOLTAGE response (command 44): the
-     * little-endian u16 of bytes[0..1], scaled to volts. Null unless this is that response; the
-     * existing [lines] "Voltage:"/"Raw measurement:" text is unchanged.
+     * little-endian u16 of bytes[0..1], scaled to volts. The existing [lines] "Voltage:"/"Raw
+     * measurement:" text is unchanged. A READ_STATE response also sets this, from the value behind
+     * its "Battery:" line; null when neither response supplies it.
      */
     val batteryVolts: Double? = null,
     /**
@@ -31,6 +32,17 @@ data class QtDecodedResponse(
      * response).
      */
     val violationInhibitMask: Int? = null,
+    /** READ_STATE ignition bit, as in the "Ignition:" line. Null unless state was read. */
+    val ignitionOn: Boolean? = null,
+    /** READ_STATE hood bit, as in the "Hood:" line. Null unless state was read. */
+    val hoodOpen: Boolean? = null,
+    /** READ_STATE trunk bit, as in the "Trunk:" line. Null unless state was read. */
+    val trunkOpen: Boolean? = null,
+    /**
+     * Names of the doors whose READ_STATE bit is set. An empty list means all closed, which is
+     * distinct from null (state not read).
+     */
+    val openDoors: List<String>? = null,
 )
 
 /** A labeled presentation section of decoded unit settings; [lines] repeat the flat response lines. */
@@ -665,6 +677,13 @@ object QtResponseDecoder {
         val secondary = payload.getOrNull(1)?.unsigned()
         val securityState = secondary?.toSecurityState(ARMED_MASK)
         val vehiclePosition = decodeVehiclePosition(payload)
+        val batteryMillivolts = payload.u16LittleEndian(STATE_BATTERY_OFFSET)
+        val openDoors = buildList {
+            if (primary and FRONT_DRIVER_MASK != 0) add("Front driver / wired doors")
+            if (primary and FRONT_PASSENGER_MASK != 0) add("Front passenger")
+            if (primary and REAR_DRIVER_MASK != 0) add("Rear driver")
+            if (primary and REAR_PASSENGER_MASK != 0) add("Rear passenger")
+        }
         val lines = buildList {
             add("Ignition: ${openClosed(primary, IGNITION_MASK, "On", "Off")}")
             add("Security: ${securityState?.displayName ?: "Not returned"}")
@@ -683,7 +702,7 @@ object QtResponseDecoder {
                 add("Disarm inhibit: ${yesNo(secondary and DISARM_INHIBIT_MASK != 0)}")
             }
 
-            payload.u16LittleEndian(STATE_BATTERY_OFFSET)?.let { millivolts ->
+            batteryMillivolts?.let { millivolts ->
                 add("Battery: ${formatMillivolts(millivolts)}")
             }
 
@@ -705,6 +724,11 @@ object QtResponseDecoder {
             lines = lines,
             securityState = securityState,
             vehiclePosition = vehiclePosition,
+            batteryVolts = batteryMillivolts?.let { it / 1000.0 },
+            ignitionOn = primary and IGNITION_MASK != 0,
+            hoodOpen = primary and HOOD_MASK != 0,
+            trunkOpen = primary and TRUNK_MASK != 0,
+            openDoors = openDoors,
         )
     }
 

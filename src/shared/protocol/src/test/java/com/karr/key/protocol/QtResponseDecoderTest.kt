@@ -65,6 +65,46 @@ class QtResponseDecoderTest {
     }
 
     @Test
+    fun exposesVehicleStateAsStructuredFieldsWithoutChangingLines() {
+        // 0x55: front driver, rear driver, hood and ignition bits set; the others clear.
+        val decoded = decode(QtCommand.READ_STATE, bytes(0x55, 0x04, 0xA6, 0x30))
+
+        assertEquals(true, decoded.ignitionOn)
+        assertEquals(true, decoded.hoodOpen)
+        assertEquals(false, decoded.trunkOpen)
+        assertEquals(listOf("Front driver / wired doors", "Rear driver"), decoded.openDoors)
+        assertEquals(12.454, decoded.batteryVolts!!, 1e-9)
+        assertEquals(
+            listOf(
+                "Ignition: On",
+                "Security: Armed",
+                "Front driver / wired doors: Open",
+                "Front passenger door: Closed",
+                "Rear driver door: Open",
+                "Rear passenger door: Closed",
+                "Hood: Open",
+                "Trunk: Closed",
+                "Trunk shunt input: Closed",
+                "Arm inhibit: No",
+                "Disarm inhibit: No",
+                "Battery: 12.454 V",
+            ),
+            decoded.lines,
+        )
+    }
+
+    @Test
+    fun stateWithoutBatteryBytesReportsAllClosedAndNoVoltage() {
+        val decoded = decode(QtCommand.READ_STATE, bytes(0x00))
+
+        assertEquals(false, decoded.ignitionOn)
+        assertEquals(false, decoded.hoodOpen)
+        assertEquals(false, decoded.trunkOpen)
+        assertEquals(emptyList<String>(), decoded.openDoors)
+        assertNull(decoded.batteryVolts)
+    }
+
+    @Test
     fun shortVehicleStateHasNoReportedPosition() {
         // The short (non-extended) state format carries no GPS, so no position is exposed.
         val decoded = decode(
