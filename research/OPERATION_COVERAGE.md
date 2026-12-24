@@ -795,3 +795,27 @@ already decoded from Read_State and Read_VehicleBatteryVoltage.)
 Net: the protocol's receive surface is exhausted to the same standard as its send surface. The
 only remaining frontiers are hardware-gated (the advertisement battery) or require re-opening the
 dealer/installer decompiles, which are not on hand this session.
+
+## Update 2026-12-24 — firmware/hardware-revision display-parity question closed (no new protocol surface)
+
+A standing live-status question — *should the card surface a firmware field, e.g. from
+`READ_FIRMWARE_VERSION`?* — resolves to **no gap**. The live firmware the customer app shows is
+`READ_MODE` `Data[2]`: `UnitTypeQT.Update` sets `firmware = Data[2]` (the byte analysis above, from
+the `StartPage.cs` handshake parse), which is exactly the byte our dashboard already renders as the
+unit version. So the card already carries QTAP's live firmware value under that label;
+`READ_FIRMWARE_VERSION` is a separate on-demand command, not the source QTAP displays from, and its
+absence from the card is not a parity gap.
+
+The same `UnitTypeQT.Update` *computes* a hardware revision from `Data[1]`'s high nibble
+(`(Data[1] >> 4) + 1`), but the recovered source shows no user-facing display of that revision — QTAP
+shows the **model** (the low-nibble type), which `KarrUnitModel.fromTypeByte` already surfaces by
+masking to that same low nibble. We therefore do not surface a separate revision number: rendering a
+byte the original only computes and never shows would reach past the closing rule (a value with no
+demonstrated display is not a recovered display field). This closes both the "firmware on the card"
+and the "hardware revision" items as non-gaps — the card is at display parity with QTAP's.
+
+This session's remaining changes were app reliability, carrying no new recovered-protocol surface:
+fail-fast when the BLE link drops mid-command (`9963b4a`), foreground-pausing the live-status poll
+(`0e0543e`), and thread-safe cross-thread publication of the desktop controller's session fields
+(`7da61c8`) — each with an independent adversarial review. The send and receive surfaces remain
+exhausted to the standard recorded above.
