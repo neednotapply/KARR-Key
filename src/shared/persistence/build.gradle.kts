@@ -17,5 +17,6 @@ dependencies {
     // MapHistoryCsv maps stored map records to/from the BLE device classification
     // (CompatibleKarrDevice / KarrCandidateTier), which lives in shared:transport.
     implementation(project(":shared:transport"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     testImplementation("junit:junit:4.13.2")
 }

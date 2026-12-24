@@ -10,11 +10,10 @@ import com.karr.key.ble.ModeChangeStage
 import com.karr.key.ble.disconnectByUser
 import com.karr.key.core.Session
 import com.karr.key.core.UserRole
-import com.karr.key.data.DISCONNECT_OPERATION_TYPE
 import com.karr.key.data.LocalDeviceReadStore
 import com.karr.key.data.LocalOperationState
 import com.karr.key.data.LocalOperationStore
-import com.karr.key.data.journalState
+import com.karr.key.data.journalDisconnect
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS
@@ -120,18 +119,7 @@ internal class CarCommandExecutor(
         val unit = (controller.state.value as? BleSessionState.Ready)?.let { it.name ?: it.address }
         sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable) {
-                val state = controller.disconnectByUser().journalState() ?: return@withContext
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val created = operationStore.enqueue(
-                            role = UserRole.CUSTOMER,
-                            type = DISCONNECT_OPERATION_TYPE,
-                            scope = unit ?: "no-ready-device",
-                            payload = "payload_bytes=0",
-                        )
-                        operationStore.updateState(created.id, state, attempts = 1)
-                    }
-                }
+                journalDisconnect(controller.disconnectByUser(), unit) { operationStore }
             }
         }
     }

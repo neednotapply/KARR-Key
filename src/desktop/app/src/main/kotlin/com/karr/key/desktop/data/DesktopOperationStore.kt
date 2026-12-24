@@ -3,6 +3,7 @@ package com.karr.key.desktop.data
 import com.karr.key.core.UserRole
 import com.karr.key.data.LocalOperation
 import com.karr.key.data.LocalOperationState
+import com.karr.key.data.OperationJournal
 import com.karr.key.data.StringCipher
 import com.karr.key.data.newestFirst
 import java.time.Instant
@@ -17,11 +18,11 @@ import org.json.JSONObject
 class DesktopOperationStore(
     cipher: StringCipher = FileStringCipher(),
     file: java.nio.file.Path = AppPaths.file("operations.json"),
-) {
+) : OperationJournal {
     private val store = EncryptedTextFile(file, cipher)
     private val lock = Any()
 
-    fun enqueue(role: UserRole, type: String, scope: String, payload: String): LocalOperation {
+    override fun enqueue(role: UserRole, type: String, scope: String, payload: String): LocalOperation {
         val now = Instant.now()
         val operation = LocalOperation(
             id = UUID.randomUUID().toString(),
@@ -58,7 +59,7 @@ class DesktopOperationStore(
         readAll().newestFirst().take(limit)
     }
 
-    fun updateState(id: String, state: LocalOperationState, attempts: Int, lastError: String? = null) {
+    override fun updateState(id: String, state: LocalOperationState, attempts: Int, lastError: String?) {
         synchronized(lock) {
             val all = readAll().toMutableList()
             val index = all.indexOfFirst { it.id == id }

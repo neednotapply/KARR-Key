@@ -13,7 +13,7 @@ import java.util.UUID
 class LocalOperationStore(
     context: Context,
     private val cipher: StringCipher = AndroidKeystoreCipher("karr_key_queue_v1"),
-) : SQLiteOpenHelper(context, "karr_key_operations.db", null, DATABASE_VERSION) {
+) : SQLiteOpenHelper(context, "karr_key_operations.db", null, DATABASE_VERSION), OperationJournal {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -41,7 +41,7 @@ class LocalOperationStore(
         }
     }
 
-    fun enqueue(
+    override fun enqueue(
         role: UserRole,
         type: String,
         scope: String,
@@ -129,11 +129,11 @@ class LocalOperationStore(
             }
         }
 
-    fun updateState(
+    override fun updateState(
         id: String,
         state: LocalOperationState,
         attempts: Int,
-        lastError: String? = null,
+        lastError: String?,
     ) {
         val values = ContentValues().apply {
             put("state", state.name)

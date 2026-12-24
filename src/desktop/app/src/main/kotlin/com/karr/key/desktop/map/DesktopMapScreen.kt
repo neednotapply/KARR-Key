@@ -1,5 +1,6 @@
 package com.karr.key.desktop.map
 
+import com.karr.key.desktop.DESKTOP_USER_AGENT
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -286,6 +287,13 @@ fun DesktopMapScreen(
                 TextButton(onClick = { fitAll() }, enabled = displayedEstimates.isNotEmpty()) { Text("Fit all") }
                 TextButton(onClick = { refresh++ }) { Text("Refresh") }
             }
+            // Shown before the click: locating sends a request to a third party.
+            Text(
+                "Estimates your location from your internet connection via a third-party " +
+                    "service (ipwho.is), not GPS.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedTextField(query, { query = it; selectedAddresses = emptySet() },
                 label = { Text("Search devices") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (selectedAddresses.isNotEmpty()) {
@@ -472,14 +480,13 @@ private fun UnitReadDataContent(
 
 // OSM's tile policy blocks the default Java user agent (the "blank tiles" symptom) and no longer
 // serves plain HTTP; force HTTPS and set a proper identifying User-Agent on every tile request.
-private const val MAP_USER_AGENT = "KARR-Key/1.0.5 (+https://github.com/neednotapply/KARR-Key)"
 
 private fun createMapViewer(painter: DeviceOverlayPainter, clickHandler: ClickHandler): JXMapViewer {
     val viewer = JXMapViewer()
     val info = OSMTileFactoryInfo("OpenStreetMap", "https://tile.openstreetmap.org")
     val tileFactory = object : DefaultTileFactory(info) {
         override fun addCustomRequestProperties(connection: java.net.URLConnection) {
-            connection.setRequestProperty("User-Agent", MAP_USER_AGENT)
+            connection.setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
         }
     }
     tileFactory.setThreadPoolSize(4)

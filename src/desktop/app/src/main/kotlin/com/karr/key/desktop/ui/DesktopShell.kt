@@ -72,6 +72,13 @@ import com.karr.key.desktop.map.DesktopMapScreen
 import com.karr.key.desktop.map.GeoPoint
 import com.karr.key.desktop.resources.Res
 import com.karr.key.desktop.resources.ic_arrow_back
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import com.karr.key.desktop.DESKTOP_VERSION
+import com.karr.key.desktop.resources.watch_dogs_mark
+import com.karr.key.desktop.resources.pirates_plunder_mark
 import com.karr.key.desktop.terminal.TerminalPanel
 import com.karr.key.desktop.terminal.TraceLog
 import com.karr.key.protocol.DeviceKeyProvisioning
@@ -777,9 +784,16 @@ internal fun DesktopDashboard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
+                        "Why this matters",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
                         "These devices use universal authentication—the same access works across " +
                             "devices—instead of credentials unique to each vehicle. This app " +
-                            "demonstrates why that can expose vehicle controls.",
+                            "demonstrates why that can expose vehicle controls. Technical details " +
+                            "and supporting research are available below.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -804,6 +818,70 @@ internal fun DesktopDashboard(
                     }
                 }
             }
+            CreditsCard()
+        }
+    }
+}
+
+/** The phone's credits card, plus the version the phone also shows. */
+@Composable
+private fun CreditsCard() {
+    val uriHandler = LocalUriHandler.current
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(Res.drawable.watch_dogs_mark),
+                    contentDescription = "NeedNotApply profile picture",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(72.dp),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        "Developed by",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "NeedNotApply",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        "for The Pirates' Plunder",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Image(
+                    painter = painterResource(Res.drawable.pirates_plunder_mark),
+                    contentDescription = "The Pirates' Plunder skull and crossed tusks",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(72.dp),
+                )
+            }
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { uriHandler.openUri("https://www.discord.gg/thepirates") },
+            ) {
+                Text("Join us on Discord")
+            }
+            Text(
+                "Version $DESKTOP_VERSION",
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

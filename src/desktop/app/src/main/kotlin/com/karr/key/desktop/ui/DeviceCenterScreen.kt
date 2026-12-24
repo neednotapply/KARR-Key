@@ -44,16 +44,14 @@ import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.KarrCandidateTier
 import com.karr.key.ble.disconnectByUser
-import com.karr.key.core.UserRole
-import com.karr.key.data.DISCONNECT_OPERATION_TYPE
-import com.karr.key.data.journalState
+import com.karr.key.ble.orderedForConnection
+import com.karr.key.data.journalDisconnect
 import com.karr.key.desktop.data.DesktopOperationStore
 import com.karr.key.desktop.resources.*
 import com.karr.key.protocol.KarrVulnerabilityStatus
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,20 +125,7 @@ internal fun DeviceCenterScreen(
             // Starts at once and cannot be cancelled, so leaving the screen never strands the link.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 withContext(NonCancellable) {
-                    val signalState = controller.disconnectByUser().journalState()
-                    if (signalState != null) {
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                val created = operationStore.enqueue(
-                                    role = UserRole.CUSTOMER,
-                                    type = DISCONNECT_OPERATION_TYPE,
-                                    scope = unit ?: "no-ready-device",
-                                    payload = "payload_bytes=0",
-                                )
-                                operationStore.updateState(created.id, signalState, attempts = 1)
-                            }
-                        }
-                    }
+                    journalDisconnect(controller.disconnectByUser(), unit) { operationStore }
                 }
             }
         },
@@ -779,16 +764,8 @@ internal fun karrDevicesForConnection(
     devices: List<DiscoveredDevice>,
     favoriteAddress: String? = null,
 ): List<DiscoveredDevice> = devices
-    .asSequence()
     .filter { it.classification.isCandidate }
-    .sortedWith(
-        compareByDescending<DiscoveredDevice> {
-            it.address.equals(favoriteAddress, ignoreCase = true)
-        }
-            .thenByDescending { it.rssi }
-            .thenBy { it.name ?: it.address },
-    )
-    .toList()
+    .orderedForConnection(favoriteAddress)
 
 internal fun DiscoveredDevice.classificationDescription(): String =
     when (classification.tier) {

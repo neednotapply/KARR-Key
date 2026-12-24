@@ -1,5 +1,6 @@
 package com.karr.key.desktop.map
 
+import com.karr.key.desktop.DESKTOP_USER_AGENT
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +26,6 @@ data class DesktopLocationEstimate(
  */
 object DesktopLocationProvider {
     private const val ENDPOINT = "https://ipwho.is/"
-    private const val USER_AGENT = "KARR-Key/1.0.5 (+https://github.com/neednotapply/KARR-Key)"
 
     // IP geolocation is city-level; a coarse radius keeps the "you are here" marker honest.
     private const val IP_ACCURACY_METERS = 5_000.0
@@ -38,7 +38,7 @@ object DesktopLocationProvider {
                 readTimeout = 8_000
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
             }
             try {
                 check(connection.responseCode in 200..299) {

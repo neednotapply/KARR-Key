@@ -14,6 +14,18 @@ kotlin {
     jvmToolchain(17)
 }
 
+// Release CI passes -PkarrDesktopVersion=<tag> so installers carry the released
+// version; local/dev builds use the default. The app reads the same value.
+val karrDesktopVersion = (findProperty("karrDesktopVersion") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: "1.0.7"
+
+tasks.processResources {
+    val version = karrDesktopVersion
+    inputs.property("version", version)
+    filesMatching("karr-version.properties") { expand("version" to version) }
+}
+
 dependencies {
     implementation(project(":shared:core"))
     implementation(project(":shared:protocol"))
@@ -58,11 +70,7 @@ compose.desktop {
             // exists to produce and sign it.
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Rpm)
             packageName = "KARR Key"
-            // Release CI passes -PkarrDesktopVersion=<tag> so installers carry the
-            // released version; local/dev builds use the default below.
-            packageVersion = (findProperty("karrDesktopVersion") as String?)
-                ?.takeIf { it.isNotBlank() }
-                ?: "1.0.7"
+            packageVersion = karrDesktopVersion
             description = "KARR Key desktop research host"
             vendor = "KARR Key"
             // Bundles app-resources/common/* (the bleak BLE helper) into the app
