@@ -47,6 +47,7 @@ import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.KarrCandidateTier
+import com.karr.key.ble.orderedForConnection
 import com.karr.key.protocol.KarrVulnerabilityStatus
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
@@ -724,16 +725,8 @@ internal fun karrDevicesForConnection(
     devices: List<DiscoveredDevice>,
     favoriteAddress: String? = null,
 ): List<DiscoveredDevice> = devices
-    .asSequence()
     .filter { it.classification.isCandidate }
-    .sortedWith(
-        compareByDescending<DiscoveredDevice> {
-            it.address.equals(favoriteAddress, ignoreCase = true)
-        }
-            .thenByDescending { it.rssi }
-            .thenBy { it.name ?: it.address },
-    )
-    .toList()
+    .orderedForConnection(favoriteAddress)
 
 internal fun DiscoveredDevice.classificationDescription(): String =
     when (classification.tier) {

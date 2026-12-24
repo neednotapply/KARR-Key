@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import com.karr.key.ble.BlePermissions
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
+import com.karr.key.ble.orderedForConnection
 import com.karr.key.core.ResearchAccess
 import com.karr.key.core.Session
 import com.karr.key.data.KarrCarServices
@@ -117,20 +118,20 @@ internal class ConnectionScreen(
                     .build(),
             )
             is BleSessionState.Scanning -> {
-                val devices = services.bleController.devices.value
-                    .filter(DiscoveredDevice::manualProbeEligible)
+                // The host caps list length; show the favorite first, then strongest signal, up to
+                // that cap rather than overflow it. Reserve one slot for the always-appended map row.
+                val limit = carContext.contentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+                val devices = carConnectDevices(
+                    services.bleController.devices.value,
+                    services.favoriteAddress,
+                    limit,
+                )
                 if (devices.isEmpty()) {
                     itemList.addItem(
                         Row.Builder().setTitle("Scanning for nearby KARR units...").build(),
                     )
                 } else {
-                    // The host caps list length; show the strongest-signal units up to that cap
-                    // rather than overflow it (a scan can surface more devices than the limit).
-                    // Reserve one slot for the always-appended map row below.
-                    val limit = carContext.contentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
-                    devices.sortedByDescending { it.rssi }
-                        .take((limit - 1).coerceAtLeast(1))
-                        .forEach { device ->
+                    devices.forEach { device ->
                         itemList.addItem(
                             Row.Builder()
                                 .setTitle(device.name ?: device.address)
@@ -216,3 +217,17 @@ internal class ConnectionScreen(
                 PackageManager.PERMISSION_GRANTED
         }
 }
+
+/**
+ * The KARR units to show in the car scan list: manual-probe-eligible units, the favorite first and
+ * then strongest signal, capped to the host's list [contentLimit] with one slot reserved for the
+ * always-appended map row. Pure and [internal] so the ordering is unit-tested without the car host.
+ */
+internal fun carConnectDevices(
+    devices: List<DiscoveredDevice>,
+    favoriteAddress: String?,
+    contentLimit: Int,
+): List<DiscoveredDevice> = devices
+    .filter(DiscoveredDevice::manualProbeEligible)
+    .orderedForConnection(favoriteAddress)
+    .take((contentLimit - 1).coerceAtLeast(1))

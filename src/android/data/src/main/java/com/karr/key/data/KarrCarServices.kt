@@ -13,4 +13,7 @@ import com.karr.key.protocol.DeviceKeyProvisioning
 interface KarrCarServices {
     val bleController: BleController
     val deviceKeys: DeviceKeyProvisioning
+
+    /** The starred favorite unit's uppercased BLE address, or null. Lets the car scan list show it first. */
+    val favoriteAddress: String?
 }

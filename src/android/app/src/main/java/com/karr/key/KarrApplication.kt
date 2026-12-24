@@ -20,6 +20,9 @@ class KarrApplication : Application(), KarrCarServices {
     override lateinit var bleController: BleController
         private set
 
+    override val favoriteAddress: String?
+        get() = favoriteDevicePreferences.favoriteAddress
+
     lateinit var autoConnectReadPreferences: AutoConnectReadPreferences
         private set
 

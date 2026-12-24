@@ -23,3 +23,15 @@ fun nextFavorite(current: String?, tapped: DiscoveredDevice): FavoriteSelection 
         FavoriteSelection(address = tappedAddress, name = tapped.name)
     }
 }
+
+/**
+ * Order discovered units for a connection list: the favorite first (case-insensitive address
+ * match), then strongest signal, then a stable name/address tiebreak. Shared so the phone and
+ * Android Auto connection surfaces order the same units the same way and cannot drift.
+ */
+fun List<DiscoveredDevice>.orderedForConnection(favoriteAddress: String?): List<DiscoveredDevice> =
+    sortedWith(
+        compareByDescending<DiscoveredDevice> { it.address.equals(favoriteAddress, ignoreCase = true) }
+            .thenByDescending { it.rssi }
+            .thenBy { it.name ?: it.address },
+    )
