@@ -558,3 +558,42 @@ limited to a unit the user has marked as their own, or it could store a bystande
 
 Not pursued: QTAP's phone-location-on-lock upload to its server (we store nothing server-side);
 the server diagnostic-message catalog; account / login and help filtering.
+
+## Update 2026-12-23 — no-hex closure verified against QTAP's actual send sites
+
+The recurring goal — a user should never have to type raw hex — is now verified from primary
+sources rather than inferred from coverage. A pass over the customer app (QTAP) enumerated every
+command it actually SENDS: `TransparentData.Send(EnumQTCommand, byte[])` (TransparentData.cs:430)
+→ `QT_Protocol.Generate` → the single BLE write at `TransparentDataCharacteristic.WriteAsync`
+(TransparentData.cs:134). Seventeen commands reach a send site, each with a literal enum value, so
+the list is complete for this decompile. Cross-referenced by numeric code against the guided
+operations (RecoveredWorkflowCatalog) and the console presets (researchedConsolePayloads), every
+one is reachable WITHOUT hex:
+
+- **13 guided no-hex operations:** read-all-settings (1), change-mode 01-05 (5), lock-doors (11),
+  unlock-doors (12), can-read-flag (19), vehicle-control 0x0A (24), read-violations (31),
+  clear-violations (32), read-mode (34), silent-lock (37), silent-unlock (38),
+  read-violation-inhibit (40), read-vehicle-battery-voltage (44), remote-learn 00/01 (53).
+- **2 dynamic-payload writes driven by no-hex editors:** Write_all_settings (3) via
+  `UnitSettingsEditor`; Write_Violation_Inhibit (41) via `InhibitEditor` (plus console toggle
+  chips). A user never hand-builds the settings blob or the 2-byte inhibit mask.
+- **1 automatic:** ProvideAuth (15) is sent by the authentication handshake; no user action.
+
+All 17 exist in our `QtCommand` enum. So the console's raw-hex field is now purely an expert escape
+hatch: it carries only commands QTAP never sends a user — parked/dangerous/out-of-scope codes with
+no recovered user-facing caller (secure-key, VIN, elite-mode, door-change, CAN/bootload transfers,
+debug and unit-emitted marker codes). The last researched console preset, Remote_Test_Mode (58), is
+confirmed defined-but-never-sent by QTAP (EnumQTCommand.cs:63 only; its Start/Stop payloads were
+recovered from the dealer/installer APKs, no longer on hand), so it stays a preset rather than a
+guided operation whose role and gating we could no longer source faithfully.
+
+Two differences surfaced by the same pass, under verification next (NOT hex gaps):
+1. **Read framing.** QTAP's `Generate` emits a single `00` byte when a command's data is null, so
+   its reads carry one `00`; our guided reads send an empty payload. Checking whether the recovered
+   reads were hardware-confirmed in that empty form on real units, or whether the `00` matters.
+2. **Role gating vs the customer app.** QTAP (the customer app, no role switching of its own) reads
+   and clears violations from `ViolationViewModel` with no gate, yet our catalog builds the violation
+   operations via `violationActions(DEALER_SOURCE)` under `dealer.violations`, and splits some
+   change-mode operations under `installer.mode_switches`. Verifying whether our role gating
+   under-serves a customer-role user relative to what QTAP's customer can do (an "edge out every bit
+   of functionality" question), being careful that a mode change still needs the right key.
