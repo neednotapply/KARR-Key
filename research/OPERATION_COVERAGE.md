@@ -819,3 +819,43 @@ fail-fast when the BLE link drops mid-command (`9963b4a`), foreground-pausing th
 (`0e0543e`), and thread-safe cross-thread publication of the desktop controller's session fields
 (`7da61c8`) — each with an independent adversarial review. The send and receive surfaces remain
 exhausted to the standard recorded above.
+
+## Update 2026-12-24 — DR1 CAN `READ_SPECIFIC_SETTING` value decode confirmed against the on-unit capture
+
+Cross-checking the evidence repo's `dr1_field_compatibility.md` — a Command-console pass against a
+real **DR1 CAN** unit ([vehicle redacted], firmware v7, User mode, captured 2026-08-17) — against our
+decoder closes `READ_SPECIFIC_SETTING` for that model with **no gap, and with new hardware
+provenance**. `QtResponseDecoder.decodeSpecificSetting` already renders the two-byte
+`{selector, value}` response as plain text, and for `KarrUnitModel.DR1_CAN` routes the value byte
+through `decodeDr1SpecificSetting` (selectors `0x00`–`0x15`), which reuses the recovered **FullSettings**
+value tables (the same `Parse/GetBytes` layouts `decodeSettings` mirrors). Every one of the 13 current
+values the capture recorded maps correctly through it — no raw bytes reach the user:
+
+| Selector | Setting | On-unit value | Decoded |
+|---|---|---|---|
+| `0x00`/`0x01`/`0x07`/`0x15` | ignition auto-lock, ignition auto-unlock, OEM parking-light, BT-disconnect auto-lock | `0` | Off |
+| `0x06` | arm / disarm tones | `1` | On |
+| `0x02` | passive arm locks doors | `1` | Yes |
+| `0x03` | user arming | `1` | Active |
+| `0x04` | lock / unlock pulse | `2` | Double unlock |
+| `0x05` | short-pulse duration | `1` | 400 ms |
+| `0x0A` | confirmation chirp | `1` | 14 ms |
+| `0x0B` | factory-alarm output | `2` | 3 seconds |
+| `0x0E` | alarm output | `1` | Horn |
+| `0x14` | dealer arming | `0` | Passive after doors |
+
+(The `READ_ALL_SETTINGS` pass in the same capture read *Alarm color: Green* = selector `0x13` value
+`0`, which `decodeDr1SpecificSetting` likewise renders "Green".) This raises the DR1 specific-setting
+value tables from source-recovered to **source-recovered and hardware-confirmed**. The closing rule
+is intact: the full option lists (e.g. `0x04`'s three choices) come from the recovered FullSettings
+layout, not from the single observed value — the capture corroborates the decode, it is not its
+source, and no field is exposed on the capture alone.
+
+The capture's other half — which opcodes a DR1 CAN unit accepts vs. rejects (`ACK_ERROR 01` =
+unsupported) — is exactly the per-model support data the on-device `CommandCompatStore` now records
+automatically on every connected pass, so it needs no static table in code. The groups the overnight
+Doze restart cut short — RF remotes, GM-LAN, PIC2 / 2nd MCU, bootloader, and protocol / response —
+remain a hardware re-run to-do, not a code defect. The capture *did* record one no-reply pattern on
+this unit, though: the lock variants (`LOCK_DOORS`, `SILENT_LOCK`) drew no unit reply while the
+unlock variants ACK'd — a per-unit behavior note, not a send-surface gap, since both opcodes are
+recovered and issued correctly.
