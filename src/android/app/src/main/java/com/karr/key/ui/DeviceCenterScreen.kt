@@ -450,7 +450,7 @@ private fun ConnectionSection(
 }
 
 @Composable
-private fun DiscoveredDeviceCard(
+internal fun DiscoveredDeviceCard(
     device: DiscoveredDevice,
     vulnerability: KarrVulnerabilityStatus?,
     onConnect: (() -> Unit)?,

@@ -1,6 +1,8 @@
 package com.karr.key.desktop.render
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
@@ -9,13 +11,18 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.karr.key.ble.DiscoveredDevice
+import com.karr.key.ble.KarrCandidateTier
+import com.karr.key.ble.KarrDeviceClassification
 import com.karr.key.ble.TimedVehicleEvent
 import com.karr.key.ble.VehicleEventRecord
+import com.karr.key.desktop.ui.DiscoveredDeviceCard
 import com.karr.key.desktop.ui.InhibitEditor
 import com.karr.key.desktop.ui.KarrDesktopTheme
 import com.karr.key.desktop.ui.UnitSettingsEditor
 import com.karr.key.desktop.ui.UnitStatusCard
 import com.karr.key.protocol.KarrUnitModel
+import com.karr.key.protocol.KarrVulnerabilityStatus
 import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.QtSecurityState
 import com.karr.key.protocol.QtUnitSettings
@@ -77,6 +84,45 @@ fun main(args: Array<String>) {
     val settings = checkNotNull(QtUnitSettings.parse(payload, model))
     render(out, "unit-settings-editor", widthDp = 640, heightDp = 2200) {
         UnitSettingsEditor(current = settings, model = model, onWrite = {}, onDismiss = {})
+    }
+
+    // The scan list after one unit is starred: the favorite shows a filled star and a
+    // "Favorite" label and is pinned to the top even though its signal is weaker.
+    render(out, "favorite-vehicle-cards", widthDp = 600, heightDp = 460) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            DiscoveredDeviceCard(
+                device = DiscoveredDevice(
+                    address = "C8:2B:96:0A:1F:34",
+                    name = "KARR QT6",
+                    rssi = -58,
+                    connectable = true,
+                    classification = KarrDeviceClassification(
+                        tier = KarrCandidateTier.CONFIRMED_FORMAT,
+                        evidence = "QT service UUID",
+                    ),
+                ),
+                vulnerability = KarrVulnerabilityStatus.UNKNOWN,
+                onConnect = {},
+                isFavorite = true,
+                onToggleFavorite = {},
+            )
+            DiscoveredDeviceCard(
+                device = DiscoveredDevice(
+                    address = "D4:9A:20:7C:55:10",
+                    name = "KARR QT6",
+                    rssi = -41,
+                    connectable = true,
+                    classification = KarrDeviceClassification(
+                        tier = KarrCandidateTier.CONFIRMED_FORMAT,
+                        evidence = "QT service UUID",
+                    ),
+                ),
+                vulnerability = KarrVulnerabilityStatus.UNKNOWN,
+                onConnect = {},
+                isFavorite = false,
+                onToggleFavorite = {},
+            )
+        }
     }
 }
 
