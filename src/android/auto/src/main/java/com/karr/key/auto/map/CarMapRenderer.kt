@@ -12,6 +12,7 @@ import android.view.Surface
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
 import com.karr.key.auto.MappedUnit
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
 import kotlin.math.floor
@@ -29,6 +30,7 @@ import kotlin.math.sin
  * model; a background render thread was found to break surface input delivery.
  */
 internal class CarMapRenderer(
+    private val cacheDir: File,
     private val onMarkerTapped: (MappedUnit) -> Unit,
 ) : SurfaceCallback {
 
@@ -57,7 +59,7 @@ internal class CarMapRenderer(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val renderPending = AtomicBoolean(false)
-    private val tiles = OsmTileCache(onTileLoaded = { render() })
+    private val tiles = OsmTileCache(cacheDir = cacheDir, onTileLoaded = { render() })
 
     private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val placeholderPaint = Paint().apply { color = Color.parseColor("#E8E8E8") }

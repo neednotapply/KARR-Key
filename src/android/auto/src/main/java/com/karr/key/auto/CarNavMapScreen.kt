@@ -33,6 +33,7 @@ internal class CarNavMapScreen(
 ) : Screen(carContext), DefaultLifecycleObserver {
 
     private val renderer = CarMapRenderer(
+        cacheDir = carContext.cacheDir,
         onMarkerTapped = { unit ->
             screenManager.push(CarUnitDetailScreen(carContext, services, unit))
         },
