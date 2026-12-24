@@ -295,6 +295,103 @@ class BleCommandExchangeTest {
         assertTrue(first.await() is BleCommandExchangeResult.Acknowledged)
         assertTrue(second.await() is BleCommandExchangeResult.Acknowledged)
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aLinkDropWhileAwaitingAbortsPromptlyWithoutWaitingOutTheTimeout() = runTest {
+        // send() succeeds (the GATT write goes out) but the unit never answers; instead the session
+        // leaves Ready, standing in for the link dropping mid-command. The exchange must abort at once
+        // rather than block the command lock until the (here deliberately huge) timeout elapses.
+        val controller = FakeBleController { _, _ -> Result.success(Unit) }
+        val exchange = BleCommandExchange(controller)
+
+        val call = async {
+            exchange.sendAndAwait(
+                packet = QtProtocolCodec.generateOriginal(QtCommand.READ_STATE),
+                expectedCommand = QtCommand.READ_STATE,
+                timeoutMillis = 60_000,
+            )
+        }
+        runCurrent()
+        // The command was written once and the exchange is now parked awaiting a response.
+        assertEquals(1, controller.sentPackets.size)
+        assertTrue("exchange should still be awaiting before the drop", !call.isCompleted)
+
+        // The link drops: the session leaves Ready for a reconnect attempt.
+        controller.state.value = BleSessionState.Reconnecting(
+            serial = "QT000001",
+            attempt = 1,
+            maxAttempts = 3,
+            step = "connecting",
+        )
+        runCurrent()
+
+        // Completed within the current turn — i.e. via the drop, not by advancing the 60s timeout.
+        assertTrue("link drop should abort the awaiting exchange at once", call.isCompleted)
+        assertTrue(call.await() is BleCommandExchangeResult.TransportFailure)
+        assertEquals(1, controller.sentPackets.size)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aReadyToReadyHeartbeatUpdateDoesNotAbortTheExchange() = runTest {
+        // A Ready->Ready update for the same unit (e.g. a READ_MODE heartbeat refreshing armed) must
+        // NOT be mistaken for a link drop: the address is unchanged, so the awaiting command stands.
+        val matching = QtProtocolCodec.generateOriginal(QtCommand.READ_STATE, byteArrayOf(0x00))
+        val controller = FakeBleController { _, _ -> Result.success(Unit) }
+        val exchange = BleCommandExchange(controller)
+
+        val call = async {
+            exchange.sendAndAwait(
+                packet = QtProtocolCodec.generateOriginal(QtCommand.READ_STATE),
+                expectedCommand = QtCommand.READ_STATE,
+                acceptGenericAck = false,
+                timeoutMillis = 60_000,
+            )
+        }
+        runCurrent()
+
+        // Same address, new armed value — a benign heartbeat refresh, not a drop.
+        val ready = controller.state.value as BleSessionState.Ready
+        controller.state.value = ready.copy(armed = com.karr.key.protocol.QtSecurityState.ARMED)
+        runCurrent()
+        assertTrue("a same-unit heartbeat must not abort the exchange", !call.isCompleted)
+
+        // The real response still resolves it normally.
+        controller.notifications.emit(matching)
+        runCurrent()
+        assertTrue(call.await() is BleCommandExchangeResult.Acknowledged)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aScanStartedWhileStillConnectedDoesNotAbortTheExchange() = runTest {
+        // startScan() can publish Scanning while a manual GATT is still live, so an in-flight command
+        // must NOT be aborted on that transition — its response may still arrive. (A genuine drop
+        // never surfaces as Scanning; it becomes Reconnecting/Idle/Error, which the guard does catch.)
+        val matching = QtProtocolCodec.generateOriginal(QtCommand.READ_STATE, byteArrayOf(0x00))
+        val controller = FakeBleController { _, _ -> Result.success(Unit) }
+        val exchange = BleCommandExchange(controller)
+
+        val call = async {
+            exchange.sendAndAwait(
+                packet = QtProtocolCodec.generateOriginal(QtCommand.READ_STATE),
+                expectedCommand = QtCommand.READ_STATE,
+                acceptGenericAck = false,
+                timeoutMillis = 60_000,
+            )
+        }
+        runCurrent()
+
+        controller.state.value = BleSessionState.Scanning
+        runCurrent()
+        assertTrue("a scan while still connected must not abort the exchange", !call.isCompleted)
+
+        // The response still resolves it normally.
+        controller.notifications.emit(matching)
+        runCurrent()
+        assertTrue(call.await() is BleCommandExchangeResult.Acknowledged)
+    }
 }
 
 private fun ByteArray.command(): QtCommand? =
