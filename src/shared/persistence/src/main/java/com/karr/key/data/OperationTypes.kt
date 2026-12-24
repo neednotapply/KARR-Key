@@ -27,3 +27,6 @@ data class LocalOperation(
     val updatedUtc: Instant,
     val lastError: String?,
 )
+
+/** Newest first by creation time — the order the history UI and reports present. */
+fun List<LocalOperation>.newestFirst(): List<LocalOperation> = sortedByDescending { it.createdUtc }

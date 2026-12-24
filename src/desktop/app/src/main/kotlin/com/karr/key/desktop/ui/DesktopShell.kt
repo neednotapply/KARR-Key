@@ -560,6 +560,7 @@ fun KarrDesktopApp(
                                 mapHistoryStore = mapHistoryStore,
                                 deviceReadStore = deviceReadStore,
                                 deviceProfileStore = deviceProfileStore,
+                                operationStore = operationStore,
                                 section = route.section,
                                 onSectionSelected = navigation::updateSettingsSection,
                                 onProvisioningChanged = { provisioningRevision++ },

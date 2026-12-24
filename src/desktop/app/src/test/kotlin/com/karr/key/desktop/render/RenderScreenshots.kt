@@ -16,6 +16,10 @@ import com.karr.key.ble.KarrCandidateTier
 import com.karr.key.ble.KarrDeviceClassification
 import com.karr.key.ble.TimedVehicleEvent
 import com.karr.key.ble.VehicleEventRecord
+import com.karr.key.core.UserRole
+import com.karr.key.data.LocalOperation
+import com.karr.key.data.LocalOperationState
+import com.karr.key.desktop.ui.ActivityHistory
 import com.karr.key.desktop.ui.DiscoveredDeviceCard
 import com.karr.key.desktop.ui.FavoriteAutoConnectCard
 import com.karr.key.desktop.ui.InhibitEditor
@@ -32,6 +36,7 @@ import com.karr.key.protocol.ViolationInhibit
 import com.karr.key.protocol.ViolationInhibitInput
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
+import java.time.Instant
 
 private const val SCALE = 2f
 
@@ -152,6 +157,46 @@ fun main(args: Array<String>) {
     // headline so a first-run user knows what to check.
     render(out, "scan-empty-state", widthDp = 560, heightDp = 120) {
         ScanEmptyState(scanning = false)
+    }
+
+    val historyNow = Instant.parse("2026-12-24T18:00:00Z")
+    fun historyOp(
+        type: String,
+        state: LocalOperationState,
+        minutesAgo: Long,
+        error: String? = null,
+    ) = LocalOperation(
+        id = type + minutesAgo,
+        role = UserRole.entries.first(),
+        type = type,
+        scope = "KARR QT6",
+        payload = "payload_bytes=0",
+        idempotencyKey = type + minutesAgo,
+        state = state,
+        attempts = if (error != null) 2 else 1,
+        createdUtc = historyNow.minusSeconds(minutesAgo * 60),
+        updatedUtc = historyNow.minusSeconds(minutesAgo * 60),
+        lastError = error,
+    )
+    render(out, "operation-history-populated", widthDp = 600, heightDp = 900) {
+        ActivityHistory(
+            operations = listOf(
+                historyOp("BLE_LOCK_DOORS", LocalOperationState.SUCCEEDED, 0),
+                historyOp("BLE_READ_STATE", LocalOperationState.SUCCEEDED, 5),
+                historyOp(
+                    "BLE_READ_VIN",
+                    LocalOperationState.FAILED_PERMANENT,
+                    120,
+                    "Unit rejected the command (invalid mode).",
+                ),
+                historyOp("BLE_UNLOCK_DOORS", LocalOperationState.IN_FLIGHT, 1_440),
+                historyOp("AUTO_LOCK_DOORS", LocalOperationState.SUCCEEDED, 4_320),
+            ),
+            now = historyNow,
+        )
+    }
+    render(out, "operation-history-empty", widthDp = 600, heightDp = 200) {
+        ActivityHistory(operations = emptyList(), now = historyNow)
     }
 }
 

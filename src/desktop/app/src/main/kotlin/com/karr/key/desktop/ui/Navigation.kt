@@ -36,6 +36,7 @@ internal enum class SettingsSection(val label: String) {
     ACCESS_KEYS("Access keys"),
     MAP("Map"),
     DIAGNOSTICS("Diagnostics"),
+    ACTIVITY("Activity"),
 }
 
 internal sealed interface AppRoute {

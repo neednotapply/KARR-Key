@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -37,9 +38,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -49,7 +53,10 @@ import com.karr.key.ble.KarrGatt
 import com.karr.key.data.LocalDeviceProfileStore
 import com.karr.key.data.LocalDeviceReadStore
 import com.karr.key.data.LocalMapHistoryStore
+import com.karr.key.data.LocalOperation
+import com.karr.key.data.LocalOperationStore
 import com.karr.key.data.MapHistoryImportSummary
+import com.karr.key.data.OperationHistoryFormatter
 import com.karr.key.protocol.DeviceKeyProvisioning
 import com.karr.key.protocol.DeviceKeyPurpose
 import com.karr.key.protocol.PacketParseResult
@@ -60,6 +67,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
 
 @Composable
 internal fun SettingsScreen(
@@ -68,6 +76,7 @@ internal fun SettingsScreen(
     mapHistoryStore: LocalMapHistoryStore,
     deviceReadStore: LocalDeviceReadStore,
     deviceProfileStore: LocalDeviceProfileStore,
+    operationStore: LocalOperationStore,
     section: SettingsSection,
     onSectionSelected: (SettingsSection) -> Unit,
     onProvisioningChanged: () -> Unit,
@@ -443,6 +452,10 @@ internal fun SettingsScreen(
                 onSendReadState = sendReadState,
                 modifier = sectionModifier,
             )
+            SettingsSection.ACTIVITY -> ActivitySection(
+                operationStore = operationStore,
+                modifier = sectionModifier,
+            )
         }
     }
 
@@ -481,6 +494,117 @@ internal fun SettingsScreen(
                 }
                 SelectedSection(Modifier.weight(1f))
             }
+        }
+    }
+}
+
+@Composable
+private fun ActivitySection(
+    operationStore: LocalOperationStore,
+    modifier: Modifier = Modifier,
+) {
+    var loaded by remember(operationStore) {
+        mutableStateOf<Pair<List<LocalOperation>, Instant>?>(null)
+    }
+    LaunchedEffect(operationStore) {
+        loaded = withContext(Dispatchers.IO) { operationStore.recent(limit = 200) } to Instant.now()
+    }
+    ActivityHistory(
+        operations = loaded?.first.orEmpty(),
+        now = loaded?.second,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun ActivityHistory(
+    operations: List<LocalOperation>,
+    now: Instant?,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 20.dp, end = 16.dp, bottom = 32.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SectionHeader(
+                    title = "Operation history",
+                    supportingText = "Commands sent from this device, newest first. " +
+                        "Stored only on this device.",
+                    modifier = Modifier.weight(1f),
+                )
+                if (now != null && operations.isNotEmpty()) {
+                    CopyButton(
+                        text = OperationHistoryFormatter.plainTextReport(operations, now),
+                        modifier = Modifier.testTag("operation-history-copy"),
+                        contentDescription = "Copy operation history",
+                    )
+                }
+            }
+        }
+        item {
+            Text(
+                text = if (now == null) {
+                    "Loading operation history."
+                } else {
+                    OperationHistoryFormatter.summaryLabel(operations.size)
+                },
+                modifier = Modifier
+                    .testTag(if (now == null) "operation-history-loading" else "operation-history-status")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (now != null) {
+            items(operations, key = { it.id }) { operation ->
+                OperationHistoryRow(operation, now)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OperationHistoryRow(operation: LocalOperation, now: Instant) {
+    val failed = OperationHistoryFormatter.isFailure(operation.state)
+    OutlinedCard(
+        Modifier
+            .fillMaxWidth()
+            .testTag("operation-history-row")
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                OperationHistoryFormatter.title(operation),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                OperationHistoryFormatter.markedStateLabel(operation.state),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (failed) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (OperationHistoryFormatter.isPending(operation.state)) {
+                    FontStyle.Italic
+                } else {
+                    FontStyle.Normal
+                },
+            )
+            Text(
+                OperationHistoryFormatter.relativeTime(operation.createdUtc, now),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                OperationHistoryFormatter.detail(operation),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

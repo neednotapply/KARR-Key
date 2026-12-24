@@ -1015,6 +1015,7 @@ private fun KeyShell(
                                 mapHistoryStore = mapHistoryStore,
                                 deviceReadStore = deviceReadStore,
                                 deviceProfileStore = deviceProfileStore,
+                                operationStore = operationStore,
                                 section = route.section,
                                 onSectionSelected = navigation::updateSettingsSection,
                                 onProvisioningChanged = onProvisioningChanged,

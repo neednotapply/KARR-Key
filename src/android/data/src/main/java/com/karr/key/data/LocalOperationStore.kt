@@ -85,7 +85,7 @@ class LocalOperationStore(
             selectionArgs = null,
             orderBy = "created_utc DESC",
             limit = limit,
-        )
+        ).newestFirst()
     }
 
     private fun query(

@@ -4,6 +4,7 @@ import com.karr.key.core.UserRole
 import com.karr.key.data.LocalOperation
 import com.karr.key.data.LocalOperationState
 import com.karr.key.data.StringCipher
+import com.karr.key.data.newestFirst
 import java.time.Instant
 import java.util.UUID
 import org.json.JSONArray
@@ -54,7 +55,7 @@ class DesktopOperationStore(
     }
 
     fun recent(limit: Int = 100): List<LocalOperation> = synchronized(lock) {
-        readAll().sortedByDescending { it.createdUtc }.take(limit)
+        readAll().newestFirst().take(limit)
     }
 
     fun updateState(id: String, state: LocalOperationState, attempts: Int, lastError: String? = null) {
