@@ -526,3 +526,35 @@ experimental / arming) and `LEARN_DOORS` is a reversible state change, so a forc
 inconsistent with its peers (clear-violations, the installer output tests). The blast radius is
 bounded instead by the installer role, the CAN-fitted and Installer-mode gates, the sweep
 exclusion, and the per-unit provisioned-key handshake (no bundled universal credentials).
+
+## Update 2026-12-23 — UX-parity audit of the non-protocol surface; favorite-vehicle added
+
+The protocol-coverage work above is complete, so this pass looked past the protocol at the
+customer app's (QTAP) **non-protocol, user-facing surface** — the scan/connect flow, in-app
+messaging and popups, the diagnostic screen, error-code wording, help/instructions, and the menu
+pages — to find conveniences our apps had not mirrored. Method: parallel readers over the
+decompiled page, view-model and service classes (`BluetoothScan`, `BleBond`, the message/toast
+helpers, `DiagnosticMode` and its message models, the error enums, `KarrHelp`, `Instructions`,
+the menu pages), each extracting only what the *user* sees and does, flagged for whether it leans
+on the QTAP account/server.
+
+**Conclusion: the non-protocol UX is overwhelmingly server/account-bound**, and that part is out
+of scope by design (we run no server and hold no accounts): the command-delivery messages
+("delivered -- 1-5 minutes to process", "the server responded ..."), the diagnostic screen (a
+server-supplied code->message pass/fail catalog), account-filtered help, and login/logout. The
+remainder is either already mirrored (our non-blocking Snackbar feedback vs. their toasts; the
+scan and Bluetooth-off prompts) or an anti-pattern not worth copying (navigation handlers that
+silently swallow exceptions).
+
+**The one genuine, in-scope gap was the "favorite vehicle."** QTAP remembers a single favorite
+unit and leans on it in the scan flow ("SEARCHING FOR FAVORITE" / "CONNECTING TO FAVORITE" /
+"Favorite not in range"). Our apps had no favorite / saved / preferred-unit concept at all. This
+is a pure usability feature over no new protocol, now added to both apps this session: persist
+one chosen unit by BLE address, star it on its scan card, and pin it to the top of the list
+(auto-connect-to-favorite deliberately deferred to a follow-up). Because our app can connect to
+units that are **not** the user's, the favorite is also the prerequisite for an on-device "where
+I parked" (the phone-GPS-on-lock convenience noted in the prior update): a parking memory must be
+limited to a unit the user has marked as their own, or it could store a bystander's location.
+
+Not pursued: QTAP's phone-location-on-lock upload to its server (we store nothing server-side);
+the server diagnostic-message catalog; account / login and help filtering.
