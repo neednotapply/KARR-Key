@@ -9,6 +9,7 @@ import com.karr.key.core.KarrTrace
 import com.karr.key.data.AutoConnectReadPreferences
 import com.karr.key.data.EncryptedDeviceKeyStore
 import com.karr.key.data.EncryptedLocalValueStore
+import com.karr.key.data.FavoriteDevicePreferences
 import com.karr.key.data.KarrCarServices
 import com.karr.key.protocol.LegacyDeviceAuthenticator
 
@@ -20,6 +21,9 @@ class KarrApplication : Application(), KarrCarServices {
         private set
 
     lateinit var autoConnectReadPreferences: AutoConnectReadPreferences
+        private set
+
+    lateinit var favoriteDevicePreferences: FavoriteDevicePreferences
         private set
 
     override fun onCreate() {
@@ -39,6 +43,7 @@ class KarrApplication : Application(), KarrCarServices {
             EncryptedLocalValueStore(this),
         )
         autoConnectReadPreferences = AutoConnectReadPreferences(this)
+        favoriteDevicePreferences = FavoriteDevicePreferences(this)
         val androidController = AndroidBleController(
             context = this,
             authenticator = LegacyDeviceAuthenticator(deviceKeys),

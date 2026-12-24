@@ -17,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -39,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
@@ -57,13 +59,15 @@ internal fun DeviceCenterScreen(
     onAutoConnectReadEnabledChanged: (Boolean) -> Unit,
     autoConnectSendOperationId: String,
     onAutoConnectSendOperationSelected: (String) -> Unit,
+    favoriteAddress: String?,
+    onToggleFavorite: (DiscoveredDevice) -> Unit,
     requestPermissions: (((Boolean) -> Unit) -> Unit),
     snackbar: SnackbarHostState,
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
     val devices by controller.devices.collectAsState()
-    val karrDevices = karrDevicesForConnection(devices)
+    val karrDevices = karrDevicesForConnection(devices, favoriteAddress)
     val otherDevices = otherDevicesForConnection(devices)
     val karrUnitCount = karrDevices.size
     val nearbyCount = devices.size
@@ -99,6 +103,8 @@ internal fun DeviceCenterScreen(
         onAutoConnectReadEnabledChanged = onAutoConnectReadEnabledChanged,
         autoConnectSendOperationId = autoConnectSendOperationId,
         onAutoConnectSendOperationSelected = onAutoConnectSendOperationSelected,
+        favoriteAddress = favoriteAddress,
+        onToggleFavorite = onToggleFavorite,
         onScan = startScan,
         onStopScan = controller::stopScan,
         onDisconnect = controller::disconnect,
@@ -258,6 +264,8 @@ private fun ConnectionSection(
     onAutoConnectReadEnabledChanged: (Boolean) -> Unit,
     autoConnectSendOperationId: String,
     onAutoConnectSendOperationSelected: (String) -> Unit,
+    favoriteAddress: String?,
+    onToggleFavorite: (DiscoveredDevice) -> Unit,
     onScan: () -> Unit,
     onStopScan: () -> Unit,
     onDisconnect: () -> Unit,
@@ -389,6 +397,8 @@ private fun ConnectionSection(
                     } else {
                         null
                     },
+                    isFavorite = device.address.equals(favoriteAddress, ignoreCase = true),
+                    onToggleFavorite = { onToggleFavorite(device) },
                 )
             }
         }
@@ -429,6 +439,8 @@ private fun DiscoveredDeviceCard(
     device: DiscoveredDevice,
     vulnerability: KarrVulnerabilityStatus?,
     onConnect: (() -> Unit)?,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
 ) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(
@@ -437,10 +449,52 @@ private fun DiscoveredDeviceCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                device.name ?: "Unnamed BLE device",
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    device.name ?: "Unnamed BLE device",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (isFavorite) {
+                    Text(
+                        "Favorite",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                if (onToggleFavorite != null) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("favorite-toggle:${device.address}"),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isFavorite) {
+                                    Res.drawable.ic_star
+                                } else {
+                                    Res.drawable.ic_star_border
+                                },
+                            ),
+                            contentDescription = if (isFavorite) {
+                                "Remove favorite"
+                            } else {
+                                "Set as favorite"
+                            },
+                            tint = if (isFavorite) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
             CodeSurface("${device.address}  RSSI ${device.rssi}")
             val isConfirmed =
                 device.classification.tier == KarrCandidateTier.CONFIRMED_FORMAT
@@ -559,11 +613,15 @@ internal fun scanCountLabel(
 
 internal fun karrDevicesForConnection(
     devices: List<DiscoveredDevice>,
+    favoriteAddress: String? = null,
 ): List<DiscoveredDevice> = devices
     .asSequence()
     .filter { it.classification.isCandidate }
     .sortedWith(
-        compareByDescending<DiscoveredDevice> { it.rssi }
+        compareByDescending<DiscoveredDevice> {
+            it.address.equals(favoriteAddress, ignoreCase = true)
+        }
+            .thenByDescending { it.rssi }
             .thenBy { it.name ?: it.address },
     )
     .toList()

@@ -82,13 +82,16 @@ import com.karr.key.ble.BleCommandExchangeResult
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleModeChangeExchange
 import com.karr.key.ble.BleSessionState
+import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.TimedVehicleEvent
+import com.karr.key.ble.nextFavorite
 import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.ble.vehicleEvents
 import com.karr.key.core.KarrTrace
 import com.karr.key.core.ResearchAccess
 import com.karr.key.core.Session
 import com.karr.key.data.AutoConnectReadPreferences
+import com.karr.key.data.FavoriteDevicePreferences
 import com.karr.key.data.LocalDeviceProfileStore
 import com.karr.key.data.LocalDeviceReadStore
 import com.karr.key.data.LocalMapHistoryStore
@@ -151,6 +154,7 @@ fun KarrKeyApp(
     deviceReadStore: LocalDeviceReadStore,
     deviceProfileStore: LocalDeviceProfileStore,
     autoConnectReadPreferences: AutoConnectReadPreferences,
+    favoriteDevicePreferences: FavoriteDevicePreferences,
     requestBlePermissions: (((Boolean) -> Unit) -> Unit),
     requestMapLocationPermissions: (((Boolean) -> Unit) -> Unit),
     requestMapHistoryExport: (((Result<Int>) -> Unit) -> Unit),
@@ -188,6 +192,9 @@ fun KarrKeyApp(
     }
     var autoConnectSendOperationId by remember {
         mutableStateOf(autoConnectReadPreferences.operationId)
+    }
+    var favoriteAddress by remember {
+        mutableStateOf(favoriteDevicePreferences.favoriteAddress)
     }
     val autoReadExchange = remember(bleController) { BleCommandExchange(bleController) }
     val autoModeChangeExchange = remember(bleController) { BleModeChangeExchange(bleController) }
@@ -633,6 +640,13 @@ fun KarrKeyApp(
             autoConnectSendOperationId = operationId
             autoConnectReadPreferences.operationId = operationId
         },
+        favoriteAddress = favoriteAddress,
+        onToggleFavorite = { device ->
+            val selection = nextFavorite(favoriteAddress, device)
+            favoriteAddress = selection.address
+            favoriteDevicePreferences.favoriteAddress = selection.address
+            favoriteDevicePreferences.favoriteName = selection.name
+        },
         onProvisioningChanged = { provisioningRevision++ },
         requestBlePermissions = requestBlePermissions,
         requestMapLocationPermissions = requestMapLocationPermissions,
@@ -672,6 +686,8 @@ private fun KeyShell(
     onAutoConnectReadEnabledChanged: (Boolean) -> Unit,
     autoConnectSendOperationId: String,
     onAutoConnectSendOperationSelected: (String) -> Unit,
+    favoriteAddress: String?,
+    onToggleFavorite: (DiscoveredDevice) -> Unit,
     onProvisioningChanged: () -> Unit,
     requestBlePermissions: (((Boolean) -> Unit) -> Unit),
     requestMapLocationPermissions: (((Boolean) -> Unit) -> Unit),
@@ -890,6 +906,8 @@ private fun KeyShell(
                                 onAutoConnectReadEnabledChanged = onAutoConnectReadEnabledChanged,
                                 autoConnectSendOperationId = autoConnectSendOperationId,
                                 onAutoConnectSendOperationSelected = onAutoConnectSendOperationSelected,
+                                favoriteAddress = favoriteAddress,
+                                onToggleFavorite = onToggleFavorite,
                                 requestPermissions = requestBlePermissions,
                                 snackbar = snackbar,
                                 modifier = Modifier.fillMaxSize(),

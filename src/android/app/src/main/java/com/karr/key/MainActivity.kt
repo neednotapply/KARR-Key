@@ -185,6 +185,7 @@ class MainActivity : ComponentActivity() {
                     deviceReadStore = deviceReadStore,
                     deviceProfileStore = deviceProfileStore,
                     autoConnectReadPreferences = app.autoConnectReadPreferences,
+                    favoriteDevicePreferences = app.favoriteDevicePreferences,
                     requestBlePermissions = ::requestBlePermissions,
                     requestMapLocationPermissions = ::requestMapLocationPermissions,
                     requestMapHistoryExport = ::requestMapHistoryExport,

@@ -13,6 +13,7 @@ import com.karr.key.data.MapHistoryImportSummary
 import com.karr.key.desktop.data.DesktopAutoConnectPreferences
 import com.karr.key.desktop.data.DesktopDeviceProfileStore
 import com.karr.key.desktop.data.DesktopDeviceReadStore
+import com.karr.key.desktop.data.DesktopFavoriteDevicePreferences
 import com.karr.key.desktop.data.DesktopMapHistoryStore
 import com.karr.key.desktop.data.DesktopOperationStore
 import com.karr.key.desktop.data.FileSecureValueStore
@@ -62,6 +63,7 @@ fun main() {
     val deviceReadStore = DesktopDeviceReadStore(cipher)
     val deviceProfileStore = DesktopDeviceProfileStore(cipher)
     val autoConnectPreferences = DesktopAutoConnectPreferences()
+    val favoriteDevicePreferences = DesktopFavoriteDevicePreferences()
 
     val controller = selectController(deviceKeys)
 
@@ -87,6 +89,7 @@ fun main() {
                     deviceReadStore = deviceReadStore,
                     deviceProfileStore = deviceProfileStore,
                     autoConnectPreferences = autoConnectPreferences,
+                    favoriteDevicePreferences = favoriteDevicePreferences,
                     traceLog = traceLog,
                     requestMapHistoryExport = { onResult ->
                         exportMapHistory(mapHistoryStore, deviceReadStore, deviceProfileStore, onResult)

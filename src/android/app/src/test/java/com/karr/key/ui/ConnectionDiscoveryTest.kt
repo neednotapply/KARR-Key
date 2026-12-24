@@ -80,6 +80,26 @@ class ConnectionDiscoveryTest {
     }
 
     @Test
+    fun favoriteUnitSortsFirstRegardlessOfRssiAndAddressCase() {
+        val devices = listOf(
+            device("00:00:00:00:00:0A", "weak favorite", -95, KarrCandidateTier.CONFIRMED_FORMAT),
+            device("00:00:00:00:00:02", "strong", -30, KarrCandidateTier.CONFIRMED_FORMAT),
+            device("00:00:00:00:00:03", "middle", -60, KarrCandidateTier.POSSIBLE),
+            device("00:00:00:00:00:04", "speaker", -20, KarrCandidateTier.OTHER),
+        )
+
+        assertEquals(
+            listOf("00:00:00:00:00:0A", "00:00:00:00:00:02", "00:00:00:00:00:03"),
+            karrDevicesForConnection(devices, "00:00:00:00:00:0a").map { it.address },
+        )
+        // A favorite that is not a KARR candidate is not pulled into the list.
+        assertEquals(
+            listOf("00:00:00:00:00:02", "00:00:00:00:00:03", "00:00:00:00:00:0A"),
+            karrDevicesForConnection(devices, "00:00:00:00:00:04").map { it.address },
+        )
+    }
+
+    @Test
     fun onlyKarrCandidatesCarryAnUnknownVulnerabilityStatus() {
         fun badge(tier: KarrCandidateTier, recorded: KarrVulnerabilityStatus? = null) =
             device("00:00:00:00:00:01", "unit", -40, tier).vulnerabilityBadgeStatus(recorded)

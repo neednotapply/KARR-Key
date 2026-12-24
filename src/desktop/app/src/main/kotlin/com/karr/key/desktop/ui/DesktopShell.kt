@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.TimedVehicleEvent
+import com.karr.key.ble.nextFavorite
 import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.ble.vehicleEvents
 import com.karr.key.core.KarrTrace
@@ -58,6 +59,7 @@ import com.karr.key.data.MapHistoryImportSummary
 import com.karr.key.desktop.data.DesktopAutoConnectPreferences
 import com.karr.key.desktop.data.DesktopDeviceProfileStore
 import com.karr.key.desktop.data.DesktopDeviceReadStore
+import com.karr.key.desktop.data.DesktopFavoriteDevicePreferences
 import com.karr.key.desktop.data.DesktopMapHistoryStore
 import com.karr.key.desktop.data.DesktopOperationStore
 import com.karr.key.desktop.map.DesktopMapScreen
@@ -98,6 +100,7 @@ fun KarrDesktopApp(
     deviceReadStore: DesktopDeviceReadStore,
     deviceProfileStore: DesktopDeviceProfileStore,
     autoConnectPreferences: DesktopAutoConnectPreferences,
+    favoriteDevicePreferences: DesktopFavoriteDevicePreferences,
     traceLog: TraceLog,
     requestMapHistoryExport: (((Result<Int>) -> Unit) -> Unit),
     requestMapHistoryImport: (((Result<MapHistoryImportSummary>) -> Unit) -> Unit),
@@ -126,6 +129,7 @@ fun KarrDesktopApp(
 
     var autoConnectReadEnabled by remember { mutableStateOf(autoConnectPreferences.enabled) }
     var autoConnectSendOperationId by remember { mutableStateOf(autoConnectPreferences.operationId) }
+    var favoriteAddress by remember { mutableStateOf(favoriteDevicePreferences.favoriteAddress) }
     var operationsQuery by remember { mutableStateOf("") }
     var operationsFilters by remember { mutableStateOf(OperationFilters()) }
     val operationsListState = rememberLazyListState()
@@ -357,6 +361,13 @@ fun KarrDesktopApp(
                                 onAutoConnectSendOperationSelected = {
                                     autoConnectSendOperationId = it
                                     autoConnectPreferences.operationId = it
+                                },
+                                favoriteAddress = favoriteAddress,
+                                onToggleFavorite = { device ->
+                                    val selection = nextFavorite(favoriteAddress, device)
+                                    favoriteAddress = selection.address
+                                    favoriteDevicePreferences.favoriteAddress = selection.address
+                                    favoriteDevicePreferences.favoriteName = selection.name
                                 },
                                 requestPermissions = requestPermissions,
                                 snackbar = snackbar,
