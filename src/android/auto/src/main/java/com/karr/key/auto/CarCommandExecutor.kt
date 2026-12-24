@@ -13,6 +13,7 @@ import com.karr.key.data.LocalOperationState
 import com.karr.key.data.LocalOperationStore
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
+import com.karr.key.protocol.LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtDecodedResponse
 import com.karr.key.protocol.QtErrorCode
@@ -76,6 +77,9 @@ internal fun CarOperationOutcome.readResult(operationLabel: String): CarReadResu
  * status gating. Each is a multi-step, multi-second automated sequence that's a reasonable phone
  * convenience but not something that should silently kick off from a car head unit tap — a
  * mode-blocked operation here just reports the block reason instead of auto-resolving it.
+ *
+ * The one follow-up it does make is a single read-only READ_MODE after an arm/disarm command, so
+ * the connected screen's armed line isn't left stale. It neither retries nor changes the outcome.
  */
 internal class CarCommandExecutor(
     private val controller: BleController,
@@ -143,7 +147,53 @@ internal class CarCommandExecutor(
         executableAction.targetMode?.let { targetMode ->
             return executeModeChange(executableAction, targetMode, storedOperation?.id)
         }
-        return executeStandardCommand(executableAction, unitModel, storedOperation?.id)
+        val outcome = executeStandardCommand(executableAction, unitModel, storedOperation?.id)
+        // Whatever the outcome: a command that timed out may still have reached the unit.
+        if (changesSecurityState(executableAction)) refreshSecurityState()
+        return outcome
+    }
+
+    /**
+     * One READ_STATE for the connected screen's live status, or null if it couldn't be read. Not
+     * logged as an operation; [record] saves it to the read history (once per connection).
+     */
+    suspend fun readLiveState(
+        session: Session,
+        unitModel: KarrUnitModel?,
+        unitMode: KarrDeviceMode?,
+        record: Boolean,
+    ): QtDecodedResponse? {
+        val operation = CarOperationPolicy.carVisibleOperations(session)
+            .firstOrNull { it.command == QtCommand.READ_STATE } ?: return null
+        val blockingReason = CarOperationPolicy.blockingReason(
+            operation = operation,
+            session = session,
+            deviceAuthenticated = true,
+            unitModel = unitModel,
+            unitMode = unitMode,
+        )
+        if (blockingReason != null) return null
+        val action = CarOperationPolicy.customerBinding(operation)?.action ?: return null
+        val result = exchange.sendAndAwait(
+            packet = action.packet(),
+            expectedCommand = action.command,
+            acceptGenericAck = false,
+            timeoutMillis = LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS,
+        )
+        val response = (result as? BleCommandExchangeResult.Acknowledged)?.response ?: return null
+        val decoded = QtResponseDecoder.decode(response, unitModel)
+        if (record) recordReadIfApplicable(action.command, action.mutating, decoded, unitModel)
+        return decoded
+    }
+
+    /** The controller folds any READ_MODE reply into the session state, so the result is unused. */
+    private suspend fun refreshSecurityState() {
+        exchange.sendAndAwait(
+            packet = QtProtocolCodec.generateOriginal(QtCommand.READ_MODE, byteArrayOf(0)),
+            expectedCommand = QtCommand.READ_MODE,
+            acceptGenericAck = false,
+            timeoutMillis = SECURITY_REFRESH_TIMEOUT_MILLIS,
+        )
     }
 
     private suspend fun runPreflight(action: RecoveredDeviceAction): RecoveredPreflightDecision {
@@ -343,3 +393,9 @@ internal class CarCommandExecutor(
         }
     }
 }
+
+/** Whether [action] arms or disarms the unit (the lock and unlock commands). */
+internal fun changesSecurityState(action: RecoveredDeviceAction): Boolean =
+    action.expectedSecurityState != null
+
+private const val SECURITY_REFRESH_TIMEOUT_MILLIS = 3_000L

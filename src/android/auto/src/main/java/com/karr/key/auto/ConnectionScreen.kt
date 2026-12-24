@@ -11,7 +11,9 @@ import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.constraints.ConstraintManager
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BlePermissions
 import com.karr.key.ble.BleSessionState
@@ -23,11 +25,15 @@ import com.karr.key.data.KarrCarServices
 import com.karr.key.data.LocalKeyRepository
 import com.karr.key.data.LocalMapHistoryStore
 import com.karr.key.protocol.DeviceKeyPurpose
+import com.karr.key.protocol.LIVE_STATUS_POLL_INTERVAL_MILLIS
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 
 internal class ConnectionScreen(
     carContext: CarContext,
@@ -39,8 +45,17 @@ internal class ConnectionScreen(
     /** Addresses in the order the scan list last showed them, so rows don't jump as signals vary. */
     private var shownScanOrder: List<String> = emptyList()
 
+    /** Polled vehicle state of the connected unit; reset whenever the connection changes. */
+    private var live = CarLiveStatus()
+
     init {
-        services.bleController.state.onEach { invalidate() }.launchIn(lifecycleScope)
+        services.bleController.state
+            .onEach { state ->
+                live = live.connectedTo((state as? BleSessionState.Ready)?.address)
+                invalidate()
+            }
+            .launchIn(lifecycleScope)
+        pollLiveStatusWhileStarted()
         // Discoveries change only `devices`: Scanning is a data object, so `state` never re-emits.
         services.bleController.devices
             .visibleAddressChanges(::scanListDevices)
@@ -49,6 +64,50 @@ internal class ConnectionScreen(
             }
             .launchIn(lifecycleScope)
     }
+
+    /**
+     * Mirrors the phone's live-status poll: read-only, and only while this screen is visible. It
+     * stops as soon as another screen covers this one and reads again immediately on return.
+     */
+    private fun pollLiveStatusWhileStarted() {
+        lifecycleScope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                services.bleController.state
+                    .map { (it as? BleSessionState.Ready)?.address }
+                    .distinctUntilChanged()
+                    .collectLatest { address ->
+                        if (address == null) return@collectLatest
+                        while (true) {
+                            // A sibling job, so covering the screen (e.g. opening Operations) ends the
+                            // loop without abandoning a read halfway through its BLE write.
+                            lifecycleScope.launch { pollLiveStatus(address) }.join()
+                            delay(LIVE_STATUS_POLL_INTERVAL_MILLIS)
+                        }
+                    }
+            }
+        }
+    }
+
+    private suspend fun pollLiveStatus(address: String) {
+        val ready = services.bleController.state.value as? BleSessionState.Ready ?: return
+        if (ready.address != address) return
+        live = live.connectedTo(address)
+        val decoded = executor.readLiveState(
+            session = currentSession(),
+            unitModel = ready.unitModel,
+            unitMode = ready.unitMode,
+            record = !live.recorded,
+        ) ?: return
+        val before = live.status
+        live = live.observed(address, decoded)
+        if (vehicleStatusChanged(before, live.status)) invalidate()
+    }
+
+    private fun currentSession(): Session = ResearchAccess.restrictSession(
+        base = LocalKeyRepository().localSession(),
+        customerKeyProvisioned = services.deviceKeys.isProvisioned(DeviceKeyPurpose.CUSTOMER),
+        dealerKeyProvisioned = services.deviceKeys.isProvisioned(DeviceKeyPurpose.DEALER),
+    )
 
     // The host caps list length; reserve one slot for the always-appended map row.
     private fun scanListDevices(devices: List<DiscoveredDevice>): List<DiscoveredDevice> =
@@ -76,11 +135,7 @@ internal class ConnectionScreen(
                 .build()
         }
 
-        val session = ResearchAccess.restrictSession(
-            base = LocalKeyRepository().localSession(),
-            customerKeyProvisioned = services.deviceKeys.isProvisioned(DeviceKeyPurpose.CUSTOMER),
-            dealerKeyProvisioned = services.deviceKeys.isProvisioned(DeviceKeyPurpose.DEALER),
-        )
+        val session = currentSession()
 
         return when (val state = services.bleController.state.value) {
             is BleSessionState.Ready -> readyTemplate(state, session)
@@ -88,7 +143,10 @@ internal class ConnectionScreen(
         }
     }
 
+    // Status is folded into two rows to stay within the host's list limit (as low as six rows).
+    // Row titles stay fixed and only the text changes, so the host treats a poll as a refresh.
     private fun readyTemplate(state: BleSessionState.Ready, session: Session): Template {
+        val (vehicleLine, batteryAndDoorsLine) = vehicleStatusLines(live.status)
         val itemList = ItemList.Builder()
             .addItem(
                 Row.Builder()
@@ -97,6 +155,14 @@ internal class ConnectionScreen(
                         "Connected" +
                             (state.unitModel?.let { model -> " · ${model.displayName}" } ?: ""),
                     )
+                    .addText(securityLine(state.armed, state.unitMode))
+                    .build(),
+            )
+            .addItem(
+                Row.Builder()
+                    .setTitle("Vehicle status")
+                    .addText(vehicleLine)
+                    .addText(batteryAndDoorsLine)
                     .build(),
             )
             .addItem(
