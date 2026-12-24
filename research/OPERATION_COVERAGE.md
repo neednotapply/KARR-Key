@@ -828,7 +828,7 @@ exhausted to the standard recorded above.
 ## Update 2026-12-24 — DR1 CAN `READ_SPECIFIC_SETTING` value decode confirmed against the on-unit capture
 
 Cross-checking the evidence repo's `dr1_field_compatibility.md` — a Command-console pass against a
-real **DR1 CAN** unit ([vehicle redacted], firmware v7, User mode, captured 2026-08-17) — against our
+real **DR1 CAN** unit (firmware v7, User mode, captured 2026-08-17) — against our
 decoder closes `READ_SPECIFIC_SETTING` for that model with **no gap, and with new hardware
 provenance**. `QtResponseDecoder.decodeSpecificSetting` already renders the two-byte
 `{selector, value}` response as plain text, and for `KarrUnitModel.DR1_CAN` routes the value byte
@@ -940,3 +940,103 @@ re-surface the same fields one at a time. They would add operations-list clutter
 and no setting is reachable *only* via `READ_SPECIFIC_SETTING`. The settings-read surface is
 therefore complete; the single `read-specific-setting` operation is retained as a targeted-read
 demonstration of the recovered command, and no further selectors are warranted.
+
+## Update 2026-12-24 — first-hand decompile of all three apps (provenance upgrade; live-CAN, firmware and CAN-profile questions resolved)
+
+An earlier note closed with the one open caveat that the remaining frontier "require[s] re-opening
+the dealer/installer decompiles, which are not on hand this session." With the maintainer's
+authorization to use local RE tooling, that is now done. All three APKs' managed assemblies were
+extracted and decompiled first-hand — Xamarin `assemblies.blob` (XABA assembly store) → per-assembly
+`XALZ`/LZ4 inflate → `ilspycmd` — and read directly: dealer `FRMBLEDealerApp` + `WebhouseStandard`,
+installer `FRMSWTBLEInstaller` + `WebhouseStandard`, customer `QTAP`. This upgrades the basis for the
+protocol findings from summarized (`KNOWN_DATA.md` + the on-hand QTAP pass) to **direct source**, and
+it surfaced **no new app feature or decoder gap**. The confirmations, the live-CAN answer, and the
+firmware / CAN-profile findings (a maintainer request) follow.
+
+### Protocol confirmations (now first-hand)
+
+- **Command enum — exact (dealer only).** The dealer app uses `Quantam.Protocol.EnumQtCommand` (in
+  `WebhouseStandard`), contiguous `0..78` plus `CanMessage=253 / None=254 / AckError=255`, and our
+  `QtCommand` is byte-for-byte identical to it (`LOW_POWER_OR_REPAIR_MODE(46)` = dealer `LowPowerMode`).
+  The **installer does not carry this enum** — it ships its own `FRMSWTBLEInstaller.EnumQTCommand`, the
+  smaller `0x00`–`0x3F` + `PIC2_Ready=67` set (same shape as customer QTAP; `Repair_Mode=46`, none of
+  `0x40`–`0x4E`). So two of the three apps (customer and installer) run the older/smaller set and only
+  the dealer runs the full `0..78`; this was checked per app, not assumed from the dealer.
+- **Framing / crypto — dealer.** The dealer's `QtProtocolParser` (`WebhouseStandard`) is the recovered
+  three-mode frame: `0xAA` original, `0xBB` counter, `0x55` encrypted (16-byte IV + AES-128-CBC over the
+  counter packet, `PaddingMode.Zeros` on encrypt / `None` on decrypt, key = first 16 bytes of the
+  caller-supplied encryption key), two's-complement additive checksum. The **installer's** `QT_Protocol`
+  implements **only** the `0xAA` original frame (same checksum) — no `0xBB`/`0x55`, no counter or
+  encrypted path.
+- **Caller census — including the callerless set.** Every send goes through `TransparentData.Send` /
+  `SendToQueue`. First-hand, **no app sends** `BUS_STATE`, `CAN_LEARN_MODE`, `REMOTE_DEBUG`,
+  `GMLAN_TIMING_READ`, `READ_GPIO`, or `READ_REGISTER` — confirming their callerless status from source,
+  not only the summaries. (`CHECK_CAN_ERRORS` has a receive handler in both dealer and QTAP but no
+  recovered sender.)
+- **Auth / ReadMode — exact.** `TransparentData.DataUpdate` drives `RequestAuth → GenerateHash(mode,
+  challenge, serial, key?) → ProvideAuth`; `AuthSuccess` in counter mode with encryption off provisions
+  `SET_SECURE_KEY` from the `CustomKey` (Section C, out of scope); `READ_MODE` decodes
+  `Mode = Data[0] & 7`, `Armed = (Data[0] & 8) >> 3`, matching `decodeMode`. Behavioral note not
+  previously recorded: the dealer app refuses to transmit any command while device geolocation is off
+  (it geotags operations) — a client gate, not a protocol requirement.
+
+### Live-CAN question — resolved
+
+There is **no live raw-CAN-frame read** in any of the three apps. `CAN_MESSAGE` (`0xFD`) is defined in
+every command enum but across all three full decompiles appears **only** in those enum definitions — no
+sender, no receive handler — so it is firmware-internal/reserved and must never be presented as a usable
+live push. The one unsolicited/live channel is `VEHICLE_EVENT` (`0x0D`); the installer's
+`CanSettings.HandleVehicleEvents` renders its stream live, `Bus Active` / `Bus Sleep` (CAN-bus
+wake/sleep) included, and our `QtResponseDecoder.decodeVehicleEvent` reproduces that dispatcher
+byte-for-byte (ignition at `Data[1]`; door id `Data[2]` + state `Data[1]`; bump kind and valet button at
+`Data[1]`, valet count a little-endian u16 at `Data[2..3]`; arm/disarm and bus state detail-free). CAN
+state otherwise comes from request/response reads — `CHECK_CAN_ERRORS`, `CAN_READ_FLAG`, `CAN_FILENAME`,
+`CAN_FILE_VERSION` — never a stream. In short, "reading the CAN bus live" in these apps *is* the
+`VEHICLE_EVENT` feed, which the app already ships.
+
+### Customer `QTAP` v2.15 runs an older, smaller command set
+
+The customer app carries its own `QTAP.EnumQTCommand`, defined only `0x00`–`0x3F` plus
+`CAN_Message=253 / NONE=254 / ACK_Error=255` and a `PIC2_Ready=67` appended out of order. It has **none**
+of the *other* `0x40`–`0x4E` commands the newer dealer/firmware set carries (`READ_RESET_CAUSE` …
+`SET_SECURE_KEY`) — only that `PIC2_Ready=67` (`0x43`) — and names `0x2E` `Repair_Mode`. The installer
+app shares this same smaller shape. This bears on a QT bench session: a QT unit driven by the customer or
+installer app exercises only the older opcode range; whether a given QT unit answers opcodes above `0x3F`
+is a per-unit/firmware question, not an app-surface one.
+
+### Firmware — not bundled; fetched server-side (maintainer request)
+
+No firmware image ships in any APK (the only non-UI assets are PNGs, fonts, and a Kotlin debug-probe
+stub). The dealer/installer fetch firmware at runtime: on a `READ_FIRMWARE_VERSION` reply the app calls
+`Shared.GetFirmwareFile(version)`, which reads an XML `FirmwareFile` (`<Version>`, `<File>` = Base64
+binary) from the backend firmware list (keyed by unit type and hardware version via
+`AvailableFirmwareUpdates` / `Processor`), caches it offline, and flashes it over
+`BOOTLOAD_ENTER/START/CHUNK/COMPLETE` (second MCU via `BOOTLOAD_ENTER_PIC2`). Extracting an actual image
+therefore needs a backend fetch with dealer credentials — it is **not recoverable from the app package
+alone**. The delivery format and flash path are recorded; the binary is server-side.
+
+### CAN profiles — not bundled; fetched server-side, decryption scheme recovered (maintainer request)
+
+CAN profiles are likewise not in the APKs. The app fetches them from the backend
+(`/api/vehiclecansupport/dev/002/getallfiles` and the per-vehicle `.../filter` lookups; cached offline as
+`offlineSavedCanFiles.*`), each as a Base64 string, then decrypts client-side. The scheme is fully
+recovered from `FRMSWTBLEInstaller.Droid/CanDecrypter.cs` + `BluetoothLE.Example/AesFunction.cs`:
+
+- Decoded bytes are `[16-byte IV][ciphertext]`; `CanDecrypter` splits the leading 16 bytes as the IV.
+- `AesFunction.Decrypt` is **AES-CBC with ISO10126 padding under a static 16-byte key compiled into the
+  installer app** (the `Key` constant in `AesFunction.cs`), with the prepended IV. (The code sets
+  `KeySize = 256` but then assigns a 16-byte `Key`, so the effective cipher is AES-128.)
+
+So a CAN profile obtained from the backend can be decrypted with the recovered scheme; the profile
+*contents* still originate server-side. This is also a security finding — a static, app-embedded content
+key is weak protection, consistent with this doc's earlier "credential-like constants shipped in managed
+code" note. Per the standing rule against reproducing recovered secret values, the literal key bytes are
+**not** committed here; they are a 16-element `byte[]` at the cited source location, recoverable by
+anyone decompiling the installer APK. Separately, app/API string data uses `Crypto.Decrypt` — PBKDF2
+(`Rfc2898DeriveBytes`, fixed salt `"Xamarin Encryptx.QTAP application"`) → Rijndael with a
+caller-supplied password.
+
+Net: a verification and provenance upgrade, not new function. The command space and decode surface remain
+exhausted to the standard recorded above — now confirmed against the actual dealer and installer source —
+and the firmware and CAN-profile delivery/crypto are documented, with the one static key deliberately left
+uncommitted.
