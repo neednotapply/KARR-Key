@@ -85,6 +85,7 @@ import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.TimedVehicleEvent
 import com.karr.key.ble.nextFavorite
+import com.karr.key.ble.shouldConnectFavorite
 import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.ble.vehicleEvents
 import com.karr.key.core.KarrTrace
@@ -195,6 +196,12 @@ fun KarrKeyApp(
     }
     var favoriteAddress by remember {
         mutableStateOf(favoriteDevicePreferences.favoriteAddress)
+    }
+    // Opt-in personal-convenience feature: connect to the starred favorite the moment it appears
+    // in a scan, then stay connected -- no command is ever sent automatically. Mutually exclusive
+    // with the research sweep (autoConnectReadEnabled); enforced in both toggles' change handlers.
+    var favoriteAutoConnectEnabled by remember {
+        mutableStateOf(favoriteDevicePreferences.favoriteAutoConnectEnabled)
     }
     val autoReadExchange = remember(bleController) { BleCommandExchange(bleController) }
     val autoModeChangeExchange = remember(bleController) { BleModeChangeExchange(bleController) }
@@ -364,6 +371,37 @@ fun KarrKeyApp(
                     snackbar.showBleFailureSnackbar(
                         context,
                         failure.message ?: "Auto-connect failed.",
+                    )
+                }
+            }
+        }
+    }
+
+    // Opt-in "auto-connect to my vehicle": separate from the sweep above -- connects to the
+    // starred favorite the moment it appears in a scan, then stays connected. Never sends a
+    // command. Kept as its own LaunchedEffect (not folded into the sweep) because the two are
+    // mutually exclusive and the sweep's own decision/drive logic must not change.
+    LaunchedEffect(favoriteAutoConnectEnabled, favoriteAddress, bleController) {
+        if (!favoriteAutoConnectEnabled) return@LaunchedEffect
+        val favorite = favoriteAddress ?: return@LaunchedEffect
+        bleController.scanObservations.collect { observation ->
+            val isScanning = bleController.state.value is BleSessionState.Scanning
+            if (!shouldConnectFavorite(observation, favorite, enabled = true, isScanning = isScanning)) {
+                return@collect
+            }
+            KarrTrace.log(KarrTrace.SWEEP) {
+                "favorite auto-connect: connecting to " +
+                    "${observation.device.name ?: observation.device.address}"
+            }
+            bleController.connect(observation.device.address).onFailure { failure ->
+                KarrTrace.warn(
+                    KarrTrace.SWEEP,
+                    "favorite auto-connect ${observation.device.address} rejected: ${failure.message}",
+                )
+                scope.launch {
+                    snackbar.showBleFailureSnackbar(
+                        context,
+                        failure.message ?: "Auto-connect to your vehicle failed.",
                     )
                 }
             }
@@ -634,6 +672,10 @@ fun KarrKeyApp(
         onAutoConnectReadEnabledChanged = { enabled ->
             autoConnectReadEnabled = enabled
             autoConnectReadPreferences.enabled = enabled
+            if (enabled) {
+                favoriteAutoConnectEnabled = false
+                favoriteDevicePreferences.favoriteAutoConnectEnabled = false
+            }
         },
         autoConnectSendOperationId = autoConnectSendOperationId,
         onAutoConnectSendOperationSelected = { operationId ->
@@ -646,6 +688,21 @@ fun KarrKeyApp(
             favoriteAddress = selection.address
             favoriteDevicePreferences.favoriteAddress = selection.address
             favoriteDevicePreferences.favoriteName = selection.name
+            // Clearing the favorite also disarms its auto-connect, so re-starring a vehicle later
+            // never silently re-arms a toggle the user can no longer see.
+            if (selection.address == null) {
+                favoriteAutoConnectEnabled = false
+                favoriteDevicePreferences.favoriteAutoConnectEnabled = false
+            }
+        },
+        favoriteAutoConnectEnabled = favoriteAutoConnectEnabled,
+        onFavoriteAutoConnectEnabledChanged = { enabled ->
+            favoriteAutoConnectEnabled = enabled
+            favoriteDevicePreferences.favoriteAutoConnectEnabled = enabled
+            if (enabled) {
+                autoConnectReadEnabled = false
+                autoConnectReadPreferences.enabled = false
+            }
         },
         onProvisioningChanged = { provisioningRevision++ },
         requestBlePermissions = requestBlePermissions,
@@ -688,6 +745,8 @@ private fun KeyShell(
     onAutoConnectSendOperationSelected: (String) -> Unit,
     favoriteAddress: String?,
     onToggleFavorite: (DiscoveredDevice) -> Unit,
+    favoriteAutoConnectEnabled: Boolean,
+    onFavoriteAutoConnectEnabledChanged: (Boolean) -> Unit,
     onProvisioningChanged: () -> Unit,
     requestBlePermissions: (((Boolean) -> Unit) -> Unit),
     requestMapLocationPermissions: (((Boolean) -> Unit) -> Unit),
@@ -908,6 +967,8 @@ private fun KeyShell(
                                 onAutoConnectSendOperationSelected = onAutoConnectSendOperationSelected,
                                 favoriteAddress = favoriteAddress,
                                 onToggleFavorite = onToggleFavorite,
+                                favoriteAutoConnectEnabled = favoriteAutoConnectEnabled,
+                                onFavoriteAutoConnectEnabledChanged = onFavoriteAutoConnectEnabledChanged,
                                 requestPermissions = requestBlePermissions,
                                 snackbar = snackbar,
                                 modifier = Modifier.fillMaxSize(),

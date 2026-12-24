@@ -61,6 +61,8 @@ internal fun DeviceCenterScreen(
     onAutoConnectSendOperationSelected: (String) -> Unit,
     favoriteAddress: String?,
     onToggleFavorite: (DiscoveredDevice) -> Unit,
+    favoriteAutoConnectEnabled: Boolean,
+    onFavoriteAutoConnectEnabledChanged: (Boolean) -> Unit,
     requestPermissions: (((Boolean) -> Unit) -> Unit),
     snackbar: SnackbarHostState,
     modifier: Modifier = Modifier,
@@ -105,6 +107,8 @@ internal fun DeviceCenterScreen(
         onAutoConnectSendOperationSelected = onAutoConnectSendOperationSelected,
         favoriteAddress = favoriteAddress,
         onToggleFavorite = onToggleFavorite,
+        favoriteAutoConnectEnabled = favoriteAutoConnectEnabled,
+        onFavoriteAutoConnectEnabledChanged = onFavoriteAutoConnectEnabledChanged,
         onScan = startScan,
         onStopScan = controller::stopScan,
         onDisconnect = controller::disconnect,
@@ -128,6 +132,58 @@ internal fun DeviceCenterScreen(
         },
         modifier = modifier,
     )
+}
+
+@Composable
+internal fun FavoriteAutoConnectCard(
+    favoriteAddress: String?,
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+) {
+    val hasFavorite = !favoriteAddress.isNullOrBlank()
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .toggleable(
+                    value = enabled,
+                    enabled = hasFavorite,
+                    role = Role.Switch,
+                    onValueChange = onEnabledChange,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "Auto-connect to my vehicle",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    // Desktop's WindowsBleController has no auto-reconnect yet, so this promises
+                    // only the initial connect -- not "stays connected", which Android's reconnect
+                    // subsystem delivers and the Android card's copy mentions.
+                    if (hasFavorite) {
+                        "Connects automatically when your starred vehicle is nearby. " +
+                            "Turns off the research sweep."
+                    } else {
+                        "Star a vehicle in the list below to enable this."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = enabled && hasFavorite,
+                enabled = hasFavorite,
+                onCheckedChange = null,
+            )
+        }
+    }
 }
 
 @Composable
@@ -266,6 +322,8 @@ private fun ConnectionSection(
     onAutoConnectSendOperationSelected: (String) -> Unit,
     favoriteAddress: String?,
     onToggleFavorite: (DiscoveredDevice) -> Unit,
+    favoriteAutoConnectEnabled: Boolean,
+    onFavoriteAutoConnectEnabledChanged: (Boolean) -> Unit,
     onScan: () -> Unit,
     onStopScan: () -> Unit,
     onDisconnect: () -> Unit,
@@ -359,6 +417,13 @@ private fun ConnectionSection(
                     }
                 }
             }
+        }
+        item {
+            FavoriteAutoConnectCard(
+                favoriteAddress = favoriteAddress,
+                enabled = favoriteAutoConnectEnabled,
+                onEnabledChange = onFavoriteAutoConnectEnabledChanged,
+            )
         }
         item {
             AutoConnectCard(

@@ -17,6 +17,7 @@ import com.karr.key.ble.KarrDeviceClassification
 import com.karr.key.ble.TimedVehicleEvent
 import com.karr.key.ble.VehicleEventRecord
 import com.karr.key.desktop.ui.DiscoveredDeviceCard
+import com.karr.key.desktop.ui.FavoriteAutoConnectCard
 import com.karr.key.desktop.ui.InhibitEditor
 import com.karr.key.desktop.ui.KarrDesktopTheme
 import com.karr.key.desktop.ui.UnitSettingsEditor
@@ -121,6 +122,23 @@ fun main(args: Array<String>) {
                 onConnect = {},
                 isFavorite = false,
                 onToggleFavorite = {},
+            )
+        }
+    }
+
+    // The new opt-in "Auto-connect to my vehicle" card: top row armed with a starred favorite
+    // set; bottom row the disabled state shown before any vehicle is starred.
+    render(out, "favorite-auto-connect-card", widthDp = 600, heightDp = 320) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FavoriteAutoConnectCard(
+                favoriteAddress = "C8:2B:96:0A:1F:34",
+                enabled = true,
+                onEnabledChange = {},
+            )
+            FavoriteAutoConnectCard(
+                favoriteAddress = null,
+                enabled = false,
+                onEnabledChange = {},
             )
         }
     }

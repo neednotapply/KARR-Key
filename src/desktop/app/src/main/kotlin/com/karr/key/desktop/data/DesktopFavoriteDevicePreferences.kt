@@ -23,6 +23,12 @@ class DesktopFavoriteDevicePreferences(
         get() = read().optString(KEY_NAME).ifBlank { null }
         set(value) = write { if (value == null) it.remove(KEY_NAME) else it.put(KEY_NAME, value) }
 
+    /** Opt-in: auto-connect to the favorite the moment it appears in a scan, then stay connected.
+     * Defaults off; mutually exclusive with the research auto-connect sweep (enforced by callers). */
+    var favoriteAutoConnectEnabled: Boolean
+        get() = read().optBoolean(KEY_AUTO_CONNECT_ENABLED, false)
+        set(value) = write { it.put(KEY_AUTO_CONNECT_ENABLED, value) }
+
     private fun read(): JSONObject = synchronized(lock) {
         if (!Files.exists(file)) return JSONObject()
         runCatching { JSONObject(Files.readString(file)) }.getOrDefault(JSONObject())
@@ -44,5 +50,6 @@ class DesktopFavoriteDevicePreferences(
     private companion object {
         const val KEY_ADDRESS = "favorite_address"
         const val KEY_NAME = "favorite_name"
+        const val KEY_AUTO_CONNECT_ENABLED = "favorite_auto_connect_enabled"
     }
 }

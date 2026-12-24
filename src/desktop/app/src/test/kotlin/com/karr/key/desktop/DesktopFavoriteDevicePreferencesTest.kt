@@ -3,7 +3,9 @@ package com.karr.key.desktop
 import com.karr.key.desktop.data.DesktopFavoriteDevicePreferences
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DesktopFavoriteDevicePreferencesTest {
@@ -25,5 +27,15 @@ class DesktopFavoriteDevicePreferencesTest {
         reopened.favoriteName = null
         assertNull(DesktopFavoriteDevicePreferences(file).favoriteAddress)
         assertNull(DesktopFavoriteDevicePreferences(file).favoriteName)
+    }
+
+    @Test
+    fun favoriteAutoConnectEnabledDefaultsFalseAndRoundTrips() {
+        val preferences = DesktopFavoriteDevicePreferences(file)
+        assertFalse(preferences.favoriteAutoConnectEnabled)
+
+        preferences.favoriteAutoConnectEnabled = true
+        val reopened = DesktopFavoriteDevicePreferences(file)
+        assertTrue(reopened.favoriteAutoConnectEnabled)
     }
 }
