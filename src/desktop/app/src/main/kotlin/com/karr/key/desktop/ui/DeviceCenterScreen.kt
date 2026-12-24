@@ -685,6 +685,24 @@ internal fun BleSessionState.connectionStatusLabel(): String = when (this) {
     is BleSessionState.Error -> "Error: $message"
 }
 
+/** Short form of [connectionStatusLabel] for an operation button that cannot run yet. */
+internal fun BleSessionState.blockedActionLabel(): String = when (this) {
+    BleSessionState.Idle -> "Not connected"
+    BleSessionState.Scanning -> "Scanning"
+    is BleSessionState.Reconnecting -> "Reconnecting"
+    is BleSessionState.ReconnectFailed -> "Reconnect failed"
+    is BleSessionState.Connecting,
+    is BleSessionState.DiscoveringUart,
+    -> "Connecting"
+    is BleSessionState.UartSubscribed,
+    is BleSessionState.Authenticating,
+    -> "Authenticating"
+    is BleSessionState.AuthenticationRequired -> "Auth required"
+    is BleSessionState.Ready -> "Ready"
+    is BleSessionState.PatchedUnitDetected -> "Patched unit"
+    is BleSessionState.Error -> "Error"
+}
+
 internal fun scanCountLabel(
     karrUnitCount: Int,
     nearbyCount: Int,

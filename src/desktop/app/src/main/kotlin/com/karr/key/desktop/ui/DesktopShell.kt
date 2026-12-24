@@ -841,6 +841,7 @@ private fun OperationsRouteContent(
         session = session,
         selectedOperation = selectedOperation,
         deviceAuthenticated = deviceAuthenticated,
+        bleState = bleState,
         unitModel = unitModel,
         unitMode = unitMode,
         query = query,

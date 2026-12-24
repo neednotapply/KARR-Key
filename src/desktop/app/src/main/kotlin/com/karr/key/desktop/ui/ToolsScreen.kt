@@ -3,6 +3,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.karr.key.ble.BleSessionState
 import com.karr.key.desktop.resources.*
 
 import androidx.compose.foundation.layout.Arrangement
@@ -108,6 +109,7 @@ internal fun AdaptiveOperationsScreen(
     session: Session,
     selectedOperation: RecoveredDeviceOperation?,
     deviceAuthenticated: Boolean,
+    bleState: BleSessionState,
     unitModel: KarrUnitModel?,
     unitMode: KarrDeviceMode? = null,
     query: String,
@@ -130,6 +132,7 @@ internal fun AdaptiveOperationsScreen(
                 OperationsCatalogPane(
                     session = session,
                     deviceAuthenticated = deviceAuthenticated,
+                    bleState = bleState,
                     unitModel = unitModel,
                     unitMode = unitMode,
                     query = query,
@@ -161,6 +164,7 @@ internal fun AdaptiveOperationsScreen(
             OperationsCatalogPane(
                 session = session,
                 deviceAuthenticated = deviceAuthenticated,
+                bleState = bleState,
                 unitModel = unitModel,
                 unitMode = unitMode,
                 query = query,
@@ -183,6 +187,7 @@ internal fun AdaptiveOperationsScreen(
 private fun OperationsCatalogPane(
     session: Session,
     deviceAuthenticated: Boolean,
+    bleState: BleSessionState,
     unitModel: KarrUnitModel?,
     unitMode: KarrDeviceMode?,
     query: String,
@@ -470,6 +475,7 @@ private fun OperationsCatalogPane(
                         session = session,
                         operation = operation,
                         deviceAuthenticated = deviceAuthenticated,
+                        bleState = bleState,
                         unitModel = unitModel,
                         unitMode = unitMode,
                         onOpen = { onOpenOperation(operation) },
@@ -546,6 +552,7 @@ private fun OperationListRow(
     session: Session,
     operation: RecoveredDeviceOperation,
     deviceAuthenticated: Boolean,
+    bleState: BleSessionState,
     unitModel: KarrUnitModel?,
     unitMode: KarrDeviceMode?,
     onOpen: () -> Unit,
@@ -586,6 +593,7 @@ private fun OperationListRow(
         actionTargetOperationId = operation.id,
         executingOperationId = executingOperationId,
         modeAutoResolvable = modeAutoResolvable,
+        bleState = bleState,
     )
     val showBlockedIcon = !executionAccess.canExecute && !modeAutoResolvable
     // A pending confirmation never carries over to another connected unit.
@@ -710,6 +718,7 @@ private fun OperationListRow(
 internal fun operationActionLabel(
     availability: FeatureAvailability,
     executionAccess: OperationExecutionAccess,
+    bleState: BleSessionState,
     actionTargetOperationId: String,
     executingOperationId: String?,
     modeAutoResolvable: Boolean = false,
@@ -719,7 +728,7 @@ internal fun operationActionLabel(
     // A mode-only block is resolved automatically on send, so it reads as runnable, not blocked.
     executionAccess.canExecute || modeAutoResolvable ->
         if (executionAccess.action.mutating) "Send command" else "Run read"
-    !executionAccess.deviceAuthenticated -> "Not connected"
+    !executionAccess.deviceAuthenticated -> bleState.blockedActionLabel()
     executionAccess.decision is AuthorizationDecision.Denied ->
         "${executionAccess.requiredRole.displayName()} required"
     executionAccess.recoveryStatus?.available == false -> "Blocked"
