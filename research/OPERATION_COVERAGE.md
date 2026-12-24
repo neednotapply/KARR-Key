@@ -357,7 +357,7 @@ the code's `source`-cited `QtUnitSettings` model, not in this doc.
 behind an "Advanced" disclosure.** No new caller was recovered for this; it is a
 presentation change over the payloads already confirmed above. For any command that
 has a no-hex control — the `WRITE_VIOLATION_INHIBIT` toggle chips, the `SNOW_MODE`
-duration field, or a recovered preset list (`LEARN_DOORS`, `REMOTE_TEST_MODE`,
+duration field, or a recovered preset list (`REMOTE_TEST_MODE`,
 `READ_SPECIFIC_SETTING`, and any Operations-derived preset) — the raw "Payload (hex)"
 field is hidden by default behind an "Edit raw payload (advanced)" toggle, and the
 recovered preset chips now show which value is active. Commands with no recovered
@@ -487,3 +487,42 @@ confirmed lock, show it on the Map, include it in "Clear map history" — remain
 convenience not yet built. It is gated on the owner's privacy decisions, chiefly an "own / favourite
 vehicle" gate: the app can connect to units that are not the user's, and must never store a
 bystander's location. Recorded here as build-ready provenance; not built.
+
+## Update 2026-12-23 — door-learn promoted to a guided no-hex operation
+
+**`LEARN_DOORS` (43) is now four guided operations, not console presets.** The installer
+door-learn routine — the four learn steps closed in the 2026-12-22 update (wired doors, trunk,
+dome-light-fade confirm, dealer arm/disarm) — is now surfaced as four guided, no-hex operations
+in the installer fitment catalog, driven like the other guided installer tests rather than
+hand-picked from the advanced console. Because the console lists only commands that are not
+already Operations, the old console preset was removed, so `LEARN_DOORS` now has exactly one
+surface. No new caller and no new step: the same four recovered selectors, nothing invented. This
+was a pure UX/surface change over already-confirmed payloads — a workflow that existed only as raw
+console chips becoming a guided operation — found by auditing the recovered installer workflows
+against our guided-operation catalog rather than our command coverage (which was already complete).
+
+**Gating recorded, so the restrictions read as decisions and not omissions.** Three bounds sit on
+top of the confirmed caller and payload:
+- *CAN-fitted models only* (QT6 CAN, DR1 CAN). `LEARN_DOORS` is a CAN-bus command and the
+  Section-B note already read "CAN-fitted units only"; the other models have no CAN interface to
+  learn doors over.
+- *Installer mode only*, matching the bump test. Door-learn is a commissioning write issued from
+  the installer app's fitment buttons, so it is gated to Installer mode; the app's implicit
+  mode-driver then drives the unit to Installer mode (which authenticates with the dealer key)
+  before sending, rather than letting a learn write go out in User mode under a customer key. This
+  mode gate is an inference from the installer-app commissioning context — the original installer
+  binaries are no longer on hand to re-confirm the exact live mode — taken as the conservative,
+  consistent choice (its peer installer hardware routine, the bump test, is gated the same way). It
+  narrows nothing that works: the mode-driver supplies the mode whenever the operator holds the
+  dealer key.
+- *Excluded from unattended auto-connect sweeps.* Each selector is one step of a
+  physically-interactive, per-unit calibration (open a door, learn it, read back the result), not a
+  fleet action; broadcasting one fragment out of order and out of physical context is meaningless,
+  so it joins the existing per-unit sweep exclusions. A test pins this so the exclusion can never be
+  dropped silently.
+
+Confirmation is left one-tap: it is derived from the command classification (destructive /
+experimental / arming) and `LEARN_DOORS` is a reversible state change, so a forced dialog would be
+inconsistent with its peers (clear-violations, the installer output tests). The blast radius is
+bounded instead by the installer role, the CAN-fitted and Installer-mode gates, the sweep
+exclusion, and the per-unit provisioned-key handshake (no bundled universal credentials).
