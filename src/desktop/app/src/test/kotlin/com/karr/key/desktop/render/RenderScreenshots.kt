@@ -20,6 +20,7 @@ import com.karr.key.desktop.ui.DiscoveredDeviceCard
 import com.karr.key.desktop.ui.FavoriteAutoConnectCard
 import com.karr.key.desktop.ui.InhibitEditor
 import com.karr.key.desktop.ui.KarrDesktopTheme
+import com.karr.key.desktop.ui.ScanEmptyState
 import com.karr.key.desktop.ui.UnitSettingsEditor
 import com.karr.key.desktop.ui.UnitStatusCard
 import com.karr.key.protocol.KarrUnitModel
@@ -145,6 +146,12 @@ fun main(args: Array<String>) {
                 onEnabledChange = {},
             )
         }
+    }
+
+    // The scan list when a scan finishes with nothing found: the new cause hint sits under the
+    // headline so a first-run user knows what to check.
+    render(out, "scan-empty-state", widthDp = 560, heightDp = 120) {
+        ScanEmptyState(scanning = false)
     }
 }
 

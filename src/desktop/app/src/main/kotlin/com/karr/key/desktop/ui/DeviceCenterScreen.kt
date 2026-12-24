@@ -306,6 +306,34 @@ private class PendingSweepArm(
     val commit: () -> Unit,
 )
 
+/**
+ * The device-list placeholder shown while no KARR unit is in range: a status line plus, once a
+ * scan has finished empty, a brief cause hint so a first-run user knows what to check. Extracted so
+ * the render harness screenshots the real composable.
+ */
+@Composable
+internal fun ScanEmptyState(scanning: Boolean, modifier: Modifier = Modifier) {
+    if (scanning) {
+        Text(
+            "Scanning for KARR signals.",
+            modifier = modifier,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "No KARR signals found.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Make sure the unit is powered and within Bluetooth range.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ConnectionSection(
     state: BleSessionState,
@@ -443,24 +471,7 @@ private fun ConnectionSection(
         }
         if (karrDevices.isEmpty()) {
             item {
-                if (state is BleSessionState.Scanning) {
-                    Text(
-                        "Scanning for KARR signals.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            "No KARR signals found.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            "Make sure the unit is powered and within Bluetooth range.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                ScanEmptyState(scanning = state is BleSessionState.Scanning)
             }
         } else {
             items(karrDevices, key = { "karr:${it.address}" }) { device ->
