@@ -1222,3 +1222,51 @@ question was whether a device backup could carry a user's identifiers off the ph
 
 Not a protocol finding — a data-handling posture note — but recorded here as the close of the
 identifier-hygiene thread the trace fix (`fb76ef6`) opened.
+
+## Update 2026-12-25 — M5Stick reaches guided-catalog parity; live armed/mode now actively polled
+
+Two threads since the 2026-12-24 entries: the phone / desktop / Android-Auto clients took a few
+UX-parity fixes, and the M5StickC-Plus firmware caught up to the recovered guided operation catalog.
+
+**Live armed/mode is now actively re-read, not only observed passively (supersedes the
+2026-12-24 "live status" note).** The earlier design refreshed the armed flag and device mode only
+passively — from unsolicited heartbeats and a re-read fired after each command — so a connected unit
+that changed state with no traffic could show a stale security indicator until the next command. All
+three live clients now add `READ_MODE` to the live-status poll (shared `refreshUnitMode` /
+`refreshLiveStatus`), so armed and mode track within the poll interval. The merge is state-only on the
+`READ_STATE` leg, so a poll can never itself flip the armed indicator — that stays on the authenticated
+`READ_MODE` path. No new protocol surface; a fidelity fix in how two already-recovered reads are consumed.
+
+**App UX-parity fixes (no new protocol surface).** Android-Auto scan/connect failures are now surfaced
+and the scan-list row budget no longer overflows; the desktop operations screen shows the same
+connection-status banner the phone already had; and the phone shows a one-time Bluetooth-permission
+rationale before the first scan.
+
+**M5StickC-Plus firmware now exposes the full guided catalog, in category sub-menus.** The device UI
+previously surfaced 19 operations in one flat list. It now presents the complete recovered guided set —
+49 operations across 10 categories (Status, Settings, Violations, Lock & doors, Mode, Remotes, Output
+tests, Door learn, CAN & diag, Maintenance) — via two-level category → operation navigation on the three
+buttons. This brings the firmware to the same guided-operation coverage as the phone / desktop /
+Android-Auto clients, with these deliberate exceptions: write editors stay out (multi-field editing is
+impractical on three buttons; the matching reads are included); the two value operations (snow-mode
+duration, read-specific-setting selector) ship with the recovered default value, on-device pickers a
+follow-up; and the out-of-scope / dangerous opcodes remain absent from the firmware's command enum and
+menu table, exactly as in the apps' guided catalog (the WRITE_*, BOOTLOAD_*, DOOR_CHANGE, GMLAN,
+SECURE_ARM/DISARM, ELITE_MODE and SET_SECURE_KEY family).
+
+Every menu row's command+payload was traced to `RecoveredWorkflowCatalog.kt` and every added opcode to
+`QtCommand.kt` (20 opcodes ported; a pre-existing `qtCommandFromCode` gap for `READ_VIOLATIONS` fixed in
+passing). The menu table was extracted into a framework-free, unit-tested model (`command_menu.*`, 12
+native tests). On-device safety: the immobilizer-output test (VEHICLE_CONTROL output 2) is the one
+operation the apps gate behind a mandatory ignition-off preflight a three-button device can't reproduce,
+so it keeps a single on-device confirm; and the unattended auto-sweep excludes the immobilizer and alarm
+tests, the mode switches, door-learn, snow-mode and read-specific-setting. Verified: `pio test -e native`
+110/110 across six suites, `pio run -e m5stick-c-plus` clean (flash 67.3%), an adversarial three-lens
+review (provenance, UI-safety, menu model) with no findings, and a flash to the test device confirmed to
+upload and boot.
+
+**Open follow-up (maintainer's call).** The device auto-sweep has no pre-arm confirmation (a deliberate
+earlier simplification). The newly-reachable destructive operations that are sweep-eligible —
+factory-reset, clear-remotes, clear-violations — would therefore fire on every unit in range once a sweep
+is armed. Tightening the device's sweep set to the app's `autoConnectOperations` exclusions, or adding a
+single pre-arm confirm, is noted for a future pass.
