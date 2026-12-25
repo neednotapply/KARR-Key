@@ -677,8 +677,8 @@ fun KarrKeyApp(
                                         )
                                     }
                                     KarrTrace.log(KarrTrace.MAP) {
-                                        "reported GPS ${ready.name ?: ready.address} -> " +
-                                            "${position.latitude}, ${position.longitude}"
+                                        // Coordinates are PII: log only that a fix was recorded, never lat/lon.
+                                        "reported GPS fix recorded for ${ready.name ?: ready.address}"
                                     }
                                 }
                             }
