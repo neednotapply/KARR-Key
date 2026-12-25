@@ -11,6 +11,7 @@
 #include "ble_client.h"
 #include "assets/logo.h"
 #include "command_menu.h"
+#include "marquee.h"
 #include "response_decode.h"
 #include "value_picker.h"
 #include "vin_decode.h"
@@ -794,6 +795,42 @@ std::string fitText(const std::string& s, size_t maxChars) {
   return s.size() > maxChars ? s.substr(0, maxChars) : s;
 }
 
+// ----- Highlighted-row marquee ---------------------------------------------
+// Long list labels are truncated on every row except the highlighted one,
+// which scrolls horizontally so the whole label can be read. marqueeSlice()
+// itself is pure and host-tested; the scroll clock is owned here. We remember
+// WHICH label is currently scrolling so moving the highlight to a different
+// long row restarts it from the beginning; update() also clears g_marqueeLabel
+// on any screen change, so returning to a menu restarts the highlighted row's
+// scroll rather than resuming mid-word. Two rows with identical labels don't
+// restart between each other, which is harmless (the text scrolls the same).
+constexpr uint32_t kMarqueeHoldMs = 900;  // hold at the start before scrolling
+constexpr uint32_t kMarqueeStepMs = 400;  // advance one glyph this often -- a
+                                          // multiple of the 200ms render tick,
+                                          // so every glyph dwells evenly and a
+                                          // late frame can't skip a step
+constexpr size_t kMarqueeGap = 3;         // spaces between loop end and restart
+std::string g_marqueeLabel;               // label now scrolling ("" = none)
+uint32_t g_marqueeStartMs = 0;            // millis() when it began scrolling
+
+// Visible text for a list row's label. Only the selected row scrolls, and
+// only when its label overflows the column; every other case is a plain
+// truncation, identical to the previous behavior.
+std::string rowLabel(const std::string& label, size_t maxChars, bool selected) {
+  if (!selected) return fitText(label, maxChars);
+  if (label.size() <= maxChars) {
+    g_marqueeLabel.clear();  // the highlighted row fits -- nothing scrolls
+    return label;
+  }
+  const uint32_t now = millis();
+  if (label != g_marqueeLabel) {  // highlight moved to a different long label
+    g_marqueeLabel = label;
+    g_marqueeStartMs = now;
+  }
+  return karr::marqueeSlice(label, maxChars, now - g_marqueeStartMs,
+                            kMarqueeHoldMs, kMarqueeStepMs, kMarqueeGap);
+}
+
 // Columns available at size `size` for text starting at x (right margin kMargin).
 size_t maxColsAt(int32_t x, int size) {
   return static_cast<size_t>(
@@ -1005,7 +1042,7 @@ void drawMenuRow(int32_t y, Icon icon, const char* label, bool selected, bool da
   const RowColors c = rowColors(selected);
   canvas.fillRect(0, y, canvas.width(), kRowH, c.bg);
   drawIcon(icon, kIconX, y + kRowIconDy, kIconBox, c.fg, c.bg);
-  drawTextAt(kLabelX, y + kRowTextDy, fitText(label, kRowLabelMaxChars), kTextBody, c.fg, c.bg);
+  drawTextAt(kLabelX, y + kRowTextDy, rowLabel(label, kRowLabelMaxChars, selected), kTextBody, c.fg, c.bg);
   if (danger) {
     // Danger icon is ALWAYS yellow triangle + black "!", in BOTH selected
     // and unselected states -- it deliberately does NOT invert with the row
@@ -1121,7 +1158,7 @@ void drawScanRow(int32_t y, const karr::BleCandidate& cand, bool selected) {
     }
   }
   drawTextAt(kMargin, y + 16, std::to_string(cand.rssi), kTextSmall, c.fg, c.bg);
-  drawTextAt(kScanNameX, y + kRowTextDy, fitText(displayLabel(cand), kScanNameMaxChars),
+  drawTextAt(kScanNameX, y + kRowTextDy, rowLabel(displayLabel(cand), kScanNameMaxChars, selected),
              kTextBody, c.fg, c.bg);
 }
 
@@ -2611,6 +2648,16 @@ void update() {
   if (!(forceRenderNow || g_forceRender ||
         (timeToRefresh && g_state != ScreenState::Logo))) {
     return;
+  }
+
+  // Restart the highlighted-row marquee whenever the screen changes, so
+  // returning to a menu scrolls its selected row from the start instead of
+  // resuming mid-word (within a screen, rowLabel() restarts on label change).
+  // Runs only on frames that render, which a state change always forces.
+  static ScreenState marqueePrevState = ScreenState::Logo;
+  if (g_state != marqueePrevState) {
+    marqueePrevState = g_state;
+    g_marqueeLabel.clear();
   }
 
   // Poll the live candidate list here (Ui owns this polling, see ui.h) --
