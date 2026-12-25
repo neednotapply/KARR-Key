@@ -1130,3 +1130,26 @@ vehicle GPS position. Decoding it is provenance-clean (confirmed caller + exact 
 recorded here and left for the maintainer to green-light rather than surfaced unilaterally. Sources 14–16
 and `REMOTE_TEST_RECEIVED` carry nothing to decode. This closes the two residuals with first-hand evidence;
 no new autonomously-shippable decode results, and the no-device frontier stands exhausted.
+
+## Update 2026-12-24 — "reading the CANbus live" is firmware-side, not app-recoverable
+
+Closing the standing question of whether the apps read live CAN traffic, with a first-hand decompile of the
+dealer (`FRMBLEDealerApp`/`WebhouseStandard`) and installer (`FRMSWTBLEInstaller`/`WebhouseStandard`)
+assemblies:
+
+- `CAN_MESSAGE` (`0xFD`/253) and `BUS_STATE` (`0x34`/52) are **enum definitions with no handler**: each
+  appears exactly once in these assemblies — the `enum` member itself (`CanMessage`/`CAN_Message = 253`,
+  `Bus_State = 52`) — with no caller, switch case or payload decode anywhere in them. By the closing rule
+  ("a definition is not a caller") both stay withheld; there is no recovered live-CAN decode to surface.
+- Every CAN-related type in the installer is **CAN-profile management**, not live traffic: `CanFile` /
+  `GetCanFileBytes`, `VehicleCANInformation`, `GetCanFilter` / `GetCanFile` / `ResponseVehicleCANFile`,
+  `CanSettings`. These select and download the vehicle-specific CAN **profile** (the config flashed to the
+  unit) — already documented as server-fetched and AES-decrypted client-side. No monitor / stream / sniff
+  path appears in the assembly.
+- So "reading the CANbus live" is a **unit-firmware** function (the firmware drives the physical bus using
+  the flashed profile); it is server-gated and bundled in no APK. The app side is limited to the CAN
+  **status** reads already exposed (`CHECK_CAN_ERRORS` four fault-flag bytes, `CAN_READ_FLAG`,
+  `CAN_FILENAME` / `CAN_FILE_VERSION`) and CAN-**file** flashing (out of scope).
+
+This closes the live-CAN research thread with first-hand evidence: nothing app-recoverable remains,
+consistent with the firmware and CAN profiles being server-side.
