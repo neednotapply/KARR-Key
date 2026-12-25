@@ -439,9 +439,10 @@ std::string displayLabel(const karr::BleCandidate& candidate) {
 }
 
 // Resolves g_selectedAddress back to an index in the CURRENT g_candidates
-// snapshot. Falls back to row 0 if there's no selection yet, or (shouldn't
-// happen this stage, since nothing removes a candidate once seen) the
-// previously selected address isn't in this snapshot.
+// snapshot. Falls back to row 0 if there's no selection yet, or if the
+// previously selected address isn't in this snapshot -- which now legitimately
+// happens when staleness pruning (BleClient::candidates()) drops a unit that
+// has left range, so the selection resets to row 0.
 size_t resolveSelectedIndex() {
   if (g_candidates.empty()) {
     return 0;
@@ -1890,18 +1891,14 @@ void attemptSweepCandidate(const karr::BleCandidate& candidate) {
 // once -- the loop that calls this function (update()) cannot re-enter it
 // while a previous call is still running.
 //
-// Known, documented limitation (not silently papered over): BleClient's
-// own g_candidates map (ble_client.cpp) is never pruned for staleness --
-// "no staleness pruning required yet" was that file's own stage-3
-// decision, carried forward unchanged here. A unit seen once during this
-// sweep stays an eligible candidate every kSweepCooldownMs for the REST of
-// the sweep even after it leaves range, so the sweep can spend a full
-// connect-timeout's worth of blocking time retrying a unit that is no
-// longer there before moving on. This is bounded (by kConnectTimeoutMs,
-// ble_client.cpp), not a hang, and PLAN.md's ground-truth section for this
-// feature doesn't ask for freshness filtering -- but it's worth a reviewer
-// knowing about rather than assuming BleCandidate carries a last-seen
-// timestamp it does not actually have.
+// Freshness: BleClient's own g_candidates map (ble_client.cpp) IS pruned for
+// staleness by BleClient::candidates() itself -- an entry not seen advertising
+// within kCandidateMaxAgeMs is dropped (candidate_freshness.h), ported from the
+// apps' shared DiscoveryFreshness (MAX_AGE_MILLIS). So the `candidates` vector
+// below is already freshness-filtered: a unit that has left range stops being
+// returned within ~10s, instead of staying eligible every kSweepCooldownMs for
+// the rest of the sweep and costing a full connect-timeout's blocking retry
+// against a unit that is no longer there.
 bool runSweepTick() {
   // Independent-review correction: see g_sweepLastCandidatePollMs's own
   // declaration comment -- this used to call BleClient::candidates() (a

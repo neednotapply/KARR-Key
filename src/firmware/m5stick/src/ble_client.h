@@ -79,6 +79,11 @@ struct BleCandidate {
   int8_t rssi = 0;
   bool nameMatched = false;    // ble_classify.h: name-prefix check matched
   bool serviceMatched = false; // ble_classify.h: UART service UUID matched
+  // millis() of the most recent advertisement sighting. BleClient::candidates()
+  // (ble_client.cpp) prunes entries older than kCandidateMaxAgeMs via
+  // candidate_freshness.h, so a departed unit stops appearing in the scan list
+  // and the auto-sweep. 0 only until the first sighting stamps it.
+  uint32_t lastSeenMs = 0;
 };
 
 // The Microchip transparent UART characteristic advertised by KARR units

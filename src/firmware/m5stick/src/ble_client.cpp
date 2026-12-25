@@ -11,6 +11,7 @@
 #include <map>
 
 #include "ble_classify.h"
+#include "candidate_freshness.h"
 #include "key_store.h"
 #include "log_redact.h"
 
@@ -108,11 +109,15 @@ namespace {
 // sections, which this isn't once the candidate list has any real size.
 SemaphoreHandle_t g_candidatesMutex = xSemaphoreCreateMutex();
 
-// Keyed by MAC address string so a repeat sighting of the same device
-// updates RSSI/name in place instead of appending a duplicate row (this
-// stage's brief: "update RSSI/name on repeat sightings" -- no staleness
-// pruning required yet).
+// Keyed by MAC address string so a repeat sighting of the same device updates
+// RSSI/name (and last-seen time) in place instead of appending a duplicate row.
 std::map<std::string, BleCandidate> g_candidates;
+
+// A candidate not seen advertising within this window is pruned by
+// candidates() below, so a unit that has left range drops off the scan list
+// and stops being an auto-sweep target instead of lingering with a frozen
+// RSSI. Ports the apps' shared DiscoveryFreshness MAX_AGE_MILLIS (10_000ms).
+constexpr uint32_t kCandidateMaxAgeMs = 10000;
 
 NimBLEScan* g_scan = nullptr;
 
@@ -152,6 +157,7 @@ class ScanCallbacks : public NimBLEScanCallbacks {
       candidate.rssi = rssi;
       candidate.nameMatched = classification.nameMatched;
       candidate.serviceMatched = classification.serviceMatched;
+      candidate.lastSeenMs = millis();
       g_candidates.emplace(address, candidate);
     } else {
       rssiChanged = (it->second.rssi != rssi);
@@ -167,6 +173,7 @@ class ScanCallbacks : public NimBLEScanCallbacks {
       // wouldn't have matched on its own.
       it->second.nameMatched = it->second.nameMatched || classification.nameMatched;
       it->second.serviceMatched = it->second.serviceMatched || classification.serviceMatched;
+      it->second.lastSeenMs = millis();
     }
     xSemaphoreGive(g_candidatesMutex);
 
@@ -567,6 +574,27 @@ std::vector<BleCandidate> BleClient::candidates() {
   std::vector<BleCandidate> result;
 
   xSemaphoreTake(g_candidatesMutex, portMAX_DELAY);
+  // Read `now` AFTER taking the lock. onResult() stamps lastSeenMs under this
+  // same mutex, so reading now inside the critical section guarantees now >=
+  // every stored lastSeenMs (millis() is monotonic). Reading it before the
+  // lock would let a sighting that fires in the gap stamp lastSeenMs > now, so
+  // the unsigned (now - lastSeenMs) would underflow to a huge value and wrongly
+  // prune a unit that was just seen. (A genuine millis() wrap is still handled
+  // by candidate_freshness.h's wraparound-safe subtraction.)
+  const uint32_t now = millis();
+  // Prune candidates not seen advertising within kCandidateMaxAgeMs so a unit
+  // that has left range drops off the scan list and stops being an auto-sweep
+  // target, rather than lingering with a frozen RSSI (ports the apps' shared
+  // DiscoveryFreshness / pruneStaleDevices). This is the single access point
+  // for g_candidates, so pruning here covers BOTH drawScanList()'s snapshot
+  // and runSweepTick()'s target scan, and keeps the map bounded.
+  for (auto it = g_candidates.begin(); it != g_candidates.end();) {
+    if (isCandidateStale(now, it->second.lastSeenMs, kCandidateMaxAgeMs)) {
+      it = g_candidates.erase(it);
+    } else {
+      ++it;
+    }
+  }
   result.reserve(g_candidates.size());
   for (const auto& entry : g_candidates) {
     result.push_back(entry.second);
