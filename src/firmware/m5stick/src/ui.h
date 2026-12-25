@@ -112,8 +112,9 @@
 //     - Button A short press: selects the highlighted operation. If that
 //       row's `confirm` field is true (today, only the Output tests
 //       "Immob" row -- an experimental immobilizer-output test candidate),
-//       goes to the new Confirm screen below instead of sending. Every
-//       other row (read or mutating) sends immediately -- blocking, up to
+//       goes to the new Confirm screen below instead of sending. The two
+//       value rows ("Setting #", "Snow mode") go to the ValuePick screen
+//       below instead. Every other row (read or mutating) sends immediately -- blocking, up to
 //       karr::kCommandTimeoutMs, via karr::BleClient::sendCommand(), with
 //       the row's own payload. A read row's success shows the persistent
 //       Response screen (below); a mutating row's success instead resolves
@@ -144,6 +145,23 @@
 //     from CommandMenu -- a unit can drop the connection while this
 //     screen is showing just as easily as while any other
 //     post-authentication screen is.
+//   ValuePick (reached only from CommandMenu's operation list, only for
+//   "Setting #" and "Snow mode" -- chooses the one payload byte,
+//   src/value_picker.h):
+//   - Shows the operation's label, the current value and its position
+//     (selector n/22) or range (1-255 hours). Opens on selector 0x00 / 1
+//     hour every time.
+//   - Button B short press: next value, wrapping.
+//   - Button B long press (>= 700ms, acts on release): hours +10, wrapping
+//     within 1-255; for selectors, same as a short press.
+//   - Button A short press: sends the operation with the chosen byte, via
+//     the same blocking path and success/failure handling as every other
+//     row (the setting read lands on Response; snow mode, being mutating,
+//     on a "Sent" acknowledgment).
+//   - Button PWR or Button A long press: cancel, back to the operation list
+//     WITHOUT sending and WITHOUT disconnecting.
+//   - An unprompted disconnect is detected and handled the same way as
+//     from CommandMenu.
 //   Response (a successful command's payload; Mode, State, Battery,
 //   Firmware, Violations, Inhibits, and Settings are decoded to readable
 //   lines at the primary font size via response_decode.h, Serial/VIN show

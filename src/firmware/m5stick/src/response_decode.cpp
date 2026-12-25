@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "auth.h"
+#include "specific_setting_options.h"
 
 namespace karr {
 
@@ -265,37 +266,6 @@ constexpr size_t kMaxRemoteSlots = 8;
 constexpr size_t kRemoteFlagsOffset = 4;
 constexpr uint8_t kRemoteActiveBit = 0x01;
 constexpr uint8_t kRemoteBatteryLowBit = 0x02;
-
-// Selector labels, as in qtSpecificSettingOptions (QtSpecificSetting.kt).
-struct SpecificSettingOption {
-  uint8_t selector;
-  const char* label;
-};
-
-constexpr SpecificSettingOption kSpecificSettingOptions[] = {
-    {0x00, "Auto-lock with ignition"},
-    {0x01, "Auto-unlock with ignition"},
-    {0x02, "Passive arm locks doors"},
-    {0x03, "User arming"},
-    {0x04, "Lock / unlock pulse"},
-    {0x05, "Short pulse duration"},
-    {0x06, "Arm / disarm tones"},
-    {0x07, "Parking-light OEM trigger"},
-    {0x08, "Setting 8 (unmapped on DR1)"},
-    {0x09, "Setting 9 (unmapped on DR1)"},
-    {0x0A, "Confirmation chirp duration"},
-    {0x0B, "Factory-alarm output duration"},
-    {0x0C, "Arm / disarm trigger polarity"},
-    {0x0D, "User factory-alarm inhibit"},
-    {0x0E, "Alarm output"},
-    {0x0F, "Setting 15 (unmapped on DR1)"},
-    {0x10, "Unlock in user mode"},
-    {0x11, "Shock sensor sensitivity"},
-    {0x12, "BCA mode duration"},
-    {0x13, "Alarm color"},
-    {0x14, "Dealer arming"},
-    {0x15, "Auto-lock on Bluetooth disconnect"},
-};
 
 // Value text for a DR1 CAN unit (QtResponseDecoder.decodeDr1SpecificSetting);
 // empty when the selector has no recovered mapping.
@@ -617,7 +587,8 @@ std::vector<std::string> decodeSpecificSettingResponse(const std::vector<uint8_t
   const uint8_t value = payload[1];
 
   const char* label = "Unknown selector";
-  for (const SpecificSettingOption& option : kSpecificSettingOptions) {
+  for (size_t i = 0; i < kSpecificSettingOptionCount; ++i) {
+    const SpecificSettingOption& option = kSpecificSettingOptions[i];
     if (option.selector == selector) {
       label = option.label;
       break;

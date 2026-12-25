@@ -12,6 +12,7 @@
 #include "assets/logo.h"
 #include "command_menu.h"
 #include "response_decode.h"
+#include "value_picker.h"
 #include "vin_decode.h"
 #include "log_redact.h"
 
@@ -35,6 +36,14 @@ using karr::categoryCount;
 using karr::categoryLabel;
 using karr::operationCountInCategory;
 using karr::masterIndexForCategoryOp;
+using karr::ValuePickerMode;
+using karr::ValuePickerState;
+using karr::pickerCoarse;
+using karr::pickerFine;
+using karr::pickerPayload;
+using karr::pickerPositionLabel;
+using karr::pickerValueLabel;
+using karr::valuePickerForCommand;
 
 // PLAN.md section 9: Button A long-press threshold (~700ms) for "back".
 // Post-stage-6 update (user request, after real-hardware testing): this
@@ -126,6 +135,13 @@ enum class ScreenState {
   // uses); B/PWR/long-A cancel back to the operation list WITHOUT
   // disconnecting.
   Confirm,
+  // Value picker, reached only from CommandMenu's operation level, only for
+  // a row valuePickerForCommand() (value_picker.h) accepts: the user chooses
+  // the row's one payload byte before it is sent. B steps, hold-B takes the
+  // big step, A sends (same handleSendCommand() path as every other row, with
+  // the chosen byte overriding the row's fixed one); PWR/long-A cancel back to
+  // the operation list WITHOUT disconnecting.
+  ValuePick,
   Response,
   AutoPick,
   // One-time pre-arm confirmation for the auto-sweep (user request, safety
@@ -212,6 +228,13 @@ size_t g_opIndexInCategory = 0;
 // by drawConfirm()/handleConfirmSend() below). Not used for any row with
 // confirm == false -- those send immediately, never visiting Confirm.
 size_t g_confirmMenuIndex = 0;
+
+// The ValuePick screen's current choice, and the kCommandMenu row it is
+// choosing for (its label/command/mutating drive the send). Both set by
+// handleCommandMenuSelect() on every entry, so the picker always reopens on
+// the row's default.
+ValuePickerState g_valuePicker;
+size_t g_valuePickMenuIndex = 0;
 
 // Idle's own 2-row menu (ui.h's "Post-stage-6 feature" comment). A plain
 // fixed array + index -- this menu never changes size or order at runtime
@@ -1305,6 +1328,35 @@ void drawConfirm() {
   drawCentered(174, "hold A = cancel", kTextSmall, TFT_WHITE, TFT_BLACK);
 }
 
+// ValuePick: the row's label, where the choice sits (position or range), the
+// chosen value word-wrapped at the primary size, and the button hints.
+void drawValuePick() {
+  canvas.fillScreen(TFT_BLACK);
+  drawHeaderBar(Icon::None, kCommandMenu[g_valuePickMenuIndex].label);
+  drawCentered(32, pickerPositionLabel(g_valuePicker), kTextSmall, TFT_WHITE, TFT_BLACK);
+  // Cap the wrapped value so it can never reach the button-hint band at
+  // y=194 (the sibling confirm screens bound their variable text the same
+  // way). From y=52 at kResponseRowPitch, six rows stay clear (the sixth ends
+  // ~y178); a seventh would land at y=184 and overprint the hints. All 22
+  // current selector labels wrap to <= 5 rows (see specific_setting_options.cpp's
+  // length note), so this only guards a future long/renamed label -- which it
+  // truncates on screen rather than letting it corrupt the hints.
+  int32_t y = 52;
+  const std::vector<std::string> valueRows =
+      wrapToCols(pickerValueLabel(g_valuePicker), maxColsAt(kMargin, kTextBody));
+  constexpr size_t kMaxValueRows = 6;
+  const size_t rowsToDraw =
+      valueRows.size() < kMaxValueRows ? valueRows.size() : kMaxValueRows;
+  for (size_t i = 0; i < rowsToDraw; ++i) {
+    drawCentered(y, valueRows[i], kTextBody, TFT_YELLOW, TFT_BLACK);
+    y += kResponseRowPitch;
+  }
+  const bool numeric = g_valuePicker.mode == ValuePickerMode::Numeric;
+  drawCentered(194, numeric ? "B:+1  holdB:+10" : "B:next", kTextSmall, TFT_WHITE, TFT_BLACK);
+  drawCentered(208, "A:send  PWR:back", kTextSmall, TFT_WHITE, TFT_BLACK);
+  drawCentered(222, "hold A:back", kTextSmall, TFT_WHITE, TFT_BLACK);
+}
+
 void drawAutoPick() {
   canvas.fillScreen(TFT_BLACK);
   drawHeaderBar(Icon::Auto, "Auto");
@@ -1839,12 +1891,16 @@ void stopAutoSweep() {
 // EXCEPT the one row with `confirm == true` (the immobilizer-output test),
 // which detours through the new Confirm screen first (see
 // handleCommandMenuSelect()/drawConfirm() and ui.h's header comment) --
-// `item.payload` is ALWAYS passed to sendCommand() here -- empty for every
-// read row (matches sendCommand()'s own default, so reads are unaffected),
-// and the row's real payload (e.g. `{0x00}` for Lock/Unlock, `{0x0A}` for
-// Trunk, the mode code for a ChangeMode row) for every mutating row.
-void handleSendCommand(size_t menuIndex) {
+// The payload passed to sendCommand() is `item.payload` unless the caller
+// supplies `payloadOverride` (only handleValuePickSend(), with the byte the
+// user chose). `item.payload` is empty for a plain read row (matches
+// sendCommand()'s own default, so those are unaffected) and holds the row's
+// real payload (e.g. `{0x00}` for Lock/Unlock, `{0x0A}` for Trunk, the mode
+// code for a ChangeMode row) for every mutating row.
+void handleSendCommand(size_t menuIndex,
+                       const std::vector<uint8_t>* payloadOverride = nullptr) {
   const CommandMenuItem& item = kCommandMenu[menuIndex];
+  const std::vector<uint8_t>& payload = payloadOverride ? *payloadOverride : item.payload;
   // Diagnostic breadcrumb only: the command label, its code, and the payload
   // LENGTH -- never the payload bytes. (Twin of the response-path breadcrumb,
   // kept byte-free for the same hygiene reason; these payloads are static
@@ -1853,10 +1909,10 @@ void handleSendCommand(size_t menuIndex) {
   Serial.printf("[ui] sending %s cmd=%u (%u payload byte(s))\n",
                 item.label,
                 static_cast<unsigned>(item.command),
-                static_cast<unsigned>(item.payload.size()));
+                static_cast<unsigned>(payload.size()));
 
   const karr::CommandResult result =
-      karr::BleClient::sendCommand(item.command, karr::kCommandTimeoutMs, item.payload);
+      karr::BleClient::sendCommand(item.command, karr::kCommandTimeoutMs, payload);
 
   if (result.ok) {
     if (item.mutating) {
@@ -1960,6 +2016,12 @@ void handleSendCommand(size_t menuIndex) {
 void handleCommandMenuSelect() {
   const size_t masterIndex = masterIndexForCategoryOp(g_categoryIndex, g_opIndexInCategory);
   const CommandMenuItem& item = kCommandMenu[masterIndex];
+  // Value operations pick their byte first; nothing is sent from here.
+  if (valuePickerForCommand(item.command, g_valuePicker)) {
+    g_valuePickMenuIndex = masterIndex;
+    g_state = ScreenState::ValuePick;
+    return;
+  }
   if (item.confirm) {
     g_confirmMenuIndex = masterIndex;
     g_state = ScreenState::Confirm;
@@ -1984,6 +2046,15 @@ void handleConfirmSend() {
   handleSendCommand(g_confirmMenuIndex);
 }
 
+// ValuePick screen's Button-A short-press handler: sends the picker's row
+// with the chosen byte. g_state is set to CommandMenu first, for the same
+// reason handleConfirmSend() does.
+void handleValuePickSend() {
+  g_state = ScreenState::CommandMenu;
+  const std::vector<uint8_t> payload = pickerPayload(g_valuePicker);
+  handleSendCommand(g_valuePickMenuIndex, &payload);
+}
+
 } // namespace
 
 namespace Ui {
@@ -2002,9 +2073,11 @@ void begin() {
   // moved from Button B to Button A along with everything else -- this
   // threshold has to move with it, onto the button that now actually
   // serves that role, or Button A would be left with no hold-threshold
-  // alignment at all while Button B (which no longer uses a hold check for
-  // anything) kept one for nothing.
+  // alignment at all.
   M5.BtnA.setHoldThresh(kLongPressMs);
+  // Button B has one long-press role (ValuePick's big step); same threshold
+  // so "hold" means the same on both buttons.
+  M5.BtnB.setHoldThresh(kLongPressMs);
 
   // Post-stage-6 update (user request, after real-hardware testing):
   // rotated 90 degrees from the previous value (1 -- 240x135 landscape) to
@@ -2318,6 +2391,33 @@ void update() {
       handleUnpromptedDisconnect();
       forceRenderNow = true;
     }
+  } else if (g_state == ScreenState::ValuePick) {
+    // PWR/long-A cancel back to the operation list without disconnecting,
+    // as on Confirm. B is not a cancel here: short and long press step the
+    // value. wasReleasedAfterHold() and wasClicked() are mutually exclusive,
+    // so a hold never also counts as a single step.
+    if (M5.BtnPWR.wasClicked() || M5.BtnA.wasReleasedAfterHold()) {
+      Serial.println("[ui] value-pick: cancelled");
+      g_state = ScreenState::CommandMenu;
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnB.wasReleasedAfterHold()) {
+      g_valuePicker = pickerCoarse(g_valuePicker);
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnB.wasClicked()) {
+      g_valuePicker = pickerFine(g_valuePicker);
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnA.wasClicked()) {
+      Serial.println("[ui] value-pick: sending");
+      // May block for up to kCommandTimeoutMs -- see ui.h.
+      handleValuePickSend();
+      forceRenderNow = true;
+    }
+
+    // Unprompted disconnect mid-pick, handled as on Confirm.
+    if (g_state == ScreenState::ValuePick && !karr::BleClient::isConnected()) {
+      handleUnpromptedDisconnect();
+      forceRenderNow = true;
+    }
   } else if (g_state == ScreenState::Response) {
     // Post-stage-6 update (user request): BtnPWR's dedicated "back" (see
     // ui.h's "Post-stage-6 update" note on BtnPWR) does exactly what
@@ -2452,9 +2552,9 @@ void update() {
   }
   // No trailing `else` here -- every ScreenState value is matched by one
   // of the `if`/`else if` branches above (Logo/Idle/Scan/CommandMenu/
-  // Confirm/Response/AutoPick/SweepArmConfirm/AutoSweep), unlike the render dispatch further down
-  // (which keeps drawScanList() as an intentional catch-all). A bare
-  // `else` here would silently swallow a future ScreenState added without
+  // Confirm/ValuePick/Response/AutoPick/SweepArmConfirm/AutoSweep), unlike
+  // the render dispatch further down (which keeps drawScanList() as an
+  // intentional catch-all). A bare `else` here would silently swallow a future ScreenState added without
   // updating this chain -- independent-review correction, this used to be
   // `} else { // ScreenState::AutoSweep`.
 
@@ -2493,6 +2593,8 @@ void update() {
     drawCommandMenu();
   } else if (g_state == ScreenState::Confirm) {
     drawConfirm();
+  } else if (g_state == ScreenState::ValuePick) {
+    drawValuePick();
   } else if (g_state == ScreenState::Response) {
     drawResponse();
   } else if (g_state == ScreenState::AutoPick) {
