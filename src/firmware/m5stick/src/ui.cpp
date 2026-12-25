@@ -13,6 +13,7 @@
 #include "command_menu.h"
 #include "response_decode.h"
 #include "vin_decode.h"
+#include "log_redact.h"
 
 namespace {
 
@@ -1512,7 +1513,7 @@ void handleSelect() {
   const karr::BleCandidate candidate = g_candidates[resolveSelectedIndex()];
   const std::string label = displayLabel(candidate);
 
-  Serial.printf("[ui] connecting to %s\n", label.c_str());
+  Serial.printf("[ui] connecting to %s\n", karr::redactMacForLog(label).c_str());
 
   const karr::ConnectResult result = karr::BleClient::connectAndAuthenticate(
       candidate,
@@ -1695,7 +1696,7 @@ void startAutoSweep() {
 void attemptSweepCandidate(const karr::BleCandidate& candidate) {
   const std::string label = displayLabel(candidate);
   const CommandMenuItem& item = kCommandMenu[g_sweepCommandIndex];
-  Serial.printf("[ui] auto-sweep: attempting %s -> %s\n", label.c_str(), item.label);
+  Serial.printf("[ui] auto-sweep: attempting %s -> %s\n", karr::redactMacForLog(label).c_str(), item.label);
 
   const karr::ConnectResult connectResult = karr::BleClient::connectAndAuthenticate(
       candidate,
@@ -1720,7 +1721,7 @@ void attemptSweepCandidate(const karr::BleCandidate& candidate) {
 
   if (connectResult.status != karr::ConnectStatus::Authenticated) {
     g_sweepLastResult = label + ": " + connectResult.detail;
-    Serial.printf("[ui] auto-sweep result: %s\n", g_sweepLastResult.c_str());
+    Serial.printf("[ui] auto-sweep result: %s\n", karr::redactMacForLog(g_sweepLastResult).c_str());
     // connectAndAuthenticate() already resumes scanning itself on any
     // failure (ble_client.h's own doc comment) -- nothing left to do here.
     return;
@@ -1745,7 +1746,7 @@ void attemptSweepCandidate(const karr::BleCandidate& candidate) {
   } else {
     g_sweepLastResult = label + ": " + std::string(item.label) + " failed - " + sendResult.error;
   }
-  Serial.printf("[ui] auto-sweep result: %s\n", g_sweepLastResult.c_str());
+  Serial.printf("[ui] auto-sweep result: %s\n", karr::redactMacForLog(g_sweepLastResult).c_str());
 }
 
 // Called once per update() tick while AutoSweep is active (see this

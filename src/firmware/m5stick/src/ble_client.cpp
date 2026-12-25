@@ -12,6 +12,7 @@
 
 #include "ble_classify.h"
 #include "key_store.h"
+#include "log_redact.h"
 
 // Stage 4 (PLAN.md section 11 step 4 / section 6 items 3-5): connect +
 // GATT discovery + notify subscription + auth handshake, on top of
@@ -177,10 +178,10 @@ class ScanCallbacks : public NimBLEScanCallbacks {
     if (isNew) {
       Serial.printf(
           "[ble] new candidate %s name=\"%s\" rssi=%d nameMatch=%d serviceMatch=%d\n",
-          address.c_str(), name.c_str(), rssi, classification.nameMatched ? 1 : 0,
+          redactMacForLog(address).c_str(), name.c_str(), rssi, classification.nameMatched ? 1 : 0,
           classification.serviceMatched ? 1 : 0);
     } else if (rssiChanged) {
-      Serial.printf("[ble] candidate %s rssi -> %d\n", address.c_str(), rssi);
+      Serial.printf("[ble] candidate %s rssi -> %d\n", redactMacForLog(address).c_str(), rssi);
     }
   }
 };
