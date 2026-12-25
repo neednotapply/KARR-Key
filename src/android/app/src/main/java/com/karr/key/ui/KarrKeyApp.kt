@@ -261,9 +261,9 @@ fun KarrKeyApp(
     // Last-known unit status shown on the dashboard card. Battery is only ever known from an
     // explicit battery read and accumulates via [LiveUnitStatus.mergedWith]; armed state and unit
     // version mirror [BleSessionState.Ready], which the controller refreshes from every READ_MODE —
-    // the connect handshake and every later passive heartbeat / reconciliation read. Still no
-    // polling: the app initiates no extra BLE traffic for this. Reset whenever the session leaves
-    // Ready or the connected address changes, so one unit's status is never carried onto another.
+    // the connect handshake, passive heartbeats, reconciliation reads, and the live-status poll
+    // below, which actively re-reads READ_MODE each tick. Reset whenever the session leaves Ready
+    // or the connected address changes, so one unit's status is never carried onto another.
     var liveUnitStatus by remember { mutableStateOf(LiveUnitStatus()) }
     // Set while a remote test / remote learning start is being watched on the operations screen.
     val listeningSession = remember { mutableStateOf<ListeningSession?>(null) }
@@ -288,8 +288,9 @@ fun KarrKeyApp(
     }
 
     // Live-status poll: while a unit is connected (and the research sweep is off, since it does its
-    // own reads), re-read the unit's full state on a fixed interval so battery / doors / ignition /
-    // hood / trunk stay current on the card instead of freezing at the connect-time snapshot. The
+    // own reads), re-read on a fixed interval: READ_MODE (the only trusted armed / mode source) and
+    // then READ_STATE (state fields only), so armed / mode and battery / doors / ignition / hood /
+    // trunk stay current on the card instead of freezing at the connect-time snapshot. The
     // first read fires immediately (subsuming the old once-per-connection seed) and later reads keep
     // it live. Keyed on the connected address so it restarts on a unit change and stops on
     // disconnect; the reset effect above keys on the same address and runs first, so each read
@@ -301,8 +302,10 @@ fun KarrKeyApp(
     // Runs only while the app is in the foreground: repeatOnLifecycle(STARTED) suspends the loop when
     // the Activity is backgrounded (the foreground service keeps the BLE link up regardless) and
     // resumes it -- reading once immediately -- when the app returns, so a backgrounded phone spends
-    // no radio on a card nobody is looking at. This refreshes only the state fields; armed stays owned
-    // by the passive READ_MODE path, so pausing the poll never affects the security indicator.
+    // no radio on a card nobody is looking at. READ_STATE never sets armed: armed comes only from
+    // READ_MODE, folded into the session state by the controller. Backgrounding pauses the active
+    // armed re-reads; passive / handshake READ_MODE replies still fold, and the poll re-reads
+    // immediately on return.
     val liveStatusLifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(readyState?.address, autoConnectReadEnabled, liveStatusLifecycleOwner) {
         if (autoConnectReadEnabled) return@LaunchedEffect
@@ -323,6 +326,8 @@ fun KarrKeyApp(
                         unitMode = current.unitMode,
                     )
                     if (access.blockingReason == null) {
+                        // The reply folds into Ready.armed / mode via the controller; not recorded.
+                        autoReadExchange.refreshUnitMode(LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS)
                         val action = access.action
                         val result = autoReadExchange.sendAndAwait(
                             packet = action.packet(),
@@ -331,8 +336,8 @@ fun KarrKeyApp(
                         )
                         if (result is BleCommandExchangeResult.Acknowledged) {
                             val decoded = QtResponseDecoder.decode(result.response, current.unitModel)
-                            // State-only merge: armed/version stay owned by the READ_MODE heartbeat path,
-                            // so a poll can never flip the security indicator to a stale value.
+                            // State-only merge: READ_STATE never sets armed / version. Those come
+                            // only from READ_MODE (polled above, or passive) via the session state.
                             liveUnitStatus = liveUnitStatus.mergedWithStateFields(decoded)
                             if (!recordedThisConnection) {
                                 deviceReadStore.recordReadIfApplicable(

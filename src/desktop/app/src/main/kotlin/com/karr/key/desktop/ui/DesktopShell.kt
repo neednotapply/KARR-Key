@@ -189,9 +189,9 @@ fun KarrDesktopApp(
     // Last-known unit status shown on the dashboard card. Battery is only ever known from an
     // explicit battery read and accumulates via [LiveUnitStatus.mergedWith]; armed state and unit
     // version mirror [BleSessionState.Ready], which the controller refreshes from every READ_MODE —
-    // the connect handshake and every later passive heartbeat / reconciliation read. Still no
-    // polling. Reset whenever the session leaves Ready or the connected address changes, matching
-    // Android.
+    // the connect handshake, passive heartbeats, reconciliation reads, and the live-status poll
+    // below, which actively re-reads READ_MODE each tick. Reset whenever the session leaves Ready
+    // or the connected address changes, matching Android.
     var liveUnitStatus by remember { mutableStateOf(LiveUnitStatus()) }
     // Set while a remote test / remote learning start is being watched on the operations screen.
     val listeningSession = remember { mutableStateOf<ListeningSession?>(null) }
@@ -216,11 +216,12 @@ fun KarrDesktopApp(
     }
 
     // Live-status poll: while a unit is connected (and the DesktopAutoConnectSweep is off, since it
-    // reads on its own Ready), re-read the unit's full state on a fixed interval so battery / doors
-    // / ignition / hood / trunk stay current on the card instead of freezing at the connect-time
-    // snapshot -- mirrors Android's poll in KarrKeyApp.kt. The connect handshake (READ_MODE) only
-    // carries armed/mode/unitVersion, so without this those fields would stay blank until a manual
-    // read; the first poll fires immediately (subsuming the old once-per-connection seed) and later
+    // reads on its own Ready), re-read on a fixed interval: READ_MODE (the only trusted armed /
+    // mode source) and then READ_STATE (state fields only; it never sets armed), so both stay
+    // current on the card instead of freezing at the connect-time snapshot -- mirrors Android's
+    // poll in KarrKeyApp.kt. The connect handshake (READ_MODE) only carries armed/mode/
+    // unitVersion, so without this the state fields would stay blank until a manual read; the
+    // first poll fires immediately (subsuming the old once-per-connection seed) and later
     // reads keep it live. Keyed on the connected address so it restarts on a unit change and stops
     // on disconnect; the reset effect above keys on the same address and runs first, so each read
     // merges onto a freshly cleared card. Read-only (never drives mode, disconnects, or retries) and
@@ -250,6 +251,8 @@ fun KarrDesktopApp(
                     unitMode = current.unitMode,
                 )
                 if (access.blockingReason == null) {
+                    // The reply folds into Ready.armed / mode via the controller; not recorded.
+                    liveStatusReadExchange.refreshUnitMode(LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS)
                     val action = access.action
                     val result = liveStatusReadExchange.sendAndAwait(
                         packet = action.packet(),
@@ -258,8 +261,8 @@ fun KarrDesktopApp(
                     )
                     if (result is BleCommandExchangeResult.Acknowledged) {
                         val decoded = QtResponseDecoder.decode(result.response, current.unitModel)
-                        // State-only merge: armed/version stay owned by the READ_MODE heartbeat path,
-                        // so a poll can never flip the security indicator to a stale value.
+                        // State-only merge: READ_STATE never sets armed / version. Those come
+                        // only from READ_MODE (polled above, or passive) via the session state.
                         liveUnitStatus = liveUnitStatus.mergedWithStateFields(decoded)
                         if (!recordedThisConnection) {
                             deviceReadStore.recordReadIfApplicable(

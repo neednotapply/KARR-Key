@@ -88,6 +88,29 @@ class BleCommandExchangeTest {
     }
 
     @Test
+    fun refreshUnitModeSendsExactlyOneReadModeFrameWithASingleZeroByte() = runTest {
+        val controller = FakeBleController { _, notifications ->
+            notifications.emit(
+                QtProtocolCodec.generateOriginal(
+                    QtCommand.READ_MODE,
+                    byteArrayOf(KarrDeviceMode.USER.code.toByte()),
+                ),
+            )
+            Result.success(Unit)
+        }
+
+        val result = BleCommandExchange(controller).refreshUnitMode(timeoutMillis = 100)
+
+        assertTrue(result is BleCommandExchangeResult.Acknowledged)
+        assertEquals(1, controller.sentPackets.size)
+        val sent = (
+            QtProtocolCodec.parse(controller.sentPackets.single()) as PacketParseResult.Success
+            ).packet
+        assertEquals(QtCommand.READ_MODE, sent.command)
+        assertArrayEquals(byteArrayOf(0), sent.payload)
+    }
+
+    @Test
     fun timeoutDoesNotResendCommand() = runTest {
         val controller = FakeBleController { _, _ -> Result.success(Unit) }
         val exchange = BleCommandExchange(controller)

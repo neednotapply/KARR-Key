@@ -163,11 +163,14 @@ internal class ConnectionScreen(
         val ready = services.bleController.state.value as? BleSessionState.Ready ?: return
         if (ready.address != address) return
         live = live.connectedTo(address)
-        val decoded = executor.readLiveState(
+        // refreshLiveStatus re-reads READ_MODE first (armed / mode, folded into the session state by
+        // the controller and redrawn through the state collector above), then returns the READ_STATE
+        // fields to fold here. READ_MODE is sent whenever the gate is open, even if READ_STATE fails.
+        val decoded = executor.refreshLiveStatus(
             session = currentSession(),
             unitModel = ready.unitModel,
             unitMode = ready.unitMode,
-            record = !live.recorded,
+            recordState = !live.recorded,
         ) ?: return
         val before = live.status
         live = live.observed(address, decoded)

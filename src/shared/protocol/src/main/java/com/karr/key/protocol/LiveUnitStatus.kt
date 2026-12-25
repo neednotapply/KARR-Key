@@ -1,11 +1,12 @@
 package com.karr.key.protocol
 
 /**
- * How often the UI re-reads the connected unit's full state (READ_STATE) to keep [LiveUnitStatus]
- * live while a unit is connected. Shared by the phone and desktop so the two cadences cannot drift.
- * Each poll read is serialized with the user's own commands through the controller's command lock,
- * so it never crosses a user command's reply, and a conservative interval keeps the extra BLE
- * traffic negligible on top of the already-open connection.
+ * How often the UI re-reads the connected unit while it is connected: READ_MODE (the trusted
+ * armed / mode source, folded into the session state) and READ_STATE (the state fields of
+ * [LiveUnitStatus] only; it never sets armed). Shared by the phone, desktop and Android Auto so
+ * the cadences cannot drift. Each poll read is serialized with the user's own commands through
+ * the controller's command lock, so it never crosses a user command's reply, and a conservative
+ * interval keeps the extra BLE traffic negligible on top of the already-open connection.
  */
 const val LIVE_STATUS_POLL_INTERVAL_MILLIS: Long = 10_000L
 
@@ -56,11 +57,13 @@ data class LiveUnitStatus(
     /**
      * Folds in only the fields a READ_STATE response owns — battery, ignition, hood, trunk and the
      * open-door list — leaving [armed] and [unitVersion] untouched. The periodic live-status poll
-     * uses this instead of [mergedWith]: the security (armed) state is owned by the READ_MODE
-     * heartbeat/reconciliation path, which decodes it from a different byte and mask than READ_STATE
-     * does, so letting the 10 s poll re-assert READ_STATE's armed could briefly flip the headline
-     * security indicator to a stale value after an arm/disarm. [unitVersion] likewise comes only from
-     * READ_MODE. One-shot and user-initiated reads still use [mergedWith].
+     * uses this for its READ_STATE instead of [mergedWith]: the security (armed) state is owned by
+     * READ_MODE, which decodes it from a different byte and mask than READ_STATE does, so letting
+     * the 10 s poll assert READ_STATE's armed could briefly flip the headline security indicator to
+     * a wrong value. The poll instead re-reads armed with a separate READ_MODE, which the
+     * controller folds into the session state (as it does passive READ_MODE replies).
+     * [unitVersion] likewise comes only from READ_MODE. One-shot and user-initiated reads still use
+     * [mergedWith].
      */
     fun mergedWithStateFields(decoded: QtDecodedResponse?): LiveUnitStatus {
         if (decoded == null) return this

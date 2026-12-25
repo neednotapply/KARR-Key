@@ -7,6 +7,7 @@ import com.karr.key.ble.BleScanObservation
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.CompatibleKarrDevice
 import com.karr.key.ble.DiscoveredDevice
+import com.karr.key.ble.withReadModeObservation
 import com.karr.key.core.KarrTrace
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
@@ -69,6 +70,11 @@ class MockBleController(
     private var connectJob: Job? = null
     private var eventJob: Job? = null
 
+    // The mock unit's current security state, flipped by the simulated Arm / Disarm events and
+    // reported by the READ_MODE reply, so the live-status poll shows armed go live in the demo.
+    @Volatile
+    private var mockArmed: QtSecurityState = QtSecurityState.DISARMED
+
     override fun startScan(): Result<Unit> {
         KarrTrace.log(KarrTrace.SWEEP) { "manual scan started (mock)" }
         _state.value = BleSessionState.Scanning
@@ -106,6 +112,7 @@ class MockBleController(
         KarrTrace.log(KarrTrace.BLE) { "connect ${target.name} ($address)" }
         connectJob?.cancel()
         eventJob?.cancel()
+        mockArmed = QtSecurityState.DISARMED
         connectJob = scope.launch {
             _state.value = BleSessionState.Connecting(address)
             delay(400)
@@ -167,6 +174,14 @@ class MockBleController(
             var index = 0
             while (true) {
                 val (command, payload) = pushes[index % pushes.size]
+                // Keep the mock's security state in step with the simulated Arm / Disarm events, so a
+                // later READ_MODE reply (and the live-status poll) reflects it.
+                if (command == QtCommand.VEHICLE_EVENT) {
+                    when (payload.firstOrNull()?.toInt()) {
+                        ARM_EVENT_SOURCE -> mockArmed = QtSecurityState.ARMED
+                        DISARM_EVENT_SOURCE -> mockArmed = QtSecurityState.DISARMED
+                    }
+                }
                 _notifications.emit(QtProtocolCodec.generateOriginal(command, payload))
                 KarrTrace.log(KarrTrace.CMD) { "rx ${command.name} sample (mock)" }
                 index++
@@ -187,15 +202,40 @@ class MockBleController(
         KarrTrace.log(KarrTrace.CMD) {
             "send ${command?.name ?: "raw"} tx=${KarrTrace.describeOutgoing(packet)}"
         }
-        // Mimic a unit reply so command exchanges resolve. A real response schema
-        // per command is layered in as command screens are ported.
+        // Mimic a unit reply so command exchanges resolve. A real response schema per command is
+        // layered in as command screens are ported. READ_MODE gets a proper mode reply so the
+        // live-status poll's armed / mode refresh works in the demo; every other command still gets
+        // a generic ACK_OK.
         scope.launch {
             delay(120)
-            val reply = QtProtocolCodec.generateOriginal(QtCommand.ACK_OK)
-            _notifications.emit(reply)
-            KarrTrace.log(KarrTrace.CMD) { "rx ACK_OK (mock)" }
+            if (command == QtCommand.READ_MODE) {
+                val reply = QtProtocolCodec.generateOriginal(QtCommand.READ_MODE, readModeReplyPayload())
+                _notifications.emit(reply)
+                // The real controllers fold every READ_MODE reply into the session state; mirror that
+                // here (the mock is both transport and unit) so the poll's re-read updates the card.
+                (QtProtocolCodec.parse(reply) as? PacketParseResult.Success)?.let {
+                    _state.value = _state.value.withReadModeObservation(it.packet)
+                }
+                KarrTrace.log(KarrTrace.CMD) { "rx READ_MODE (mock)" }
+            } else {
+                _notifications.emit(QtProtocolCodec.generateOriginal(QtCommand.ACK_OK))
+                KarrTrace.log(KarrTrace.CMD) { "rx ACK_OK (mock)" }
+            }
         }
         return Result.success(Unit)
+    }
+
+    /**
+     * The mock's READ_MODE response payload in the recovered layout the decoder reads: a status byte
+     * (device mode, with the high bit set when armed), the unit-model type byte, then the version.
+     */
+    private fun readModeReplyPayload(): ByteArray {
+        val armedBit = if (mockArmed == QtSecurityState.ARMED) 0x80 else 0x00
+        return byteArrayOf(
+            (unitMode.code or armedBit).toByte(),
+            unitModel.code.toByte(),
+            MOCK_UNIT_VERSION.toByte(),
+        )
     }
 
     override fun shutdown() {
@@ -233,6 +273,11 @@ class MockBleController(
         const val MOCK_ADDRESS = "AA:BB:CC:DD:EE:01"
         const val MOCK_NAME = "DR 1A2B3C4"
         const val MOCK_UNIT_VERSION = 1
+
+        // EnumQTInputs source bytes of the Arm / Disarm samples in SAMPLE_EVENT_PAYLOADS, used to
+        // keep the mock's reported security state in step with the simulated events.
+        private const val ARM_EVENT_SOURCE = 0x04
+        private const val DISARM_EVENT_SOURCE = 0x02
 
         private const val FIRST_EVENT_DELAY_MILLIS = 2_000L
         private const val EVENT_INTERVAL_MILLIS = 5_000L

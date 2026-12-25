@@ -218,15 +218,40 @@ internal class CarCommandExecutor(
     }
 
     /**
-     * One READ_STATE for the connected screen's live status, or null if it couldn't be read. Not
-     * logged as an operation; [record] saves it to the read history (once per connection).
+     * One live-status poll tick behind the live-read gate, evaluated once for both reads: refresh
+     * armed / mode first (READ_MODE, which the controller folds into the session state; never logged
+     * or recorded, so it stays the only source of armed / mode) and then read the state fields
+     * (READ_STATE), returned for the caller to fold. [recordState] saves the READ_STATE to the read
+     * history (once per connection). Returns the decoded READ_STATE, or null when reads aren't
+     * allowed or the unit didn't answer it — READ_MODE is still sent whenever the gate is open.
      */
-    suspend fun readLiveState(
+    suspend fun refreshLiveStatus(
         session: Session,
         unitModel: KarrUnitModel?,
         unitMode: KarrDeviceMode?,
-        record: Boolean,
+        recordState: Boolean,
     ): QtDecodedResponse? {
+        val action = allowedLiveReadAction(session, unitModel, unitMode) ?: return null
+        // Armed / mode first: the controller folds the READ_MODE reply into the session state.
+        exchange.refreshUnitMode(LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS)
+        val result = exchange.sendAndAwait(
+            packet = action.packet(),
+            expectedCommand = action.command,
+            acceptGenericAck = false,
+            timeoutMillis = LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS,
+        )
+        val response = (result as? BleCommandExchangeResult.Acknowledged)?.response ?: return null
+        val decoded = QtResponseDecoder.decode(response, unitModel)
+        if (recordState) recordReadIfApplicable(action.command, action.mutating, decoded, unitModel)
+        return decoded
+    }
+
+    /** The live-status poll's READ_STATE action, or null when reads aren't allowed right now. */
+    private fun allowedLiveReadAction(
+        session: Session,
+        unitModel: KarrUnitModel?,
+        unitMode: KarrDeviceMode?,
+    ): RecoveredDeviceAction? {
         val operation = CarOperationPolicy.carVisibleOperations(session)
             .firstOrNull { it.command == QtCommand.READ_STATE } ?: return null
         val blockingReason = CarOperationPolicy.blockingReason(
@@ -237,27 +262,12 @@ internal class CarCommandExecutor(
             unitMode = unitMode,
         )
         if (blockingReason != null) return null
-        val action = CarOperationPolicy.customerBinding(operation)?.action ?: return null
-        val result = exchange.sendAndAwait(
-            packet = action.packet(),
-            expectedCommand = action.command,
-            acceptGenericAck = false,
-            timeoutMillis = LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS,
-        )
-        val response = (result as? BleCommandExchangeResult.Acknowledged)?.response ?: return null
-        val decoded = QtResponseDecoder.decode(response, unitModel)
-        if (record) recordReadIfApplicable(action.command, action.mutating, decoded, unitModel)
-        return decoded
+        return CarOperationPolicy.customerBinding(operation)?.action
     }
 
     /** The controller folds any READ_MODE reply into the session state, so the result is unused. */
     private suspend fun refreshSecurityState() {
-        exchange.sendAndAwait(
-            packet = QtProtocolCodec.generateOriginal(QtCommand.READ_MODE, byteArrayOf(0)),
-            expectedCommand = QtCommand.READ_MODE,
-            acceptGenericAck = false,
-            timeoutMillis = SECURITY_REFRESH_TIMEOUT_MILLIS,
-        )
+        exchange.refreshUnitMode(SECURITY_REFRESH_TIMEOUT_MILLIS)
     }
 
     private suspend fun runPreflight(action: RecoveredDeviceAction): RecoveredPreflightDecision {

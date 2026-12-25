@@ -46,6 +46,23 @@ class BleCommandExchange(
             sendAndAwaitExclusive(packet, expectedCommand, acceptGenericAck, timeoutMillis, onGattAccepted)
         }
 
+    /**
+     * Re-reads READ_MODE purely to refresh. The controller folds the reply into
+     * [BleSessionState.Ready] (armed / mode / unitVersion) via [withReadModeObservation], so callers
+     * can ignore the result. READ_MODE carries the trusted armed byte (unlike READ_STATE), so this
+     * is the one read a live-status poll may use to keep the security indicator fresh. The payload
+     * is the single zero byte the unit's own apps send.
+     */
+    suspend fun refreshUnitMode(
+        timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+    ): BleCommandExchangeResult =
+        sendAndAwait(
+            packet = QtProtocolCodec.generateOriginal(QtCommand.READ_MODE, byteArrayOf(0)),
+            expectedCommand = QtCommand.READ_MODE,
+            acceptGenericAck = false,
+            timeoutMillis = timeoutMillis,
+        )
+
     private suspend fun sendAndAwaitExclusive(
         packet: ByteArray,
         expectedCommand: QtCommand,
