@@ -1564,8 +1564,9 @@ internal fun DashboardScreen(
                             Text(
                                 "NeedNotApply",
                                 modifier = Modifier.fillMaxWidth(),
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
