@@ -1486,3 +1486,36 @@ aliasing, the sweep interaction, the selection-index regression) found no correc
 and one real provenance off-by-one — the firmware's original strict `>` vs the app's `>=` — which was corrected
 (the operator, the comments, and the boundary test that had asserted the wrong side) before commit. Committed
 `e3f25e1`, pushed to main; flash pending the test device's next reconnect.
+
+## Update 2026-12-25 (cont.) — M5Stick in-flight feedback during a blocking send
+
+Same verified gap sweep, next item (LOW). handleSendCommand() calls the blocking sendCommand() (up to
+kCommandTimeoutMs, and twice back-to-back for a CHANGE_MODE via verifyModeChange's read-back) with no update()
+tick in between, so the display sat frozen for the whole send. Worse, a BtnPWR click made during the block is
+latched by the AXP192 PMIC independently of M5.update()'s polling cadence, so it fired an unintended "back" on
+the next tick — and update()'s PWR handling is not gated by the post-send ack overlay, so even showing the
+"Sent"/"Failed" ack would not absorb it. The apps/Auto show in-flight feedback; PLAN.md section 9 planned a
+Sending→Response state that was never built.
+
+- `drawWorking(header, action, detail)` draws a transient "Sending &lt;label>" / "Verifying change" screen
+  **synchronously** (canvas + pushSprite) right before each blocking send — the same contract drawStatus() already
+  uses for the blocking connect (no update() tick runs during a blocking BLE call, so the screen must push
+  itself). The next render overwrites it (forceRenderNow is already set at every send site), so it is purely
+  transient with no stuck frame.
+- `drainLatchedButtonsAfterBlockingSend()` = one M5.update() after each blocking send, to read-and-clear the
+  AXP192's latched PWR short-click so it cannot fire on the next tick. A BtnA/BtnB press fully within the block
+  needs no drain (plain GPIO, no PMIC latch — M5.update() never ran during the block to see it, so it is
+  harmlessly lost); a still-held press is left alone and registers normally on release. The auto-sweep's own
+  blocking send is deliberately **not** drained — there a mid-send PWR click is the intended "stop the sweep"
+  gesture (attemptSweepCandidate).
+
+Additive only (42 insertions, 0 deletions in ui.cpp); nothing in auth/handshake/sendCommand/transport/protocol
+touched. Verified: `pio test -e native` 185/185 (ui.cpp is hardware-only, outside the native build set),
+`pio run -e m5stick-c-plus` clean (flash 68.5%). An adversarial Opus review traced the vendored M5Unified 0.3.0
+source line-by-line to confirm the drain's mechanism: M5.update() derives BtnPWR from the AXP192 PEK (throttled at
+4 ms), and the PEK read at IRQ reg 0x46 write-1-clears the latch — so one M5.update() provably consumes a completed
+PWR click (any human click spans ≫ 4 ms) and the next tick's poll returns 0, no misfire. The review found no
+correctness or regression defect; its one cosmetic nit (the read-back screen's header) was folded in before
+commit. The empirical no-misfire behavior still wants an on-device check at the next COM8 reflash (the device is
+unplugged this session), but the mechanism is source-verified, so it ships build-verified. Committed `8387b0c`,
+pushed to main.
