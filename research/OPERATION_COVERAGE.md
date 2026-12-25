@@ -1273,3 +1273,44 @@ single pre-arm confirm, was resolved the same day in `09ddb6c`: a mutating pick 
 one-time pre-arm confirmation (a new `SweepArmConfirm` screen stating the blast radius) before the sweep
 arms, while reads still arm immediately. The gate is the unit-tested `sweepArmNeedsConfirm` predicate, and
 `startAutoSweep()`'s two callers are both gated, so no mutating op can arm unconfirmed.
+
+## Update 2026-12-25 (cont.) — M5Stick decodes four more reads; READ_MODE armed mask corrected; firmware Serial logs made PII-safe
+
+Three firmware threads after the guided-catalog parity above, each provenance- or safety-driven.
+
+**Four more reads now decode on-device instead of showing raw hex.** The M5's Response screen previously
+decoded seven reads (mode, state, battery, firmware, violations, violation-inhibit, settings) and showed
+everything else as hex. It now also decodes the four newly-surfaced reads whose app decoders are confirmed
+and test-backed: `CAN_READ_FLAG` (set/clear, from the recovered `startPage.ValueZero` handler),
+`CHECK_CAN_ERRORS` (the four controller-status bytes the two recovered handlers both build the same string
+from), `READ_REMOTES` (the recovered `RemoteModel(byte[], index)` 5-byte records — little-endian u32 serial
+plus a flags byte, active records only), and `READ_SPECIFIC_SETTING` (the recovered selector→label table
+plus the DR1 value decode). Each firmware decoder mirrors its `QtResponseDecoder.kt` counterpart
+byte-for-byte; the reads with **no** confirmed decoder (CAN filename/version, reset cause, IO protection,
+tilt sensitivity) deliberately stay hex — no byte meaning is invented. An adversarial port-fidelity review
+found zero divergences, and the native suite gained the decoder-coverage tests it was missing
+(`test_response_decode` 39→50).
+
+**READ_MODE armed bit corrected (0x08 → 0x88).** The firmware's `kModeArmedMask` read the armed state from
+bit 3 only. QTAP's recovered `StartPage` decodes it as `Armed = ((Data[0] & 8) >> 3) | ((Data[0] & 0x80) >> 7)`
+— bit 3 **or** bit 7 — which the shared decoder encodes as `MODE_ARMED_MASK = 0x88`. A unit that reported
+armed only on the high bit therefore decoded as "Disarmed" on the M5: a false-safe for a security tool. The
+firmware now uses 0x88 (a superset of 0x08, so no regression), with a bit-7-only parity test guarding it. An
+exhaustive grep confirmed `decodeModeResponse` is the firmware's only armed-from-mode derivation — the
+`READ_STATE` secondary-byte armed flag uses its own 0x04 mask, matching the app's `decodeState`, and is
+unaffected.
+
+**Firmware Serial channel made PII-safe (extends the `fb76ef6` trace-hygiene thread to the device).** Two
+temporary "remove before release" diagnostics in `handleSendCommand` dumped raw payload bytes to Serial —
+the read-response one would have emitted the VIN (`READ_VIN`), GPS (`READ_STATE`) and, once remotes decode,
+per-fob serials; both now print only payload length and kind, never the bytes. Separately, the
+scan/connect/sweep code logged candidate labels and result strings containing the unit's BLE **MAC** (PII
+under the standing no-PII-in-logs rule) to Serial; those six sites now route through a framework-free,
+unit-tested `redactMacForLog()` that masks the MAC to its final octet (`**:**:**:**:**:xx`) in the log while
+the on-screen label stays full.
+
+Verified by a four-agent adversarial workflow (port fidelity, PII sweep, test adequacy, armed-mask
+provenance), `pio test -e native` 142/142 across seven suites, and `pio run -e m5stick-c-plus` clean
+(flash 67.9%). Committed `974286c` (decoders + armed mask + DIAG redaction) and `d2b93ef` (MAC redaction),
+pushed to main. The flash to the test device is pending its next reconnect — it was unplugged at commit
+time, carrying the earlier `09ddb6c` build and the provisioned keys.
