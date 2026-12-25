@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -598,9 +599,9 @@ internal fun DiscoveredDeviceCard(
                                 },
                             ),
                             contentDescription = if (isFavorite) {
-                                "Remove favorite"
+                                "Remove ${device.name ?: device.address} from favorites"
                             } else {
-                                "Set as favorite"
+                                "Set ${device.name ?: device.address} as favorite"
                             },
                             tint = if (isFavorite) {
                                 MaterialTheme.colorScheme.primary
@@ -634,12 +635,17 @@ internal fun DiscoveredDeviceCard(
                 )
             }
             if (onConnect != null) {
+                val actionLabel = device.connectionActionLabel()
                 OutlinedButton(
                     onClick = onConnect,
                     enabled = connectEnabled,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = "$actionLabel ${device.name ?: device.address}"
+                        },
                 ) {
-                    Text(device.connectionActionLabel())
+                    Text(actionLabel)
                 }
             }
         }
