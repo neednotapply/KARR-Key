@@ -29,6 +29,7 @@ using karr::kCommandMenuCount;
 using karr::firstSweepableIndex;
 using karr::nextSweepableIndex;
 using karr::sanitizeSweepIndex;
+using karr::sweepArmNeedsConfirm;
 using karr::categoryCount;
 using karr::categoryLabel;
 using karr::operationCountInCategory;
@@ -126,6 +127,24 @@ enum class ScreenState {
   Confirm,
   Response,
   AutoPick,
+  // One-time pre-arm confirmation for the auto-sweep (user request, safety
+  // guard): reached only from AutoPick's own A-press, and only when the
+  // picked row's sweepArmNeedsConfirm() (command_menu.h) is true -- i.e. a
+  // mutating operation, which the sweep would otherwise fire at EVERY unit
+  // in BLE range, unattended, with no further per-unit confirmation. A read
+  // skips this screen entirely and arms AutoSweep immediately, exactly as
+  // before this change. Deliberately a SEPARATE screen/state from `Confirm`
+  // above (not a reuse/parameterization of it): `Confirm`'s own mutable
+  // state (g_confirmMenuIndex) and its manual single-unit immobilizer-test
+  // semantics are left completely untouched, so nothing this screen does can
+  // corrupt that existing flow -- see g_pendingSweepIndex's own doc comment
+  // for this screen's own, independent pending-operation storage. A on this
+  // screen arms the sweep (proceeds into AutoSweep exactly as a read would
+  // have gone directly); B/PWR/long-A cancel back to AutoPick WITHOUT
+  // arming, disconnecting, or sending (no connection exists yet at this
+  // point in the flow, so there is nothing to disconnect and no unprompted-
+  // disconnect check is needed here, unlike `Confirm`).
+  SweepArmConfirm,
   AutoSweep,
 };
 
@@ -219,6 +238,17 @@ size_t g_autoPickIndex = 0;
 // reasoning as g_autoPickIndex above -- simplest option that doesn't need
 // its own copy of a CommandMenuItem.
 size_t g_sweepCommandIndex = 0;
+
+// The kCommandMenu row awaiting a decision on the NEW SweepArmConfirm
+// screen (set by update()'s AutoPick A-press branch when
+// sweepArmNeedsConfirm() is true for the picked row; read by
+// drawSweepArmConfirm() and the SweepArmConfirm button branch below).
+// Deliberately a SEPARATE variable from g_confirmMenuIndex (the manual
+// immobilizer Confirm screen's own pending-row storage) and from
+// g_sweepCommandIndex (only written once a sweep is actually armed) -- this
+// screen's "what am I about to arm" and CommandMenu's Confirm's "what am I
+// about to send" must never be able to read or clobber each other's state.
+size_t g_pendingSweepIndex = 0;
 
 // How long an address stays exempt from a fresh sweep attempt after one
 // just finished with it, PLAN.md ground-truth section's "20-second-per-
@@ -1270,6 +1300,30 @@ void drawAutoPick() {
   drawCommandMenuRows(g_autoPickIndex, true);
 }
 
+// One-time pre-arm confirmation before AutoSweep starts with a MUTATING
+// picked operation (see ScreenState::SweepArmConfirm's own doc comment).
+// Deliberately its own draw function, reading g_pendingSweepIndex, NOT a
+// parameterized call into drawConfirm() (which reads the unrelated
+// g_confirmMenuIndex) -- same "two independent screens, two independent
+// pending-row variables" separation the state enum's own comment describes.
+// Makes the blast radius explicit, stronger wording than drawConfirm()'s own
+// single-unit "A = confirm": this is about to fire at EVERY unit in range,
+// unattended, until the sweep is stopped.
+void drawSweepArmConfirm() {
+  canvas.fillScreen(TFT_BLACK);
+  const CommandMenuItem& item = kCommandMenu[g_pendingSweepIndex];
+  drawHeaderBar(Icon::Warn, "Arm sweep");
+  const int32_t iconX = (canvas.width() - 54) / 2;
+  drawIcon(Icon::Warn, iconX, 28, 54, TFT_YELLOW, TFT_BLACK);
+  drawCentered(86, fitText(item.label, maxColsAt(kMargin, kTextBody)), kTextBody, TFT_YELLOW,
+               TFT_BLACK);
+  drawWrapped(kMargin, 108, "Sends to EVERY unit in BT range, unattended, until stopped.",
+              kTextSmall, TFT_WHITE, TFT_BLACK, maxColsAt(kMargin, kTextSmall), 5, kLineH1);
+  drawCentered(182, "A = arm sweep", kTextBody, TFT_WHITE, TFT_BLACK);
+  drawCentered(208, "B / PWR /", kTextSmall, TFT_WHITE, TFT_BLACK);
+  drawCentered(222, "hold A = cancel", kTextSmall, TFT_WHITE, TFT_BLACK);
+}
+
 // ----- Response ------------------------------------------------------------
 // Review correction carried over (PLAN.md section 8): "obviously text" =
 // every byte printable ASCII; anything else falls back to hex.
@@ -2305,7 +2359,41 @@ void update() {
       Serial.println("[ui] auto-pick operation selected");
       // sanitizeSweepIndex(): defensive -- never let a non-sweepable row
       // become the sweep operation, even if g_autoPickIndex somehow lands on one.
-      g_sweepCommandIndex = sanitizeSweepIndex(g_autoPickIndex);
+      const size_t picked = sanitizeSweepIndex(g_autoPickIndex);
+      // Safety guard (user request): a MUTATING picked operation must not
+      // arm the sweep immediately -- it would otherwise fire at every unit
+      // the sweep authenticates to, unattended, with no further per-unit
+      // confirmation (see AutoSweep's own ground-truth comment above). Route
+      // through the new one-time SweepArmConfirm screen instead; a read
+      // (sweepArmNeedsConfirm() false) arms directly, exactly as before this
+      // change. sweepArmNeedsConfirm() (command_menu.h) is the single source
+      // of truth for this check -- deliberately not `kCommandMenu[picked].
+      // mutating` inlined here.
+      if (sweepArmNeedsConfirm(kCommandMenu[picked])) {
+        g_pendingSweepIndex = picked;
+        g_state = ScreenState::SweepArmConfirm;
+      } else {
+        g_sweepCommandIndex = picked;
+        startAutoSweep();  // clears cooldowns/stats, clears candidates, starts scanning.
+      }
+      forceRenderNow = true;
+    }
+  } else if (g_state == ScreenState::SweepArmConfirm) {
+    // Pre-arm confirmation (see ScreenState::SweepArmConfirm's own doc
+    // comment): A arms the sweep (proceeds into AutoSweep exactly as a read
+    // would have gone directly from AutoPick); B/PWR/long-A cancel back to
+    // AutoPick WITHOUT arming. No connection exists yet at this point in the
+    // flow (AutoPick/this screen both precede any connect attempt), so --
+    // unlike the manual `Confirm` screen's own branch below, which can be
+    // sitting on top of a live connection -- there's nothing to disconnect
+    // and no unprompted-disconnect check is needed here.
+    if (M5.BtnB.wasClicked() || M5.BtnPWR.wasClicked() || M5.BtnA.wasReleasedAfterHold()) {
+      Serial.println("[ui] sweep-arm: cancelled");
+      g_state = ScreenState::AutoPick;
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnA.wasClicked()) {
+      Serial.println("[ui] sweep-arm: confirmed, arming sweep");
+      g_sweepCommandIndex = g_pendingSweepIndex;
       startAutoSweep();  // clears cooldowns/stats, clears candidates, starts scanning.
       forceRenderNow = true;
     }
@@ -2348,7 +2436,7 @@ void update() {
   }
   // No trailing `else` here -- every ScreenState value is matched by one
   // of the `if`/`else if` branches above (Logo/Idle/Scan/CommandMenu/
-  // Confirm/Response/AutoPick/AutoSweep), unlike the render dispatch further down
+  // Confirm/Response/AutoPick/SweepArmConfirm/AutoSweep), unlike the render dispatch further down
   // (which keeps drawScanList() as an intentional catch-all). A bare
   // `else` here would silently swallow a future ScreenState added without
   // updating this chain -- independent-review correction, this used to be
@@ -2393,6 +2481,8 @@ void update() {
     drawResponse();
   } else if (g_state == ScreenState::AutoPick) {
     drawAutoPick();
+  } else if (g_state == ScreenState::SweepArmConfirm) {
+    drawSweepArmConfirm();
   } else if (g_state == ScreenState::AutoSweep) {
     drawAutoSweep();
   } else {

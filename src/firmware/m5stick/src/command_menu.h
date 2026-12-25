@@ -62,6 +62,16 @@ size_t nextSweepableIndex(size_t from);
 // first sweepable row).
 size_t sanitizeSweepIndex(size_t index);
 
+// Whether arming the auto-sweep with `item` as the picked operation must go
+// through a one-time pre-arm confirmation first (ui.cpp's new
+// ScreenState::SweepArmConfirm) rather than arming immediately. A read
+// (mutating == false) is harmless to fire at every unit in range, so this is
+// exactly `item.mutating` -- but ui.cpp must call this, not inline
+// `item.mutating` itself, so this one function stays the single source of
+// truth for the sweep-arm safety gate (see test_command_menu.cpp's
+// exhaustive-over-kCommandMenu test, which pins that equivalence).
+bool sweepArmNeedsConfirm(const CommandMenuItem& item);
+
 // ----- 2-level category/operation nav helpers -------------------------------
 
 // Number of categories (== kCategoryCount).

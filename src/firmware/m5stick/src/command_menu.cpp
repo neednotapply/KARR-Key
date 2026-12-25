@@ -105,6 +105,8 @@ size_t sanitizeSweepIndex(size_t index) {
   return firstSweepableIndex();
 }
 
+bool sweepArmNeedsConfirm(const CommandMenuItem& item) { return item.mutating; }
+
 size_t categoryCount() { return kCategoryCount; }
 
 const char* categoryLabel(size_t categoryIndex) {

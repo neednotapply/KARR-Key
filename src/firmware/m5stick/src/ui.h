@@ -265,6 +265,32 @@
 // exactly; the red/'!' marker on AutoPick's own rows (inherited from
 // drawCommandMenu(), see above) is the only warning surfaced, same as
 // upstream.
+//
+// Later user request (safety guard, a new one-time ScreenState::
+// SweepArmConfirm screen): the paragraph above still describes the sweep's
+// own PER-UNIT behavior correctly (no per-candidate confirmation once
+// running) -- what changed is the single moment the sweep ARMS. AutoPick's A
+// press no longer always transitions straight into AutoSweep: it now checks
+// command_menu.h's sweepArmNeedsConfirm() (== the picked row's `mutating`)
+// on the row it just picked.
+//   - false (a read): arms immediately, exactly as before this change --
+//     straight into AutoSweep.
+//   - true (any mutating row -- ResetToDefault/ClearRemotes/ClearViolations
+//     included): instead goes to the new SweepArmConfirm screen, which makes
+//     the blast radius explicit (this will send the picked operation to
+//     EVERY unit in BLE range, unattended, until stopped) before the sweep
+//     is allowed to arm. A arms the sweep (same transition into AutoSweep a
+//     read takes directly); B/PWR/long-A cancel back to AutoPick WITHOUT
+//     arming, disconnecting, or sending (no connection exists yet at this
+//     point, so there is nothing to disconnect).
+// This is a SEPARATE screen/state from the existing manual `Confirm` above
+// (not a reuse of it): it has its own pending-row variable
+// (g_pendingSweepIndex, distinct from Confirm's g_confirmMenuIndex), so the
+// manual single-unit immobilizer-test flow is completely unaffected and
+// cannot be corrupted by this addition. AutoPick's A-press is the ONLY place
+// that arms the sweep (startAutoSweep()), so this is also the only place
+// this guard needs to live -- there is no other transition into AutoSweep
+// anywhere in this file.
 
 // Logo home screen (user request): the firmware now boots into a persistent
 // ScreenState::Logo -- the project logo, a "Karr Key" caption and a small

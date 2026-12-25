@@ -157,6 +157,44 @@ void test_spot_check_immobilizer_output(void) {
   TEST_ASSERT_TRUE(row->confirm);
 }
 
+// sweepArmNeedsConfirm() (ui.cpp's sweep-arm safety gate): exhaustively, for
+// every row in kCommandMenu, it must exactly equal that row's `mutating`
+// field -- this pins the predicate as the single source of truth ui.cpp is
+// required to call rather than inlining `item.mutating` at the call site.
+void test_sweep_arm_needs_confirm_matches_mutating_for_every_row(void) {
+  for (size_t i = 0; i < kCommandMenuCount; ++i) {
+    const CommandMenuItem& row = kCommandMenu[i];
+    TEST_ASSERT_EQUAL_MESSAGE(row.mutating, karr::sweepArmNeedsConfirm(row), row.label);
+  }
+}
+
+// The three destructive sweepable ops specifically must require confirm.
+void test_sweep_arm_needs_confirm_true_for_destructive_sweepable_ops(void) {
+  const CommandMenuItem* resetToDefault = findRow(QtCommand::ResetToDefault, {});
+  const CommandMenuItem* clearRemotes = findRow(QtCommand::ClearRemotes, {});
+  const CommandMenuItem* clearViolations = findRow(QtCommand::ClearViolations, {});
+  TEST_ASSERT_NOT_NULL(resetToDefault);
+  TEST_ASSERT_NOT_NULL(clearRemotes);
+  TEST_ASSERT_NOT_NULL(clearViolations);
+  TEST_ASSERT_EQUAL_STRING("Factory rst", resetToDefault->label);
+  TEST_ASSERT_EQUAL_STRING("Clear rem", clearRemotes->label);
+  TEST_ASSERT_EQUAL_STRING("Clear viol", clearViolations->label);
+  TEST_ASSERT_TRUE(resetToDefault->sweepable);
+  TEST_ASSERT_TRUE(clearRemotes->sweepable);
+  TEST_ASSERT_TRUE(clearViolations->sweepable);
+  TEST_ASSERT_TRUE(karr::sweepArmNeedsConfirm(*resetToDefault));
+  TEST_ASSERT_TRUE(karr::sweepArmNeedsConfirm(*clearRemotes));
+  TEST_ASSERT_TRUE(karr::sweepArmNeedsConfirm(*clearViolations));
+}
+
+// A representative read (ReadState) must NOT require confirm.
+void test_sweep_arm_needs_confirm_false_for_read_state(void) {
+  const CommandMenuItem* readState = findRow(QtCommand::ReadState, {});
+  TEST_ASSERT_NOT_NULL(readState);
+  TEST_ASSERT_FALSE(readState->mutating);
+  TEST_ASSERT_FALSE(karr::sweepArmNeedsConfirm(*readState));
+}
+
 // 2-level nav helpers.
 void test_category_nav_helpers_cover_every_row(void) {
   TEST_ASSERT_EQUAL_UINT32(kCategoryCount, karr::categoryCount());
@@ -189,5 +227,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_spot_check_reset_to_default);
   RUN_TEST(test_spot_check_immobilizer_output);
   RUN_TEST(test_category_nav_helpers_cover_every_row);
+  RUN_TEST(test_sweep_arm_needs_confirm_matches_mutating_for_every_row);
+  RUN_TEST(test_sweep_arm_needs_confirm_true_for_destructive_sweepable_ops);
+  RUN_TEST(test_sweep_arm_needs_confirm_false_for_read_state);
   return UNITY_END();
 }
