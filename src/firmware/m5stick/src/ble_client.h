@@ -344,8 +344,16 @@ class BleClient {
   // quickly after a timeout). There is no way to fix this without the
   // protocol itself carrying a correlation id; flagged here rather than
   // claimed solved.
+  // `acceptGenericAck` (default true) controls whether a bare generic ACK_OK
+  // counts as the answer. The mode-change read-back passes false to mirror the
+  // app's changeAndConfirm (acceptGenericAck=false): it must wait for the real
+  // READ_MODE data frame, not a generic ack, or a successful change on a unit
+  // that acks before (or instead of) its data frame would look like a
+  // no-mode-byte failure. Every other caller keeps the default, so their
+  // accepted-code set stays {command, AckOk, AckError} exactly as before.
   static CommandResult sendCommand(QtCommand command, uint32_t timeoutMs,
-                                    const std::vector<uint8_t>& payload = {});
+                                    const std::vector<uint8_t>& payload = {},
+                                    bool acceptGenericAck = true);
 
   // NON-BLOCKING check for an unsolicited unit push. Takes at most ONE
   // queued notification (no wait). Returns true, with `outCmd`/`outPayload`

@@ -846,7 +846,8 @@ bool BleClient::pollUnsolicited(QtCommand& outCmd, std::vector<uint8_t>& outPayl
 }
 
 CommandResult BleClient::sendCommand(QtCommand command, uint32_t timeoutMs,
-                                      const std::vector<uint8_t>& payload) {
+                                      const std::vector<uint8_t>& payload,
+                                      bool acceptGenericAck) {
   CommandResult result;
 
   // The one failure path callable (and worth exercising) with no real
@@ -962,10 +963,14 @@ CommandResult BleClient::sendCommand(QtCommand command, uint32_t timeoutMs,
       result.responsePayload = parsed.packet.payload;
       return result;
     }
-    if (responseCommand == QtCommand::AckOk) {
+    if (acceptGenericAck && responseCommand == QtCommand::AckOk) {
       // Also a success, same as the real app treats a generic ack as an
       // acceptable answer -- not every command necessarily comes back
-      // with its own distinct response code on real hardware.
+      // with its own distinct response code on real hardware. When a caller
+      // passes acceptGenericAck=false (the mode-change read-back), an AckOk
+      // is NOT the answer: it falls through to the skip-and-keep-waiting path
+      // below, so the loop waits for the real command frame (or AckError, or
+      // the timeout), mirroring BleCommandExchange's {command, AckError} set.
       result.ok = true;
       result.wasGenericAck = true;
       result.responsePayload = parsed.packet.payload;

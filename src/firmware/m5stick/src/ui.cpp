@@ -12,6 +12,7 @@
 #include "assets/logo.h"
 #include "command_menu.h"
 #include "marquee.h"
+#include "mode_change.h"
 #include "response_decode.h"
 #include "value_picker.h"
 #include "vin_decode.h"
@@ -1943,6 +1944,68 @@ void stopAutoSweep() {
   g_state = ScreenState::Idle;
 }
 
+// Verifies a CHANGE_MODE by reading the unit's mode back, the way the apps do
+// (DeviceOperationExecutor.kt): CHANGE_MODE is acknowledged, then a fresh
+// READ_MODE is compared to the requested mode. The change is reported
+// confirmed only on a match; a mismatch, a missing mode byte, or a READ_MODE
+// that doesn't return is reported as not-confirmed -- and, like the apps, the
+// CHANGE_MODE is NOT repeated. Either way the menu header's mode (g_readyMode)
+// is refreshed to whatever the unit actually reports.
+//
+// Called only after the CHANGE_MODE send itself returned ok. Issues one more
+// blocking sendCommand (READ_MODE) -- the same accepted blocking pattern the
+// rest of this screen already uses -- so in the worst case a mode change can
+// take up to two command timeouts.
+void verifyModeChange(const std::vector<uint8_t>& changeModePayload) {
+  g_state = ScreenState::CommandMenu;
+  const karr::KarrDeviceMode target =
+      changeModePayload.empty()
+          ? karr::KarrDeviceMode::Unconfigured
+          : karr::modeFromStatusByte(changeModePayload[0]);
+  Serial.println("[ui] CHANGE_MODE acknowledged; reading the mode back");
+  // acceptGenericAck=false: a bare ACK_OK is not a mode read-back. Wait for
+  // the real READ_MODE data frame (or time out), exactly as the app's
+  // changeAndConfirm does -- otherwise a unit that acks before its data frame
+  // would make a successful change look unverified.
+  const karr::CommandResult read = karr::BleClient::sendCommand(
+      karr::QtCommand::ReadMode, karr::kCommandTimeoutMs, {}, /*acceptGenericAck=*/false);
+  if (read.disconnected) {
+    // The link dropped during the read-back. The CHANGE_MODE itself was
+    // acknowledged, but it can't be confirmed and the unit is gone -- route to
+    // the scan list exactly like a mid-command disconnect on the primary send
+    // path (handleUnpromptedDisconnect, same result.disconnected check), rather
+    // than leaving a stale "unverified" ack on a now-dead command menu.
+    handleUnpromptedDisconnect();
+    return;
+  }
+  const bool hasByte = read.ok && !read.responsePayload.empty();
+  const karr::KarrDeviceMode actual =
+      hasByte ? karr::modeFromStatusByte(read.responsePayload[0])
+              : karr::KarrDeviceMode::Unconfigured;
+  if (hasByte) {
+    g_readyMode = actual;  // header reflects the unit's real mode, match or not
+  }
+  switch (karr::classifyModeChange(target, read.ok, !read.responsePayload.empty(), actual)) {
+    case karr::ModeChangeOutcome::Confirmed:
+      Serial.printf("[ui] mode change confirmed: %s\n", modeLabel(actual));
+      showAck("Sent", std::string("Now ") + modeLabel(actual));
+      break;
+    case karr::ModeChangeOutcome::Mismatch:
+      Serial.printf("[ui] mode change MISMATCH: got %s want %s\n", modeLabel(actual),
+                    modeLabel(target));
+      showAck("Failed", std::string("Got ") + modeLabel(actual) + " not " + modeLabel(target));
+      break;
+    case karr::ModeChangeOutcome::NoModeByte:
+      Serial.println("[ui] mode change unverified: READ_MODE returned no mode byte");
+      showAck("Failed", "Sent, no mode byte");
+      break;
+    case karr::ModeChangeOutcome::Unverified:
+      Serial.println("[ui] mode change unverified: READ_MODE did not return");
+      showAck("Failed", "Sent, mode unverified");
+      break;
+  }
+}
+
 // Sends a CommandMenu row's command (PLAN.md section 11 step 5 / section 8's
 // full catalog, now command_menu.h's 49-row catalog -- Part 3 refactor).
 // BLOCKS for up to karr::kCommandTimeoutMs -- see ble_client.h's doc comment
@@ -1984,6 +2047,13 @@ void handleSendCommand(size_t menuIndex,
 
   if (result.ok) {
     if (item.mutating) {
+      // A CHANGE_MODE is verified against the unit's actual mode with a
+      // follow-up READ_MODE (see verifyModeChange); every other mutating row
+      // keeps the brief ack below.
+      if (item.command == karr::QtCommand::ChangeMode) {
+        verifyModeChange(payload);
+        return;
+      }
       // Same brief acknowledgment the old handleConfirmSend() success path
       // used: a mutating command's own response is, at best, an
       // empty/short generic ACK with no data in it worth a dedicated
@@ -2021,6 +2091,13 @@ void handleSendCommand(size_t menuIndex,
         g_responseKind = ResponseKind::SpecificSetting;
         break;
       default: g_responseKind = ResponseKind::Generic; break;
+    }
+    // Keep the menu header's mode current when the user reads it back
+    // explicitly (Status > Mode): the header shows g_readyMode, otherwise set
+    // only once at auth. Mode is the low 3 bits of payload[0]; modeFromStatusByte
+    // masks the armed bits.
+    if (item.command == karr::QtCommand::ReadMode && !result.responsePayload.empty()) {
+      g_readyMode = karr::modeFromStatusByte(result.responsePayload[0]);
     }
     g_responseScroll = 0;
     g_state = ScreenState::Response;
