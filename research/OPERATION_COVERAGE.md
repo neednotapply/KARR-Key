@@ -1389,3 +1389,32 @@ With this, the firmware's decode surface matches the app's `QtResponseDecoder` d
 app decodes and all three pushes it surfaces are now handled on the device. The reads that still render as hex
 (CAN filename/version, reset cause, IO protection, tilt) remain so by design: the app has no decoder for them
 either, so interpreting their bytes would be fabrication.
+
+## Update 2026-12-25 (cont.) — M5Stick marquee-scrolls the highlighted menu row (cut-off labels)
+
+User-reported usability issue: labels wider than their on-screen column were truncated on every row, so a
+category/operation name (~7 glyphs in the command menu) or a scanned-unit name (~8 glyphs in the scan list)
+could not be read in full on the device. The firmware now marquee-scrolls the **highlighted** row's label when
+it overflows; every other row, and every label that already fits, is unchanged (plain truncation, byte-for-byte
+as before).
+
+- The scroll math is a new pure, framework-free, host-tested function `karr::marqueeSlice()` (src/marquee.h/.cpp):
+  it holds the label at the start for 900 ms, then advances one glyph every step, wrapping around a 3-space gap so
+  it loops continuously. It returns **at most `maxChars` glyphs**, so it can never overrun the label column into
+  the warning triangle (`drawTextAt` does not clip). Guards cover `maxChars==0`, a label that fits (returned
+  unchanged), `stepMs==0` and `gap==0` without dividing by zero or reading out of bounds.
+- `ui.cpp` owns the animation clock in a thin `rowLabel()` helper — it scrolls only the selected overflowing row
+  and otherwise falls back to the previous `fitText()` path — wired into both list renderers (`drawMenuRow`,
+  `drawScanRow`). The step (400 ms) is a 2× multiple of the 200 ms render tick, so each glyph dwells evenly and a
+  late frame cannot skip a step. `Ui::update()` clears the remembered label on any screen change, so returning to
+  a menu restarts the highlighted row's scroll from the beginning rather than resuming mid-word.
+- Animation is free: the device already re-renders every 200 ms on all non-logo screens, so the marquee adds no
+  extra wake-ups or battery cost — it only changes what those existing frames draw. Nothing in the
+  BLE / auth / protocol / sendCommand path is touched.
+
+Verified: `pio test -e native` 174/174 across nine suites (11 marquee cases: fit / exact-width / hold /
+sub-step-dwell / one-step / wrap-with-gap / full-loop and the three guard cases), and
+`pio run -e m5stick-c-plus` clean (flash 68.4%). A four-lens adversarial Opus review (pure-function correctness,
+ui integration, the screen-change reset, regression/overrun safety) returned **no blocker/high/medium findings —
+"ship it"**; its one test nit (the sub-step-dwell vector) was folded in before commit. Committed `a39efe6`, pushed
+to main; flash pending the test device's next reconnect.
