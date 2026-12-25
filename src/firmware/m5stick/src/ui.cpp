@@ -1238,6 +1238,39 @@ void drawStatus(const std::string& header, const std::string& detail) {
   canvas.pushSprite(0, 0);
 }
 
+// Transient "working" screen drawn SYNCHRONOUSLY right before a blocking
+// sendCommand(), for the same reason drawStatus() exists for the blocking
+// connect: sendCommand() blocks the loop task for up to kCommandTimeoutMs with
+// no update() tick in between, so without this the previous screen would just
+// sit frozen for the whole send (and, for a CHANGE_MODE, through two
+// back-to-back reads). Pushes the canvas itself since it is not reached through
+// update()'s render dispatch. `header` is the top-bar title, `action` the big
+// verb ("Sending"/"Verifying"), `detail` the small line under it (the command
+// label / what is being checked).
+void drawWorking(const std::string& header, const std::string& action,
+                 const std::string& detail) {
+  canvas.fillScreen(TFT_BLACK);
+  drawHeaderBar(Icon::Arrow, header);
+  drawIcon(Icon::Arrow, (canvas.width() - 54) / 2, 34, 54, TFT_WHITE, TFT_BLACK);
+  drawCentered(98, action, kTextBody, TFT_WHITE, TFT_BLACK);
+  drawWrapped(kMargin, 150, detail, kTextSmall, TFT_WHITE, TFT_BLACK,
+              maxColsAt(kMargin, kTextSmall), 4, kLineH1);
+  canvas.pushSprite(0, 0);
+}
+
+// Consume any button event latched during a blocking BLE call so it can't fire
+// an unintended action on the next update() tick. Matters specifically for
+// BtnPWR: the AXP192 latches its own short-click flag independently of
+// M5.update()'s polling cadence (see attemptSweepCandidate()'s note), so a PWR
+// click that happens during the block otherwise survives to the next tick --
+// and update()'s PWR "back" handling is not even gated by the post-send ack
+// overlay, so it would act immediately. (A BtnA/BtnB press fully within the
+// block is instead silently lost, since M5.update() never ran during the block
+// to see it -- harmless either way.) One M5.update() here reads and clears the
+// AXP192 latch; its result is deliberately discarded. A press the user is still
+// holding when this runs is left alone -- it registers normally on release.
+void drainLatchedButtonsAfterBlockingSend() { M5.update(); }
+
 // ----- Ack overlay ---------------------------------------------------------
 // Headers are the short strings passed to showAck(): "Sent", "Failed",
 // "Offline". Icon is chosen from that header (presentation only).
@@ -1960,12 +1993,15 @@ void verifyModeChange(const std::vector<uint8_t>& changeModePayload) {
           ? karr::KarrDeviceMode::Unconfigured
           : karr::modeFromStatusByte(changeModePayload[0]);
   Serial.println("[ui] CHANGE_MODE acknowledged; reading the mode back");
+  // In-flight feedback for the second blocking read (see handleSendCommand).
+  drawWorking("Mode", "Verifying", "change");
   // acceptGenericAck=false: a bare ACK_OK is not a mode read-back. Wait for
   // the real READ_MODE data frame (or time out), exactly as the app's
   // changeAndConfirm does -- otherwise a unit that acks before its data frame
   // would make a successful change look unverified.
   const karr::CommandResult read = karr::BleClient::sendCommand(
       karr::QtCommand::ReadMode, karr::kCommandTimeoutMs, {}, /*acceptGenericAck=*/false);
+  drainLatchedButtonsAfterBlockingSend();
   if (read.disconnected) {
     // The link dropped during the read-back. The CHANGE_MODE itself was
     // acknowledged, but it can't be confirmed and the unit is gone -- route to
@@ -2039,8 +2075,14 @@ void handleSendCommand(size_t menuIndex,
                 static_cast<unsigned>(item.command),
                 static_cast<unsigned>(payload.size()));
 
+  // In-flight feedback: sendCommand() blocks the loop task for up to
+  // kCommandTimeoutMs with no update() tick, so draw a "Sending" screen first
+  // (same synchronous canvas-push drawStatus() uses for the blocking connect)
+  // rather than leaving the last screen frozen.
+  drawWorking("Send", "Sending", item.label);
   const karr::CommandResult result =
       karr::BleClient::sendCommand(item.command, karr::kCommandTimeoutMs, payload);
+  drainLatchedButtonsAfterBlockingSend();
 
   if (result.ok) {
     if (item.mutating) {
