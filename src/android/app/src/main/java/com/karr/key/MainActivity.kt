@@ -9,6 +9,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.karr.key.ble.BlePermissions
 import com.karr.key.data.LocalDeviceProfileStore
@@ -18,6 +25,7 @@ import com.karr.key.data.LocalMapHistoryStore
 import com.karr.key.data.LocalOperationStore
 import com.karr.key.data.MapHistoryCsv
 import com.karr.key.data.MapHistoryImportSummary
+import com.karr.key.data.PermissionRationalePreferences
 import com.karr.key.ui.KarrKeyApp
 import com.karr.key.ui.KarrKeyTheme
 import java.io.BufferedReader
@@ -45,6 +53,9 @@ class MainActivity : ComponentActivity() {
     private var mapExportResult: ((Result<Int>) -> Unit)? = null
     private var mapImportResult: ((Result<MapHistoryImportSummary>) -> Unit)? = null
     private var keyFileResult: ((Result<String>) -> Unit)? = null
+    private val permissionRationalePreferences by lazy { PermissionRationalePreferences(this) }
+    // Non-null while the Bluetooth rationale is on screen; holds the scan request waiting on it.
+    private var rationalePendingResult by mutableStateOf<((Boolean) -> Unit)?>(null)
 
     private val mapExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv"),
@@ -192,6 +203,23 @@ class MainActivity : ComponentActivity() {
                     requestMapHistoryImport = ::requestMapHistoryImport,
                     requestKeyFileImport = ::requestKeyFileImport,
                 )
+                rationalePendingResult?.let { pendingResult ->
+                    BlePermissionRationaleDialog(
+                        requiresLocation = Manifest.permission.ACCESS_FINE_LOCATION in
+                            BlePermissions.scanAndConnect(),
+                        onContinue = {
+                            rationalePendingResult = null
+                            permissionRationalePreferences.hasSeenBleRationale = true
+                            launchBlePermissionRequest(pendingResult)
+                        },
+                        onDismiss = {
+                            rationalePendingResult = null
+                            // Shown once: a decline still counts as seen, so the next scan goes
+                            // straight to the system prompt instead of re-showing the rationale.
+                            permissionRationalePreferences.hasSeenBleRationale = true
+                        },
+                    )
+                }
             }
         }
     }
@@ -251,8 +279,21 @@ class MainActivity : ComponentActivity() {
             requestNotificationPermissionIfNeeded()
             return
         }
+        if (
+            shouldShowBlePermissionRationale(
+                permissionsGranted = false,
+                hasSeenRationale = permissionRationalePreferences.hasSeenBleRationale,
+            )
+        ) {
+            rationalePendingResult = onResult
+            return
+        }
+        launchBlePermissionRequest(onResult)
+    }
+
+    private fun launchBlePermissionRequest(onResult: (Boolean) -> Unit) {
         permissionResult = onResult
-        blePermissionLauncher.launch(permissions)
+        blePermissionLauncher.launch(BlePermissions.scanAndConnect())
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -306,4 +347,23 @@ class MainActivity : ComponentActivity() {
         val EXPORT_FILE_TIMESTAMP: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HHmmss").withZone(ZoneOffset.UTC)
     }
+}
+
+@Composable
+private fun BlePermissionRationaleDialog(
+    requiresLocation: Boolean,
+    onContinue: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val reason = "KARR Key uses Bluetooth to find and connect to your KARR unit nearby."
+    val locationRequirement =
+        "On Android 11 and older, Android also requires location permission to scan for " +
+            "nearby Bluetooth devices."
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Allow Bluetooth access") },
+        text = { Text(if (requiresLocation) "$reason\n\n$locationRequirement" else reason) },
+        confirmButton = { TextButton(onClick = onContinue) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now") } },
+    )
 }
