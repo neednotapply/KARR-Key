@@ -1314,3 +1314,38 @@ provenance), `pio test -e native` 142/142 across seven suites, and `pio run -e m
 (flash 67.9%). Committed `974286c` (decoders + armed mask + DIAG redaction) and `d2b93ef` (MAC redaction),
 pushed to main. The flash to the test device is pending its next reconnect — it was unplugged at commit
 time, carrying the earlier `09ddb6c` build and the provisioned keys.
+
+## Update 2026-12-25 (cont.) — M5Stick on-device value pickers (read-specific-setting selector, snow-mode hours)
+
+The firmware's guided catalog carried two "value operations" that need a user-chosen payload byte but had
+been shipping the recovered default: `READ_SPECIFIC_SETTING` ("Setting #", which selector to read) and
+`SNOW_MODE` ("Snow mode", how many hours). They now open a new on-device **ValuePick** screen so the user
+chooses the value on the three buttons before it is sent, closing the last gap between the firmware's
+guided catalog and the phone/desktop clients (which have always let the user pick these). The former fixed
+payloads become the picker's opening position (selector `0x00`, 1 hour), so nothing regresses.
+
+- **Read-specific-setting** cycles the 22 confirmed selectors `0x00..0x15` with their labels (the same
+  `qtSpecificSettingOptions` table the response decoder uses); B steps to the next, A sends the read, which
+  lands on the existing Response screen (decoded per the DR1 value table where the unit is a DR1 CAN model).
+- **Snow mode** cycles `1..255` hours (SnowMode.kt `MIN_HOURS`/`MAX_HOURS`); B steps +1 and a B hold steps
+  +10, both wrapping the 1..255 ring; A sends the mutating set. PWR or a long-A press cancels back to the
+  operation list without sending or disconnecting, and a mid-pick unit drop is handled exactly as on the
+  Confirm screen.
+
+**No new protocol surface.** Both opcodes and their payload semantics were already recovered and shipped
+(with the default byte); the picker only lets the user choose among values that are already valid per the
+cited provenance — it adds no opcode, selector, or byte meaning. The 22-selector table was lifted into a
+framework-free `specific_setting_options.*` shared by the response decoder (which labels an answer) and the
+picker (which chooses what to ask for), so the two can't drift; the picker model `value_picker.*` is
+framework-free and unit-tested the same way `command_menu.*` is.
+
+Verified: `pio test -e native` 153/153 across eight suites (11 new `test_value_picker` cases), and
+`pio run -e m5stick-c-plus` clean (flash 68.0%). A four-lens adversarial review
+(provenance / correctness / integration-safety / tests) returned **clean on provenance and correctness**
+— including an explicit check that raising `BtnB`'s hold threshold to 700 ms globally (needed for the
+hold-B coarse step) does not regress any other screen's button handling. Its two surviving findings were
+folded in before commit: the `drawValuePick` value-label loop is now capped at six rows so a future
+long/renamed selector label can't overprint the button hints (the sibling confirm screens already bound
+their text), and a test pins `valuePickerForCommand`'s documented "leaves `out` untouched on a no-picker
+command" contract. Committed `865b1ed`, pushed to main; flash to the test device pending its next
+reconnect (still unplugged, on the `09ddb6c` build plus the provisioned keys).
