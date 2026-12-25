@@ -1153,3 +1153,35 @@ assemblies:
 
 This closes the live-CAN research thread with first-hand evidence: nothing app-recoverable remains,
 consistent with the firmware and CAN profiles being server-side.
+
+## Update 2026-12-24 — read-surface re-sweep: exhausted; two confirmed, zero new
+
+A fresh adversarial sweep (two independent hunters, over `FRMBLEDealerApp` 3.131 and `FRMSWTBLEInstaller`
+1.39 respectively, plus a separate verifier applying the closing rule) looked specifically for **READ /
+status / diagnostic / capability** operations the apps send that our catalog does **not** already surface —
+the read-side analogue of the send-surface audit above. Scope excluded the state-changing writes, the
+key/VIN/door provisioning family, firmware/CAN-file flashing and anything returning owner PII.
+
+Only two operations survived the hunt with a confirmed caller **and** a recovered response decode:
+
+- **`Read_Violations` (31)** — caller `btnViewTriggers_Click` (plus a second `readViolations()` site) in the
+  installer; response is a `uint` reference timestamp followed by twelve 5-byte records (a `uint` per-event
+  stamp + a one-byte trigger-source code) parsed into `Timestamp` / `Name` / `TriggerSource`.
+- **`Read_Remotes` (57)** — caller `btnViewRemotes_Click` in the installer; response is eight 5-byte
+  `RemoteModel` records (little-endian serial + a flags byte: bit0 active, bit1 battery-low), only the
+  active ones kept.
+
+Both are **already exposed and decoded** by the app — `READ_VIOLATIONS` → `decodeViolations` ("Violation
+history") and `READ_REMOTES` → `decodeRemotes` ("Learned remotes"), each a guided read action with test
+coverage, and both layouts were already recorded first-hand above. So the sweep added **no new
+surface-able read**: the read surface is exhausted, matching the send surface and the extractable-artifact
+audit. The verifier rejected both candidates as "gaps" precisely because the app already mirrors them.
+
+**Incidental hygiene finding (fixed in the app, commit `fb76ef6`).** Tracing `Read_Remotes` through our own
+code showed that the app's exportable **debug trace** (the decoded-response "PROTO" channel) logged each
+response's human-readable lines verbatim — which for `READ_VIN`, `READ_STATE` and `READ_REMOTES` carry the
+VIN, the GPS "Position:" coordinates and the per-fob serials: the same class of leak the earlier
+MAP-channel GPS cleanup addressed. The decoder now carries a trace-safe `traceLines` form that masks those
+three identifiers (fail-closed, exact-value match) while the UI keeps the full lines; one MAP-channel GPS
+log the earlier pass missed was also closed. Raw-hex channels stay intact by design. Not a protocol
+finding — a data-handling fix in our app — but recorded here because it came out of this sweep.
