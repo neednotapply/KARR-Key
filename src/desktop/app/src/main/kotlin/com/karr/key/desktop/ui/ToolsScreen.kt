@@ -44,6 +44,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -430,6 +433,7 @@ private fun OperationsCatalogPane(
                 ) {
                     Text(
                         "No matching operations",
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -663,13 +667,10 @@ private fun OperationListRow(
                         .width(144.dp)
                         .heightIn(min = 48.dp)
                         .testTag("operation-action:${operation.id}")
-                        .then(
-                            actionStateDescription?.let { description ->
-                                Modifier.semantics {
-                                    stateDescription = description
-                                }
-                            } ?: Modifier,
-                        ),
+                        .semantics {
+                            contentDescription = "$actionLabel: ${operation.label}"
+                            actionStateDescription?.let { stateDescription = it }
+                        },
                     contentPadding = PaddingValues(horizontal = 14.dp),
                 ) {
                     if (showBlockedIcon) {

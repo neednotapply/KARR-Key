@@ -699,6 +699,7 @@ private fun DeviceSearchDialog(
                         } else {
                             "No stored devices match \"$query\"."
                         },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )

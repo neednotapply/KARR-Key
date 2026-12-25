@@ -1060,20 +1060,23 @@ internal fun UnitStatusCard(
 ) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // announceOnChange marks the security/state rows worth a screen-reader
+            // announcement, keyed per row by identity (not the spoken label) so a
+            // label rename can't silently make the drifting battery voltage live.
             val statusRows = listOf(
-                "Armed" to (liveUnitStatus.armed?.displayName ?: "Not yet read"),
-                "Mode" to (unitMode?.displayName ?: "Not yet read"),
-                "Battery" to (liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read"),
-                "Ignition" to (liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read"),
-                "Doors" to formatOpenDoors(liveUnitStatus.openDoors),
-                "Hood" to (liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read"),
-                "Trunk" to (liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read"),
-                "Unit version" to (liveUnitStatus.unitVersion?.toString() ?: "Not yet read"),
-                "Last unit event" to (mostRecentVehicleEvent?.record?.description ?: "No unit events yet"),
+                UnitStatusRowData("Armed", liveUnitStatus.armed?.displayName ?: "Not yet read", announceOnChange = true),
+                UnitStatusRowData("Mode", unitMode?.displayName ?: "Not yet read", announceOnChange = false),
+                UnitStatusRowData("Battery", liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read", announceOnChange = false),
+                UnitStatusRowData("Ignition", liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read", announceOnChange = true),
+                UnitStatusRowData("Doors", formatOpenDoors(liveUnitStatus.openDoors), announceOnChange = true),
+                UnitStatusRowData("Hood", liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read", announceOnChange = true),
+                UnitStatusRowData("Trunk", liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read", announceOnChange = true),
+                UnitStatusRowData("Unit version", liveUnitStatus.unitVersion?.toString() ?: "Not yet read", announceOnChange = false),
+                UnitStatusRowData("Last unit event", mostRecentVehicleEvent?.record?.description ?: "No unit events yet", announceOnChange = false),
             )
             val report = buildString {
                 appendLine("Unit status (last known)")
-                statusRows.forEach { (label, value) -> appendLine("$label: $value") }
+                statusRows.forEach { appendLine("${it.label}: ${it.value}") }
             }.trim()
             Row(
                 Modifier.fillMaxWidth(),
@@ -1091,14 +1094,30 @@ internal fun UnitStatusCard(
                     contentDescription = "Copy unit status to clipboard",
                 )
             }
-            statusRows.forEach { (label, value) -> UnitStatusRow(label, value) }
+            statusRows.forEach { UnitStatusRow(it.label, it.value, it.announceOnChange) }
         }
     }
 }
 
+private data class UnitStatusRowData(
+    val label: String,
+    val value: String,
+    val announceOnChange: Boolean,
+)
+
 @Composable
-private fun UnitStatusRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+private fun UnitStatusRow(label: String, value: String, announceOnChange: Boolean) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                // Read label + value as one stop; announce changes only for the
+                // security/state rows (announceOnChange), never the drifting
+                // battery voltage or static rows, to avoid screen-reader chatter.
+                if (announceOnChange) liveRegion = LiveRegionMode.Polite
+            },
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,

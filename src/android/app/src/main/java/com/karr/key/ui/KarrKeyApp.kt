@@ -1652,44 +1652,54 @@ private fun UnitStatusCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // announceOnChange marks the security/state rows whose change is worth
+            // a screen-reader announcement. Keyed per row by identity (not by the
+            // spoken label) so renaming/localizing a label can't silently turn the
+            // drifting battery voltage back into a live region.
             val statusRows = listOf(
-                Triple("Armed", liveUnitStatus.armed?.displayName ?: "Not yet read", "home-unit-status-armed"),
-                Triple("Mode", unitMode?.displayName ?: "Not yet read", "home-unit-status-mode"),
-                Triple(
+                UnitStatusRowData("Armed", liveUnitStatus.armed?.displayName ?: "Not yet read", "home-unit-status-armed", announceOnChange = true),
+                UnitStatusRowData("Mode", unitMode?.displayName ?: "Not yet read", "home-unit-status-mode", announceOnChange = false),
+                UnitStatusRowData(
                     "Battery",
                     liveUnitStatus.batteryVolts?.let(::formatBatteryVolts) ?: "Not yet read",
                     "home-unit-status-battery",
+                    announceOnChange = false,
                 ),
-                Triple(
+                UnitStatusRowData(
                     "Ignition",
                     liveUnitStatus.ignitionOn?.let { if (it) "On" else "Off" } ?: "Not yet read",
                     "home-unit-status-ignition",
+                    announceOnChange = true,
                 ),
-                Triple("Doors", formatOpenDoors(liveUnitStatus.openDoors), "home-unit-status-doors"),
-                Triple(
+                UnitStatusRowData("Doors", formatOpenDoors(liveUnitStatus.openDoors), "home-unit-status-doors", announceOnChange = true),
+                UnitStatusRowData(
                     "Hood",
                     liveUnitStatus.hoodOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
                     "home-unit-status-hood",
+                    announceOnChange = true,
                 ),
-                Triple(
+                UnitStatusRowData(
                     "Trunk",
                     liveUnitStatus.trunkOpen?.let { if (it) "Open" else "Closed" } ?: "Not yet read",
                     "home-unit-status-trunk",
+                    announceOnChange = true,
                 ),
-                Triple(
+                UnitStatusRowData(
                     "Unit version",
                     liveUnitStatus.unitVersion?.toString() ?: "Not yet read",
                     "home-unit-status-unit-version",
+                    announceOnChange = false,
                 ),
-                Triple(
+                UnitStatusRowData(
                     "Last unit event",
                     mostRecentVehicleEvent?.record?.description ?: "No unit events yet",
                     "home-unit-status-last-event",
+                    announceOnChange = false,
                 ),
             )
             val report = buildString {
                 appendLine("Unit status (last known)")
-                statusRows.forEach { (label, value, _) -> appendLine("$label: $value") }
+                statusRows.forEach { appendLine("${it.label}: ${it.value}") }
             }.trim()
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1707,19 +1717,42 @@ private fun UnitStatusCard(
                     contentDescription = "Copy unit status to clipboard",
                 )
             }
-            statusRows.forEach { (label, value, testTag) ->
-                UnitStatusRow(label = label, value = value, testTag = testTag)
+            statusRows.forEach { row ->
+                UnitStatusRow(
+                    label = row.label,
+                    value = row.value,
+                    testTag = row.testTag,
+                    announceOnChange = row.announceOnChange,
+                )
             }
         }
     }
 }
 
+private data class UnitStatusRowData(
+    val label: String,
+    val value: String,
+    val testTag: String,
+    val announceOnChange: Boolean,
+)
+
 @Composable
-private fun UnitStatusRow(label: String, value: String, testTag: String) {
+private fun UnitStatusRow(
+    label: String,
+    value: String,
+    testTag: String,
+    announceOnChange: Boolean,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag(testTag),
+            .testTag(testTag)
+            .semantics(mergeDescendants = true) {
+                // Read label + value as one stop; announce changes only for the
+                // security/state rows (announceOnChange), never the drifting
+                // battery voltage or static rows, to avoid screen-reader chatter.
+                if (announceOnChange) liveRegion = LiveRegionMode.Polite
+            },
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
