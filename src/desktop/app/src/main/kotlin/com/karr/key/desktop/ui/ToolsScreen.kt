@@ -279,6 +279,10 @@ private fun OperationsCatalogPane(
             }
         }
 
+        item(key = "connection-status") {
+            ConnectionStatusBanner(bleState)
+        }
+
         item(key = "search") {
             OutlinedTextField(
                 value = query,
@@ -492,6 +496,33 @@ private fun OperationsCatalogPane(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionStatusBanner(state: BleSessionState) {
+    val failed = state is BleSessionState.Error || state is BleSessionState.ReconnectFailed
+    OutlinedCard(Modifier.fillMaxWidth().testTag("operations-connection-status")) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                "Connection",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                state.connectionStatusLabel(),
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
         }
     }
 }
