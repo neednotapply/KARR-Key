@@ -85,30 +85,73 @@
 //     makes) is a press M5Unified's edge-detection can miss entirely --
 //     polling-based button libraries can only see what's true at the
 //     moments they're actually polled.
-//   CommandMenu (stage 5, replaces the old static Ready screen):
-//   - Button B short press: move the command-menu selection down, wrapping
-//     over the six fixed read rows (PLAN.md section 8).
-//   - Button A short press: send the selected command (blocking, up to
-//     karr::kCommandTimeoutMs -- see ble_client.h). On success, shows the
-//     Response screen below. On failure, shows a brief acknowledgment
-//     (PLAN.md section 11 step 5's "same acknowledgment-then-return
-//     pattern") and returns to CommandMenu -- UNLESS the failure was
-//     actually a disconnect, in which case it instead follows the exact
-//     same path an unprompted disconnect takes, below.
-//   - Button A long press: disconnect and return to the scan list
-//     (PLAN.md section 6 item 5 / section 9) -- unchanged from stage 4's
-//     Ready screen, just renamed.
-//   - An unprompted disconnect (the unit drops the connection on its own)
-//     is detected on the next update() tick, same as stage 4's Ready
-//     screen did, and handled the same way: a brief "Disconnected: ..."
-//     acknowledgment, then back to the scan list with scanning resumed.
-//   Response (stage 5, a successful command's payload; Mode, State,
-//   Battery, Firmware, Violations, Inhibits, and Settings are decoded to readable
-//   lines at the
-//   primary font size via response_decode.h, Serial/VIN show as text, and
-//   everything else is shown as hex):
+//   CommandMenu (Part 3 refactor -- now a 2-level category -> operation
+//   navigation over the full 49-row recovered catalog, src/command_menu.h's
+//   kCommandMenu/kCategories, rather than stage 5's single flat menu):
+//     Category list (CommandMenu's top level -- this is where a fresh
+//     authentication always lands, and it's also what "back" from Response
+//     and from a category's own operation list returns to -- see below):
+//     - Button B short press: move the category selection down, wrapping
+//       over the 10 fixed categories ("Status", "Settings", "Violations",
+//       "Lock & doors", "Mode", "Remotes", "Output tests", "Door learn",
+//       "CAN & diag", "Maintenance").
+//     - Button A short press: enters the selected category's operation
+//       list below (resets that list's own selection to its first row).
+//     - Button A long press, or Button PWR: disconnect and return to the
+//       scan list -- same meaning the old flat menu's own back always had.
+//     - An unprompted disconnect (the unit drops the connection on its
+//       own) is detected on the next update() tick and handled the same
+//       way regardless of which CommandMenu level is showing: a brief
+//       "Disconnected: ..." acknowledgment, then back to the scan list
+//       with scanning resumed.
+//     Operation list (a category entered -- shows that category's own
+//     rows only, windowed/scrolled the same way the category list and
+//     every other menu in this file are):
+//     - Button B short press: move the selection down, wrapping over just
+//       THIS category's own operations (not the full 49-row catalog).
+//     - Button A short press: selects the highlighted operation. If that
+//       row's `confirm` field is true (today, only the Output tests
+//       "Immob" row -- an experimental immobilizer-output test candidate),
+//       goes to the new Confirm screen below instead of sending. Every
+//       other row (read or mutating) sends immediately -- blocking, up to
+//       karr::kCommandTimeoutMs, via karr::BleClient::sendCommand(), with
+//       the row's own payload. A read row's success shows the persistent
+//       Response screen (below); a mutating row's success instead resolves
+//       to a brief "Sent: <label>" acknowledgment and returns to this same
+//       operation list. Either kind of failure follows the same handling:
+//       a brief "Failed: ..." acknowledgment back to this operation list,
+//       UNLESS the failure was actually a disconnect, which instead
+//       follows the same "back to scan list" path every other disconnect
+//       in this UI takes.
+//     - Button A long press, or Button PWR: returns to the category list
+//       -- this does NOT disconnect (the one place this screen's back
+//       semantics differ from the category list's own, and from every
+//       other screen's long-A/PWR meaning in this file).
+//   Confirm (new -- reached only from CommandMenu's operation list, only
+//   for the one row with confirm == true):
+//   - Shows the pending operation's label and the two outcomes below.
+//   - Button A short press: confirms and sends the operation, via the same
+//     blocking karr::BleClient::sendCommand() path every other row uses --
+//     same success/failure handling as above, landing back on CommandMenu's
+//     operation list either way (a read's success still shows Response, a
+//     disconnect still goes to the scan list, exactly as from the
+//     operation list directly).
+//   - Button B, Button PWR, or Button A long press: all three cancel,
+//     returning to the operation list WITHOUT sending and WITHOUT
+//     disconnecting. (B is repurposed as a cancel control here since this
+//     screen has no selection for it to move.)
+//   - An unprompted disconnect is detected and handled the same way as
+//     from CommandMenu -- a unit can drop the connection while this
+//     screen is showing just as easily as while any other
+//     post-authentication screen is.
+//   Response (a successful command's payload; Mode, State, Battery,
+//   Firmware, Violations, Inhibits, and Settings are decoded to readable
+//   lines at the primary font size via response_decode.h, Serial/VIN show
+//   as text, and everything else -- including every new read this
+//   refactor added that has no dedicated decoder -- is shown as hex):
 //   - Button A short press: dismisses the response and returns to
-//     CommandMenu.
+//     CommandMenu's operation list (the level it was showing before the
+//     read was sent -- unaffected by this refactor).
 //   - Button B short press: scrolls the decoded view down one page
 //     (wrapping to the top from the bottom); a no-op for undecoded
 //     responses and when everything already fits on one screen.
@@ -118,33 +161,9 @@
 //   - An unprompted disconnect is detected and handled the same way as
 //     from CommandMenu, above -- a unit can drop the connection while a
 //     response is being read just as easily as while the menu is showing.
-//
-// Stage 6 (PLAN.md section 11 step 6 / section 9) ORIGINALLY added a
-// two-press confirm flow: CommandMenu listed all EIGHT of PLAN.md section
-// 8's rows (the mutating ones visually marked -- see ui.cpp's
-// kCommandMenu/drawCommandMenu()), and a mutating row's short A press went
-// to a Confirm screen instead of sending, requiring a second, separate A
-// press on that screen to actually fire the command.
-//
-// Per a later explicit user request, that two-press detour has been
-// REMOVED. CommandMenu now behaves identically for every row, read or
-// mutating:
-//   CommandMenu (any row):
-//   - Button A short press: sends the command immediately (blocking, up to
-//     karr::kCommandTimeoutMs, via karr::BleClient::sendCommand(), with the
-//     row's own payload -- see ui.cpp's handleSendCommand() doc comment).
-//     A read row's success shows the persistent Response screen (below); a
-//     mutating row's success instead resolves to a brief "Sent: <label>"
-//     acknowledgment (stage 5's showAck() pattern) and returns to
-//     CommandMenu -- it doesn't need Response's "time to read a multi-byte
-//     payload" purpose. Either kind of failure follows the same handling:
-//     a brief "Failed: ..." acknowledgment back to CommandMenu, UNLESS the
-//     failure was actually a disconnect, which instead follows the same
-//     "back to scan list" path every other disconnect in this UI takes.
 // The mutating rows' visual marker (red label/warning-triangle icon in the
-// menu, keyed off CommandMenuItem::mutating) is UNCHANGED and still shown --
-// only the extra confirmation press was removed, not the visual danger
-// indication.
+// menu, keyed off CommandMenuItem::mutating) is unchanged by this refactor
+// and still shown on both CommandMenu levels and on AutoPick.
 //
 // Post-stage-6 update (user request): a third physical button,
 // M5.BtnPWR -- the side/top power button, a full Button_Class object
@@ -207,15 +226,20 @@
 //     clearCandidates() + startScan() -> Scan.
 //   - "Auto-connect & send" (row 1): -> new ScreenState::AutoPick, below.
 // Two new screens on top of everything above (unchanged):
-//   AutoPick (operation picker): shows kCommandMenu's same 8 rows (reused
-//   as-is, including the mutating-row red/'!' visual marker drawCommandMenu()
-//   already uses -- deliberately kept here too, since the real app's picker
-//   list includes Lock/Unlock with no extra confirmation once the sweep is
-//   running, see AutoSweep below, so this is the only warning a user sees
-//   before picking one). B moves the selection, A picks it (stores which row
-//   was picked and transitions to AutoSweep, which starts scanning
-//   immediately). Long-A or PWR cancels back to Idle, same "both back
-//   controls work" convention as every other screen -- nothing started.
+//   AutoPick (operation picker): shows a FLAT (not category-nested, unlike
+//   CommandMenu's own Part 3 refactor) list of command_menu.h's kCommandMenu
+//   rows, filtered to `sweepable == true` (today, every row except the six
+//   ChangeMode rows, every LearnDoors row, the Snow mode row, the Setting #
+//   row, the Alarm output-test row, and the Immob output-test row -- see
+//   command_menu.h's own field doc). Reused as-is, including the
+//   mutating-row red/'!' visual marker drawCommandMenu() also uses --
+//   deliberately kept here too, since the real app's picker list includes
+//   Lock/Unlock with no extra confirmation once the sweep is running, see
+//   AutoSweep below, so this is the only warning a user sees before picking
+//   one). B moves the selection (skipping non-sweepable rows), A picks it
+//   (stores which row was picked and transitions to AutoSweep, which starts
+//   scanning immediately). Long-A or PWR cancels back to Idle, same "both
+//   back controls work" convention as every other screen -- nothing started.
 //   AutoSweep (the running sweep): on every update() tick, looks at
 //   BleClient::candidates() (already filtered to nameMatched||serviceMatched
 //   candidates by ble_classify.h's own classify(), so nothing further to

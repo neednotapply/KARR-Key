@@ -10,10 +10,29 @@
 
 #include "ble_client.h"
 #include "assets/logo.h"
+#include "command_menu.h"
 #include "response_decode.h"
 #include "vin_decode.h"
 
 namespace {
+
+// Part 3 refactor: the menu model (CommandMenuItem, kCommandMenu/
+// kCommandMenuCount, kCategories/kCategoryCount, and the sweepable-nav +
+// 2-level nav helpers) now lives in the framework-free src/command_menu.*
+// (so it's natively unit-tested), not here. Brought into this anonymous
+// namespace's unqualified scope so every existing call site below
+// (iconForCommand(), drawCommandMenuRows(), attemptSweepCandidate(), etc.)
+// keeps working unchanged.
+using karr::CommandMenuItem;
+using karr::kCommandMenu;
+using karr::kCommandMenuCount;
+using karr::firstSweepableIndex;
+using karr::nextSweepableIndex;
+using karr::sanitizeSweepIndex;
+using karr::categoryCount;
+using karr::categoryLabel;
+using karr::operationCountInCategory;
+using karr::masterIndexForCategoryOp;
 
 // PLAN.md section 9: Button A long-press threshold (~700ms) for "back".
 // Post-stage-6 update (user request, after real-hardware testing): this
@@ -96,6 +115,15 @@ enum class ScreenState {
   Idle,
   Scan,
   CommandMenu,
+  // Part 3 refactor: CommandMenu is itself 2-level (category list, then a
+  // category's operation list -- see g_commandMenuLevel below). Confirm is
+  // a NEW screen reached only from CommandMenu's operation level, only for
+  // the one row whose `confirm` field is true (the immobilizer-output
+  // test): A on that row goes here instead of sending immediately; A here
+  // confirms and sends (the same handleSendCommand() path every other row
+  // uses); B/PWR/long-A cancel back to the operation list WITHOUT
+  // disconnecting.
+  Confirm,
   Response,
   AutoPick,
   AutoSweep,
@@ -139,133 +167,48 @@ karr::KarrDeviceMode g_readyMode = karr::KarrDeviceMode::Unconfigured;
 bool g_readyHasModel = false;
 uint8_t g_readyModel = 0;
 
-// PLAN.md section 8's full v1 command catalog -- ONE flat menu of all
-// EIGHT rows (six reads + two mutating), in the table's own order, per
-// section 8's own layout (it's a single table, not two separate
-// sections/screens). Stage 5 built only the six read rows; stage 6 adds
-// the two mutating ones (`mutating=true`, `payload={0x00}`) at the end,
-// per PLAN.md section 8.
+// Part 3 refactor: CommandMenu is now a 2-level category -> operation
+// navigation over command_menu.h's kCommandMenu/kCategories (moved out of
+// this file, see the `using` block above).
 //
-// `mutating` and `payload` are new this stage. `payload` can't be a
-// std::vector<uint8_t> inside a CONSTEXPR array of trivial aggregates --
-// std::vector isn't a literal type, so a constexpr array of structs
-// containing one won't compile the way this array used to be declared.
-// Rather than invent a fixed-size small-buffer type for the one 1-byte
-// payload both mutating rows happen to need, this array is simply no
-// longer declared `constexpr` (just a plain `const` static-duration
-// array) -- it's still only ever read from, never mutated at runtime, so
-// dropping `constexpr` costs nothing functionally here, just means its
-// std::vector members are constructed once at startup instead of being
-// baked into .rodata; this menu's size (8 short entries) makes that a
-// non-concern. A fixed C array either way, not a std::vector: this menu
-// never changes at runtime, unlike the scan list.
-struct CommandMenuItem {
-  const char* label;
-  karr::QtCommand command;
-  // Drives drawCommandMenu()'s visual marker for this row (PLAN.md section
-  // 11 step 6's "visually distinguish a mutating row... before the user
-  // even presses A on it") and handleSendCommand()'s post-send behavior
-  // (showAck("Sent", ...) vs. the Response screen). Per a later explicit
-  // user request, the Confirm-screen detour this field used to drive
-  // (handleCommandMenuSelect() routing a mutating row to a second, separate
-  // confirmation press before sending) has been removed -- every row, read
-  // or mutating, now sends on a single short-A press; only the visual
-  // danger marker remains.
-  bool mutating;
-  // Sent verbatim via BleClient::sendCommand()'s widened `payload`
-  // parameter (ble_client.h) when this row's single A press fires its
-  // command. Empty for every read row (matches sendCommand()'s own
-  // default), `{0x00}` for both mutating rows per PLAN.md section 8's
-  // table.
-  std::vector<uint8_t> payload;
-  // Whether AutoPick (the auto-connect-&-send operation picker) may offer
-  // this row. Per a later explicit user request, EVERY row is now
-  // sweepable -- this intentionally reverses the earlier exclusion of the
-  // six ChangeMode rows and the alarm row (previously excluded to match the
-  // real app's RecoveredWorkflowCatalog.autoConnectOperations set, and, for
-  // alarm, because it was added purely to test the command manually). The
-  // field and its filtering machinery (firstSweepableIndex()/
-  // nextSweepableIndex()/sanitizeSweepIndex()) are left in place -- they
-  // behave correctly with every row true, they just no longer filter
-  // anything out. The manual CommandMenu ignores this flag and shows every
-  // row regardless.
-  bool sweepable;
+// Which sub-level CommandMenu is currently showing.
+enum class CommandMenuLevel {
+  Category,  // top: the 10 category rows (kCategories).
+  Operation, // a category entered: that category's own operation rows.
 };
+CommandMenuLevel g_commandMenuLevel = CommandMenuLevel::Category;
 
-// Row order: reads, the standard mutating pair, trunk/alarm, then the six
-// mode switches. Per a later explicit user request, every mutating row now
-// sends on a single short-A press (handleCommandMenuSelect() ->
-// handleSendCommand(), with the row's own payload) -- there is no longer a
-// second confirmation press.
-//
-// Release trunk: VEHICLE_CONTROL (24) with payload [10], the recovered
-// trunk-release output (RecoveredWorkflowCatalog customer.trunk /
-// installer.tests test-trunk).
-//
-// Trigger alarm: driven as VEHICLE_CONTROL (24) with output selector 0x07 --
-// the EnumQTOutputs Output_Alarm ordinal -- the same mechanism the recovered
-// apps use to drive every output. ALARM_TRIGGER (75) is a real protocol code,
-// but NO recovered app ever sends it, and the DR1-era customer client's
-// command set stops at 63, so a DR1 unit almost certainly ignores command 75
-// -- which is why the earlier empty-payload ALARM_TRIGGER row did nothing on a
-// real unit. The output selector is proven by the installer app's named
-// Vehicle_Control tests (Horn=1, Immobiliser=2, Park_Lights=3, OEM_Trigger=4,
-// Trunk_Pop=10), so Output_Alarm=7 drives the siren by the same recovered
-// output path (the VEHICLE_CONTROL selector) as Trunk=[10] -- though [10] is
-// itself a recovered caller while [7] is not. No recovered caller sends [7]
-// specifically, so a unit ack does not prove the siren physically sounded:
-// treat it as a deliberate, capture-unverified test. NOTE: like every row,
-// this one is sweepable=true (see the field doc above), so AutoSweep will fire
-// it at each unit it authenticates -- see handleSendCommand() for the fact
-// that there is no longer a separate Confirm press on any mutating row.
-//
-// Mode switches: payload = {KarrDeviceMode code} (auth.h: Installer=0,
-// Dealer=1, User=2, NoSale=3, Bca=4, Valet=5). SIMPLIFICATION: the real app
-// sends CHANGE_MODE and then a follow-up READ_MODE to confirm the resulting
-// mode. This firmware does not replicate the read-back: sendCommand() just
-// accepts {command echo, AckOk, AckError}, so a mode switch shows
-// "sent"/the ack, NOT a verified resulting mode.
-const CommandMenuItem kCommandMenu[] = {
-    {"State", karr::QtCommand::ReadState, false, {}, true},
-    {"Mode", karr::QtCommand::ReadMode, false, {}, true},
-    {"VIN", karr::QtCommand::ReadVin, false, {}, true},
-    {"Serial", karr::QtCommand::ReadSerial, false, {}, true},
-    {"Battery", karr::QtCommand::ReadVehicleBatteryVoltage, false, {}, true},
-    {"Firmware", karr::QtCommand::ReadFirmwareVersion, false, {}, true},
-    {"Violations", karr::QtCommand::ReadViolations, false, {}, true},
-    {"Inhibits", karr::QtCommand::ReadViolationInhibit, false, {}, true},
-    {"Settings", karr::QtCommand::ReadAllSettings, false, {}, true},
-    {"Lock", karr::QtCommand::LockDoors, true, {0x00}, true},
-    {"Unlock", karr::QtCommand::UnlockDoors, true, {0x00}, true},
-    {"Trunk", karr::QtCommand::VehicleControl, true, {0x0A}, true},
-    {"Alarm", karr::QtCommand::VehicleControl, true, {0x07}, true},
-    {"User", karr::QtCommand::ChangeMode, true, {0x02}, true},
-    {"Valet", karr::QtCommand::ChangeMode, true, {0x05}, true},
-    {"Install", karr::QtCommand::ChangeMode, true, {0x00}, true},
-    {"Dealer", karr::QtCommand::ChangeMode, true, {0x01}, true},
-    {"No sale", karr::QtCommand::ChangeMode, true, {0x03}, true},
-    {"BCA", karr::QtCommand::ChangeMode, true, {0x04}, true},
-};
-constexpr size_t kCommandMenuCount = sizeof(kCommandMenu) / sizeof(kCommandMenu[0]);
+// Selected row in the category list (an index into kCategories, 0-based).
+size_t g_categoryIndex = 0;
 
-// Plain index, unlike g_selectedAddress's address-based tracking above --
-// safe here because kCommandMenu is a fixed array that never reorders or
-// changes size at runtime, unlike the live-updating scan list.
-size_t g_commandMenuIndex = 0;
+// Selected row WITHIN the currently entered category's operation list
+// (0-based, relative to that category -- NOT a raw kCommandMenu index;
+// masterIndexForCategoryOp(g_categoryIndex, g_opIndexInCategory) maps it to
+// one when needed, e.g. in handleCommandMenuSelect()).
+size_t g_opIndexInCategory = 0;
+
+// The kCommandMenu row awaiting a Confirm-screen decision (set by
+// handleCommandMenuSelect() when the selected row's `confirm` is true, read
+// by drawConfirm()/handleConfirmSend() below). Not used for any row with
+// confirm == false -- those send immediately, never visiting Confirm.
+size_t g_confirmMenuIndex = 0;
 
 // Idle's own 2-row menu (ui.h's "Post-stage-6 feature" comment). A plain
-// fixed array + index, same reasoning as kCommandMenu/g_commandMenuIndex
-// above -- this menu never changes size or order at runtime either.
+// fixed array + index -- this menu never changes size or order at runtime
+// either.
 const char* const kIdleMenu[] = {"Scan", "Auto"};
 constexpr size_t kIdleMenuCount = sizeof(kIdleMenu) / sizeof(kIdleMenu[0]);
 size_t g_idleIndex = 0;
 
 // AutoPick's own selection into kCommandMenu (ui.h's "Post-stage-6 feature"
-// comment) -- kept separate from g_commandMenuIndex (CommandMenu's own
-// selection) even though both index the same array, since the two screens'
-// selections are logically independent (e.g. re-opening AutoPick shouldn't
-// jump to wherever a previous, unrelated CommandMenu session happened to
-// leave its own index, and vice versa).
+// comment) -- kept separate from CommandMenu's own g_categoryIndex/
+// g_opIndexInCategory (Part 3 refactor) even though both ultimately index
+// the same kCommandMenu array, since the two screens' selections are
+// logically independent (e.g. re-opening AutoPick shouldn't jump to
+// wherever a previous, unrelated CommandMenu session happened to leave its
+// own selection, and vice versa). Unlike CommandMenu, AutoPick stays a
+// FLAT list (no category nav) over just the sweepable subset -- see ui.h's
+// "Post-stage-6 feature" comment.
 size_t g_autoPickIndex = 0;
 
 // Which kCommandMenu row AutoPick picked -- the operation AutoSweep repeats
@@ -273,8 +216,8 @@ size_t g_autoPickIndex = 0;
 // handleAutoPickSelect() below, when AutoPick transitions to AutoSweep; read
 // (never written) by attemptSweepCandidate()/drawAutoSweep() for as long as
 // the sweep runs. An index into the same fixed kCommandMenu array, same
-// reasoning as g_commandMenuIndex/g_autoPickIndex above -- simplest option
-// that doesn't need its own copy of a CommandMenuItem.
+// reasoning as g_autoPickIndex above -- simplest option that doesn't need
+// its own copy of a CommandMenuItem.
 size_t g_sweepCommandIndex = 0;
 
 // How long an address stays exempt from a fresh sweep attempt after one
@@ -460,49 +403,13 @@ void moveSelectionDown() {
   g_selectedAddress = g_candidates[next].address;
 }
 
-// CommandMenu's Button-B handler (PLAN.md section 9's "Button B short
-// press: move selection down, wrapping", same semantics as
-// moveSelectionDown() above, just over the fixed kCommandMenu array
-// instead of the live candidate list). Post-stage-6 update: this was
-// Button A's handler before the A/B swap -- see ui.h's "Post-stage-6
-// update" note.
-void moveCommandMenuSelectionDown() {
-  g_commandMenuIndex = (g_commandMenuIndex + 1) % kCommandMenuCount;
-}
-
-// AutoPick helpers: AutoPick only offers rows with `sweepable == true` (the
-// real app's autoConnectOperations excludes CHANGE_MODE -- see
-// CommandMenuItem::sweepable). Index 0 ("Read unit state") is sweepable, but
-// this is written generically rather than relying on that.
-size_t firstSweepableIndex() {
-  for (size_t i = 0; i < kCommandMenuCount; ++i) {
-    if (kCommandMenu[i].sweepable) {
-      return i;
-    }
-  }
-  return 0;  // unreachable while any row is sweepable.
-}
-
-// Next sweepable row after `from`, wrapping.
-size_t nextSweepableIndex(size_t from) {
-  for (size_t step = 1; step <= kCommandMenuCount; ++step) {
-    const size_t candidate = (from + step) % kCommandMenuCount;
-    if (kCommandMenu[candidate].sweepable) {
-      return candidate;
-    }
-  }
-  return from;
-}
-
-// Defensive: maps any index to a sweepable one (itself if already sweepable,
-// else the first sweepable row), so g_sweepCommandIndex can never point at a
-// non-sweepable row.
-size_t sanitizeSweepIndex(size_t index) {
-  if (index < kCommandMenuCount && kCommandMenu[index].sweepable) {
-    return index;
-  }
-  return firstSweepableIndex();
-}
+// moveCommandMenuSelectionDown()/firstSweepableIndex()/nextSweepableIndex()/
+// sanitizeSweepIndex() moved to src/command_menu.* (Part 3 refactor) -- see
+// the `using` block near the top of this namespace. CommandMenu's own B
+// handler is now inline in update() (it has to branch on
+// g_commandMenuLevel to cycle either the category list or the current
+// category's operation list), so there's no longer a single
+// moveCommandMenuSelectionDown() to call.
 
 // The command menu's header line (drawCommandMenu()) needs to show *which*
 // mode the unit reported -- short display labels only, no
@@ -1224,10 +1131,11 @@ void drawAckScreen() {
   }
 }
 
-// ----- Command menu / AutoPick --------------------------------------------
-// Shared windowed-row renderer for kCommandMenu (CommandMenu and AutoPick),
-// so both show identical rows, scrolling and the mutating warning. Takes the
-// caller's own selected index so each screen keeps independent selection.
+// ----- Command menu (2-level category -> operation) / AutoPick -----------
+// Shared windowed-row renderer for kCommandMenu (AutoPick, unchanged below;
+// CommandMenu's own two levels below reuse the same underlying primitives
+// -- drawMenuRow()/scrollWindowStart()/drawScrollChevrons() -- rather than
+// this specific function, since each level iterates a different subset).
 // `sweepOnly` (AutoPick): skip non-sweepable rows; windowing is over the
 // FILTERED list, `selectedIndex` stays a raw kCommandMenu index.
 //
@@ -1236,26 +1144,33 @@ void drawAckScreen() {
 // warning triangle at the right edge of the row.
 //
 // Scroll check: maxRows = rowsThatFit() = (canvas.height() - 26) / 26 = 8 at
-// the live 240px height; the 13-row command menu therefore scrolls, and
-// scrollWindowStart() keeps the selected position inside the window.
+// the live 240px height; a 49-row category's operation list can therefore
+// scroll, and scrollWindowStart() keeps the selected position inside the
+// window.
+//
+// `visible` is a std::vector, not a stack array sized by kCommandMenuCount:
+// kCommandMenuCount now lives in command_menu.cpp (Part 3 refactor) as an
+// ordinary `extern const size_t`, not a compile-time constant from this
+// translation unit's point of view, so it can no longer size a fixed-size
+// local array here.
 void drawCommandMenuRows(size_t selectedIndex, bool sweepOnly = false) {
   const size_t maxRows = rowsThatFit();
 
-  size_t visible[kCommandMenuCount];
-  size_t visibleCount = 0;
+  std::vector<size_t> visible;
+  visible.reserve(kCommandMenuCount);
   size_t selectedPos = 0;
   for (size_t i = 0; i < kCommandMenuCount; ++i) {
     if (sweepOnly && !kCommandMenu[i].sweepable) {
       continue;
     }
     if (i == selectedIndex) {
-      selectedPos = visibleCount;
+      selectedPos = visible.size();
     }
-    visible[visibleCount++] = i;
+    visible.push_back(i);
   }
 
-  const size_t windowStart = scrollWindowStart(selectedPos, visibleCount, maxRows);
-  const size_t windowEnd = std::min(visibleCount, windowStart + maxRows);
+  const size_t windowStart = scrollWindowStart(selectedPos, visible.size(), maxRows);
+  const size_t windowEnd = std::min(visible.size(), windowStart + maxRows);
 
   for (size_t pos = windowStart; pos < windowEnd; ++pos) {
     const size_t i = visible[pos];
@@ -1263,13 +1178,90 @@ void drawCommandMenuRows(size_t selectedIndex, bool sweepOnly = false) {
     drawMenuRow(y, iconForCommand(kCommandMenu[i]), kCommandMenu[i].label, i == selectedIndex,
                 kCommandMenu[i].mutating);
   }
-  drawScrollChevrons(windowStart > 0, windowEnd < visibleCount);
+  drawScrollChevrons(windowStart > 0, windowEnd < visible.size());
+}
+
+// Category-row icon (presentation only -- categories aren't mutating
+// themselves, so there's no danger marker here, unlike operation rows).
+Icon iconForCategory(size_t categoryIndex) {
+  switch (categoryIndex) {
+    case 0: return Icon::Info;    // Status
+    case 1: return Icon::Gear;    // Settings
+    case 2: return Icon::Alarm;   // Violations
+    case 3: return Icon::Lock;    // Lock & doors
+    case 4: return Icon::Arrow;   // Mode
+    case 5: return Icon::Tag;     // Remotes
+    case 6: return Icon::Trunk;   // Output tests
+    case 7: return Icon::Unlock;  // Door learn
+    case 8: return Icon::Gear;    // CAN & diag
+    case 9: return Icon::Gear;    // Maintenance
+    default: return Icon::Info;
+  }
+}
+
+// CommandMenu's top level: the 10 category rows (kCategories), reusing the
+// same windowed-row primitives drawCommandMenuRows() above and
+// drawOperationListRows() below both build on.
+void drawCategoryListRows(size_t selectedIndex) {
+  const size_t maxRows = rowsThatFit();
+  const size_t count = categoryCount();
+  const size_t windowStart = scrollWindowStart(selectedIndex, count, maxRows);
+  const size_t windowEnd = std::min(count, windowStart + maxRows);
+
+  for (size_t pos = windowStart; pos < windowEnd; ++pos) {
+    const int32_t y = kListTop + static_cast<int32_t>(pos - windowStart) * kRowH;
+    drawMenuRow(y, iconForCategory(pos), categoryLabel(pos), pos == selectedIndex, false);
+  }
+  drawScrollChevrons(windowStart > 0, windowEnd < count);
+}
+
+// CommandMenu's second level: the operations within ONE entered category
+// (categoryIndex), windowed exactly like every other menu here.
+// `selectedOpIndex` is relative to this category (0-based), same indexing
+// g_opIndexInCategory itself uses.
+void drawOperationListRows(size_t categoryIndex, size_t selectedOpIndex) {
+  const size_t maxRows = rowsThatFit();
+  const size_t count = operationCountInCategory(categoryIndex);
+  const size_t windowStart = scrollWindowStart(selectedOpIndex, count, maxRows);
+  const size_t windowEnd = std::min(count, windowStart + maxRows);
+
+  for (size_t pos = windowStart; pos < windowEnd; ++pos) {
+    const size_t masterIndex = masterIndexForCategoryOp(categoryIndex, pos);
+    const int32_t y = kListTop + static_cast<int32_t>(pos - windowStart) * kRowH;
+    drawMenuRow(y, iconForCommand(kCommandMenu[masterIndex]), kCommandMenu[masterIndex].label,
+                pos == selectedOpIndex, kCommandMenu[masterIndex].mutating);
+  }
+  drawScrollChevrons(windowStart > 0, windowEnd < count);
 }
 
 void drawCommandMenu() {
   canvas.fillScreen(TFT_BLACK);
-  drawHeaderBar(Icon::None, modeShortLabel(g_readyMode));
-  drawCommandMenuRows(g_commandMenuIndex);
+  if (g_commandMenuLevel == CommandMenuLevel::Category) {
+    drawHeaderBar(Icon::None, modeShortLabel(g_readyMode));
+    drawCategoryListRows(g_categoryIndex);
+  } else {
+    drawHeaderBar(Icon::None, categoryLabel(g_categoryIndex));
+    drawOperationListRows(g_categoryIndex, g_opIndexInCategory);
+  }
+}
+
+// Confirm: the one-row detour for an operation whose `confirm` field is
+// true (today, only the Output tests "Immob" row -- VehicleControl,
+// payload {0x02}). Shows the pending operation's label and the two
+// possible next presses; A sends it via the same handleSendCommand() path
+// every other row uses, anything else cancels back to the operation list
+// (handled in update(), not here -- this function only draws).
+void drawConfirm() {
+  canvas.fillScreen(TFT_BLACK);
+  const CommandMenuItem& item = kCommandMenu[g_confirmMenuIndex];
+  drawHeaderBar(Icon::Warn, "Confirm");
+  const int32_t iconX = (canvas.width() - 54) / 2;
+  drawIcon(Icon::Warn, iconX, 30, 54, TFT_YELLOW, TFT_BLACK);
+  drawCentered(94, fitText(item.label, maxColsAt(kMargin, kTextTitle)), kTextTitle, TFT_WHITE,
+               TFT_BLACK);
+  drawCentered(130, "A = confirm", kTextBody, TFT_WHITE, TFT_BLACK);
+  drawCentered(160, "B / PWR /", kTextSmall, TFT_WHITE, TFT_BLACK);
+  drawCentered(174, "hold A = cancel", kTextSmall, TFT_WHITE, TFT_BLACK);
 }
 
 void drawAutoPick() {
@@ -1496,7 +1488,9 @@ void handleSelect() {
       // reconnect -- a new unit, or even a re-selected same unit, starts
       // the same way stage 4's Ready screen always showed the same first
       // thing).
-      g_commandMenuIndex = 0;
+      g_commandMenuLevel = CommandMenuLevel::Category;
+      g_categoryIndex = 0;
+      g_opIndexInCategory = 0;
       Serial.printf("[ui] authenticated, mode=%s\n", modeLabel(result.unitMode));
       break;
     case karr::ConnectStatus::Cancelled:
@@ -1765,28 +1759,27 @@ void stopAutoSweep() {
 }
 
 // Sends a CommandMenu row's command (PLAN.md section 11 step 5 / section 8's
-// full catalog). BLOCKS for up to karr::kCommandTimeoutMs -- see
-// ble_client.h's doc comment on sendCommand() and ui.h's stage-5 header
-// comment for why that's an accepted design here, same reasoning
-// handleSelect()'s own blocking connect call already established.
+// full catalog, now command_menu.h's 49-row catalog -- Part 3 refactor).
+// BLOCKS for up to karr::kCommandTimeoutMs -- see ble_client.h's doc comment
+// on sendCommand() and ui.h's stage-5 header comment for why that's an
+// accepted design here, same reasoning handleSelect()'s own blocking connect
+// call already established.
 //
-// Per a later explicit user request, the old two-press Confirm detour for
-// mutating rows (LockDoors/UnlockDoors/VehicleControl/ChangeMode, where
-// VehicleControl now covers both Trunk=[0x0A] and Alarm=[0x07]) has been
-// removed: handleCommandMenuSelect() now calls this
-// function for EVERY row, read or mutating, on a single short-A press.
+// `menuIndex` is a master kCommandMenu index (NOT g_opIndexInCategory's
+// category-relative one) -- every call site below resolves it via
+// masterIndexForCategoryOp() (handleCommandMenuSelect()) or already has it
+// (handleConfirmSend(), via g_confirmMenuIndex) before calling this.
+//
+// Every row, read or mutating, reaches this function on a single press --
+// EXCEPT the one row with `confirm == true` (the immobilizer-output test),
+// which detours through the new Confirm screen first (see
+// handleCommandMenuSelect()/drawConfirm() and ui.h's header comment) --
 // `item.payload` is ALWAYS passed to sendCommand() here -- empty for every
 // read row (matches sendCommand()'s own default, so reads are unaffected),
 // and the row's real payload (e.g. `{0x00}` for Lock/Unlock, `{0x0A}` for
-// Trunk, the mode code for a ChangeMode row) for every mutating row. This
-// is the one correctness requirement this rewrite exists to preserve: the
-// old handleConfirmSend() (now removed) was the only call site that ever
-// passed a payload, because it was the only call site mutating rows could
-// reach; now that mutating rows reach THIS function directly, this function
-// must pass the payload itself, or Lock/Unlock/Trunk/ChangeMode would go out
-// with an empty payload instead of their real command bytes.
-void handleSendCommand() {
-  const CommandMenuItem& item = kCommandMenu[g_commandMenuIndex];
+// Trunk, the mode code for a ChangeMode row) for every mutating row.
+void handleSendCommand(size_t menuIndex) {
+  const CommandMenuItem& item = kCommandMenu[menuIndex];
   // DIAG (temporary): log command code + payload bytes so a serial capture
   // shows exactly what went out. Remove before release.
   Serial.printf("[ui] sending %s cmd=%u payload=[",
@@ -1887,14 +1880,38 @@ void handleSendCommand() {
   showAck("Failed", result.error);
 }
 
-// CommandMenu's Button-A short-press handler (update() calls this, not
-// handleSendCommand() directly, to keep a single named entry point for the
-// row-select action). Per a later explicit user request, this no longer
-// branches on item.mutating to detour to a Confirm screen -- every row,
-// read or mutating, sends immediately via handleSendCommand() on a single
-// press.
+// CommandMenu operation-level Button-A short-press handler (update() calls
+// this, not handleSendCommand() directly, to keep a single named entry
+// point for the row-select action). Part 3 refactor: a row with
+// `confirm == true` (today, only the Output tests "Immob" row) detours to
+// the new Confirm screen instead of sending immediately -- every other
+// row, read or mutating, still sends on this single press exactly as
+// before.
 void handleCommandMenuSelect() {
-  handleSendCommand();
+  const size_t masterIndex = masterIndexForCategoryOp(g_categoryIndex, g_opIndexInCategory);
+  const CommandMenuItem& item = kCommandMenu[masterIndex];
+  if (item.confirm) {
+    g_confirmMenuIndex = masterIndex;
+    g_state = ScreenState::Confirm;
+    return;
+  }
+  handleSendCommand(masterIndex);
+}
+
+// Confirm screen's Button-A short-press handler: sends the pending
+// operation (g_confirmMenuIndex) via the same handleSendCommand() path
+// every other row uses. g_state is set to CommandMenu BEFORE calling
+// handleSendCommand() (not after) so that a non-disconnect failure -- which
+// leaves g_state untouched, same "left at CommandMenu" convention
+// handleSendCommand()'s own doc comment describes -- lands back on
+// CommandMenu's operation list (g_commandMenuLevel is already Operation,
+// unchanged by this function) rather than staying stuck on Confirm. A
+// success/disconnect outcome still drives its own transition exactly as
+// it already does for every other row (showAck()+CommandMenu, Response, or
+// handleUnpromptedDisconnect()'s Scan transition).
+void handleConfirmSend() {
+  g_state = ScreenState::CommandMenu;
+  handleSendCommand(g_confirmMenuIndex);
 }
 
 } // namespace
@@ -2144,26 +2161,53 @@ void update() {
       forceRenderNow = true;
     }
   } else if (g_state == ScreenState::CommandMenu) {
-    // Post-stage-6 update (user request): BtnPWR's dedicated "back" (see
-    // ui.h's "Post-stage-6 update" note on BtnPWR) does exactly what
-    // long-A already does here -- reuses handleBackToScan() unchanged,
-    // not a second copy of its logic -- and is checked alongside it, NOT
-    // gated by ackShowing, same exemption long-A already has.
-    if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
-      handleBackToScan();
-      forceRenderNow = true;
-    } else if (!ackShowing && M5.BtnB.wasClicked()) {
-      moveCommandMenuSelectionDown();
-      forceRenderNow = true;
-    } else if (!ackShowing && M5.BtnA.wasClicked()) {
-      Serial.println("Button A released");
-      // handleCommandMenuSelect() -> handleSendCommand(): per a later
-      // explicit user request, EVERY row (read or mutating) sends
-      // immediately on this single press -- there is no longer a Confirm
-      // detour. May block for up to kCommandTimeoutMs when it sends -- see
-      // ui.h.
-      handleCommandMenuSelect();
-      forceRenderNow = true;
+    // Part 3 refactor: CommandMenu is now 2-level. The category list
+    // (g_commandMenuLevel == Category) and a category's own operation list
+    // (Operation) have DIFFERENT back semantics -- category-list back
+    // disconnects (same as the old flat menu always did), operation-list
+    // back just returns to the category list -- so they're handled in
+    // separate branches below, rather than one shared button chain.
+    if (g_commandMenuLevel == CommandMenuLevel::Category) {
+      // Post-stage-6 update (user request): BtnPWR's dedicated "back" (see
+      // ui.h's "Post-stage-6 update" note on BtnPWR) does exactly what
+      // long-A already does here -- reuses handleBackToScan() unchanged,
+      // not a second copy of its logic -- and is checked alongside it, NOT
+      // gated by ackShowing, same exemption long-A already has. This is
+      // CommandMenu's top level, so back here disconnects -- same meaning
+      // the old flat menu's own back always had.
+      if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
+        handleBackToScan();
+        forceRenderNow = true;
+      } else if (!ackShowing && M5.BtnB.wasClicked()) {
+        g_categoryIndex = (g_categoryIndex + 1) % categoryCount();
+        forceRenderNow = true;
+      } else if (!ackShowing && M5.BtnA.wasClicked()) {
+        Serial.printf("[ui] entering category: %s\n", categoryLabel(g_categoryIndex));
+        g_commandMenuLevel = CommandMenuLevel::Operation;
+        g_opIndexInCategory = 0;
+        forceRenderNow = true;
+      }
+    } else {
+      // Operation level: back returns to the category list WITHOUT
+      // disconnecting -- the one place this refactor's back semantics
+      // differ from every other screen's long-A/PWR meaning.
+      if (M5.BtnA.wasReleasedAfterHold() || M5.BtnPWR.wasClicked()) {
+        g_commandMenuLevel = CommandMenuLevel::Category;
+        forceRenderNow = true;
+      } else if (!ackShowing && M5.BtnB.wasClicked()) {
+        const size_t count = operationCountInCategory(g_categoryIndex);
+        g_opIndexInCategory = count == 0 ? 0 : (g_opIndexInCategory + 1) % count;
+        forceRenderNow = true;
+      } else if (!ackShowing && M5.BtnA.wasClicked()) {
+        Serial.println("Button A released");
+        // handleCommandMenuSelect(): every row sends immediately on this
+        // single press via handleSendCommand(), EXCEPT the one row with
+        // confirm == true, which detours to the new Confirm screen
+        // instead. May block for up to kCommandTimeoutMs when it sends --
+        // see ui.h.
+        handleCommandMenuSelect();
+        forceRenderNow = true;
+      }
     }
 
     // Unprompted disconnect while sitting in CommandMenu (PLAN.md section
@@ -2174,6 +2218,33 @@ void update() {
     // check is for the case where NOTHING was pressed this tick and the
     // unit simply dropped the connection on its own).
     if (g_state == ScreenState::CommandMenu && !karr::BleClient::isConnected()) {
+      handleUnpromptedDisconnect();
+      forceRenderNow = true;
+    }
+  } else if (g_state == ScreenState::Confirm) {
+    // Confirm (Part 3 refactor): reached only from CommandMenu's operation
+    // level, only for the one row with confirm == true. Per the feature
+    // brief: "A = confirm, B / PWR / long-A = cancel" -- cancel returns to
+    // the operation list WITHOUT disconnecting (unlike every other
+    // screen's long-A/PWR, which disconnects); B is repurposed as a third
+    // cancel control here since there's no selection on this screen for it
+    // to move.
+    if (M5.BtnB.wasClicked() || M5.BtnPWR.wasClicked() || M5.BtnA.wasReleasedAfterHold()) {
+      Serial.println("[ui] confirm: cancelled");
+      g_state = ScreenState::CommandMenu;
+      forceRenderNow = true;
+    } else if (!ackShowing && M5.BtnA.wasClicked()) {
+      Serial.println("[ui] confirm: sending");
+      // May block for up to kCommandTimeoutMs -- see ui.h.
+      handleConfirmSend();
+      forceRenderNow = true;
+    }
+
+    // Unprompted disconnect while sitting on Confirm -- same reasoning as
+    // the CommandMenu/Response branches: a unit can drop the connection
+    // while this screen is showing just as easily as while any other
+    // post-authentication screen is.
+    if (g_state == ScreenState::Confirm && !karr::BleClient::isConnected()) {
       handleUnpromptedDisconnect();
       forceRenderNow = true;
     }
@@ -2277,7 +2348,7 @@ void update() {
   }
   // No trailing `else` here -- every ScreenState value is matched by one
   // of the `if`/`else if` branches above (Logo/Idle/Scan/CommandMenu/
-  // Response/AutoPick/AutoSweep), unlike the render dispatch further down
+  // Confirm/Response/AutoPick/AutoSweep), unlike the render dispatch further down
   // (which keeps drawScanList() as an intentional catch-all). A bare
   // `else` here would silently swallow a future ScreenState added without
   // updating this chain -- independent-review correction, this used to be
@@ -2316,6 +2387,8 @@ void update() {
     drawIdle();
   } else if (g_state == ScreenState::CommandMenu) {
     drawCommandMenu();
+  } else if (g_state == ScreenState::Confirm) {
+    drawConfirm();
   } else if (g_state == ScreenState::Response) {
     drawResponse();
   } else if (g_state == ScreenState::AutoPick) {

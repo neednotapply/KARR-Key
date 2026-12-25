@@ -292,6 +292,28 @@ void test_alarm_trigger_code_recognized_and_roundtrips(void) {
   expectCommandRoundTrips(QtCommand::AlarmTrigger, 75, {});
 }
 
+// Part 1 additions (PLAN.md menu-catalog expansion): spot-check a handful of
+// the 20 newly-ported QtCommand.kt codes recognize correctly and round-trip.
+void test_clear_violations_code_recognized_and_roundtrips(void) {
+  expectCommandRoundTrips(QtCommand::ClearViolations, 32, {});
+}
+
+void test_silent_lock_code_recognized_and_roundtrips(void) {
+  expectCommandRoundTrips(QtCommand::SilentLock, 37, {0x00});
+}
+
+void test_learn_doors_code_recognized_and_roundtrips(void) {
+  expectCommandRoundTrips(QtCommand::LearnDoors, 43, {0x00});
+}
+
+void test_remote_test_mode_code_recognized_and_roundtrips(void) {
+  expectCommandRoundTrips(QtCommand::RemoteTestMode, 58, {0x01});
+}
+
+void test_snow_mode_code_recognized_and_roundtrips(void) {
+  expectCommandRoundTrips(QtCommand::SnowMode, 71, {0x01});
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
@@ -313,5 +335,10 @@ int main(int argc, char** argv) {
   RUN_TEST(test_change_mode_code_recognized_and_roundtrips);
   RUN_TEST(test_vehicle_control_code_recognized_and_roundtrips);
   RUN_TEST(test_alarm_trigger_code_recognized_and_roundtrips);
+  RUN_TEST(test_clear_violations_code_recognized_and_roundtrips);
+  RUN_TEST(test_silent_lock_code_recognized_and_roundtrips);
+  RUN_TEST(test_learn_doors_code_recognized_and_roundtrips);
+  RUN_TEST(test_remote_test_mode_code_recognized_and_roundtrips);
+  RUN_TEST(test_snow_mode_code_recognized_and_roundtrips);
   return UNITY_END();
 }

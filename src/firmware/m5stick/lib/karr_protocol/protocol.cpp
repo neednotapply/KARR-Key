@@ -72,6 +72,8 @@ std::string qtErrorCodeDisplayName(QtErrorCode code) {
 bool qtCommandFromCode(uint8_t code, QtCommand& out) {
   switch (static_cast<QtCommand>(code)) {
     case QtCommand::AckOk:
+    case QtCommand::ReadAllSettings:
+    case QtCommand::ReadSpecificSetting:
     case QtCommand::ChangeMode:
     case QtCommand::LockDoors:
     case QtCommand::UnlockDoors:
@@ -79,15 +81,34 @@ bool qtCommandFromCode(uint8_t code, QtCommand& out) {
     case QtCommand::ProvideAuth:
     case QtCommand::AuthSuccess:
     case QtCommand::AuthFailed:
+    case QtCommand::CanFilename:
+    case QtCommand::CanReadFlag:
+    case QtCommand::CanFileVersion:
+    case QtCommand::ResetToDefault:
     case QtCommand::VehicleControl:
     case QtCommand::ReadFirmwareVersion:
+    case QtCommand::ReadViolations:
+    case QtCommand::ClearViolations:
     case QtCommand::ReadState:
     case QtCommand::ReadMode:
     case QtCommand::ReadVin:
+    case QtCommand::SilentLock:
+    case QtCommand::SilentUnlock:
     case QtCommand::ReadSerial:
     case QtCommand::ReadViolationInhibit:
-    case QtCommand::ReadAllSettings:
+    case QtCommand::CheckCanErrors:
+    case QtCommand::LearnDoors:
     case QtCommand::ReadVehicleBatteryVoltage:
+    case QtCommand::DebugMessage:
+    case QtCommand::BumpTest:
+    case QtCommand::GetTiltSensitivity:
+    case QtCommand::RemoteLearn:
+    case QtCommand::ClearRemotes:
+    case QtCommand::ReadRemotes:
+    case QtCommand::RemoteTestMode:
+    case QtCommand::ReadResetCause:
+    case QtCommand::ReadIoProtection:
+    case QtCommand::SnowMode:
     case QtCommand::AlarmTrigger:
     case QtCommand::None:
     case QtCommand::AckError:
