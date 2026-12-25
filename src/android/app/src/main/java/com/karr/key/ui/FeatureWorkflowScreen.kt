@@ -97,6 +97,7 @@ fun DeviceOperationScreen(
     snackbar: SnackbarHostState,
     onOpenOperation: (RecoveredDeviceOperation) -> Unit,
     initialExecutionResult: OperationExecutionResult? = null,
+    onCommandAcknowledged: (RecoveredDeviceAction, String, Long) -> Unit = { _, _, _ -> },
 ) {
     val binding = remember(
         operation.id,
@@ -281,6 +282,8 @@ fun DeviceOperationScreen(
     }
 
     fun execute(action: RecoveredDeviceAction) {
+        val sentAtMillis = System.currentTimeMillis()
+        val sentToAddress = liveAddress
         sending = true
         decodedResponse = null
         lastResponse = null
@@ -491,6 +494,7 @@ fun DeviceOperationScreen(
                     )
                 ) {
                     is BleCommandExchangeResult.Acknowledged -> {
+                        sentToAddress?.let { onCommandAcknowledged(action, it, sentAtMillis) }
                         val responseName = result.response.command?.name
                             ?: "0x${result.response.commandCode.toString(16).uppercase()}"
                         val responsePayload = if (result.response.payload.isEmpty()) {

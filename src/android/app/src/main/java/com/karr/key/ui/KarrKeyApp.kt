@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +92,9 @@ import com.karr.key.ble.nextFavorite
 import com.karr.key.ble.shouldConnectFavorite
 import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.ble.vehicleEvents
+import com.karr.key.ble.ListeningSession
+import com.karr.key.ble.listeningSessionAfter
+import com.karr.key.protocol.QtCommand
 import com.karr.key.core.KarrTrace
 import com.karr.key.core.ResearchAccess
 import com.karr.key.core.Session
@@ -261,7 +265,10 @@ fun KarrKeyApp(
     // polling: the app initiates no extra BLE traffic for this. Reset whenever the session leaves
     // Ready or the connected address changes, so one unit's status is never carried onto another.
     var liveUnitStatus by remember { mutableStateOf(LiveUnitStatus()) }
+    // Set while a remote test / remote learning start is being watched on the operations screen.
+    val listeningSession = remember { mutableStateOf<ListeningSession?>(null) }
     LaunchedEffect(readyState?.address) {
+        listeningSession.value = null
         // New connection / disconnect / unit change: drop the previous unit's status, then seed
         // armed + version from the handshake snapshot (battery is not part of a READ_MODE response).
         liveUnitStatus = readyState
@@ -736,6 +743,7 @@ fun KarrKeyApp(
         vulnerabilityByAddress = vulnerabilityBadges,
         vehicleEventLog = vehicleEventLog,
         onClearVehicleEvents = { vehicleEventLog.clear() },
+        listeningState = listeningSession,
         liveUnitStatus = liveUnitStatus,
         onOperationDecodedResponse = { decoded -> liveUnitStatus = liveUnitStatus.mergedWith(decoded) },
         autoConnectReadEnabled = autoConnectReadEnabled,
@@ -807,6 +815,7 @@ private fun KeyShell(
     vulnerabilityByAddress: Map<String, KarrVulnerabilityStatus>,
     vehicleEventLog: List<TimedVehicleEvent>,
     onClearVehicleEvents: () -> Unit = {},
+    listeningState: MutableState<ListeningSession?>,
     liveUnitStatus: LiveUnitStatus = LiveUnitStatus(),
     onOperationDecodedResponse: (com.karr.key.protocol.QtDecodedResponse?) -> Unit = {},
     autoConnectReadEnabled: Boolean,
@@ -981,6 +990,8 @@ private fun KeyShell(
                                 onQueryChanged = onOperationsQueryChanged,
                                 onFiltersChanged = onOperationsFiltersChanged,
                                 listState = operationsListState,
+                                vehicleEventLog = vehicleEventLog,
+                                listeningState = listeningState,
                                 latestExecutionResult = latestOperationExecutionResult,
                                 onLatestExecutionResultChanged = {
                                     latestOperationExecutionResult = it
@@ -1071,6 +1082,8 @@ private fun KeyShell(
                                     onQueryChanged = onOperationsQueryChanged,
                                     onFiltersChanged = onOperationsFiltersChanged,
                                     listState = operationsListState,
+                                    vehicleEventLog = vehicleEventLog,
+                                    listeningState = listeningState,
                                     latestExecutionResult = latestOperationExecutionResult,
                                     onLatestExecutionResultChanged = {
                                         latestOperationExecutionResult = it
@@ -1106,6 +1119,8 @@ private fun OperationsRouteContent(
     onQueryChanged: (String) -> Unit,
     onFiltersChanged: (OperationFilters) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    vehicleEventLog: List<TimedVehicleEvent>,
+    listeningState: MutableState<ListeningSession?>,
     latestExecutionResult: OperationExecutionResult?,
     onLatestExecutionResultChanged: (OperationExecutionResult) -> Unit,
     onOpenCommandConsole: () -> Unit = {},
@@ -1121,6 +1136,15 @@ private fun OperationsRouteContent(
         )
     }
     var executingOperationId by remember { mutableStateOf<String?>(null) }
+    fun onCommandAcknowledged(command: QtCommand, payload: List<Int>, address: String, sentAtMillis: Long) {
+        listeningState.value = listeningSessionAfter(
+            listeningState.value,
+            command,
+            payload,
+            address,
+            sentAtMillis,
+        )
+    }
     AdaptiveOperationsScreen(
         session = session,
         selectedOperation = selectedOperation,
@@ -1138,6 +1162,8 @@ private fun OperationsRouteContent(
         onExecuteOperation = { operation ->
             if (executingOperationId == null) {
                 executingOperationId = operation.id
+                val sentAtMillis = System.currentTimeMillis()
+                val sentToAddress = (bleState as? BleSessionState.Ready)?.address
                 scope.launch {
                     try {
                         executor.execute(
@@ -1149,6 +1175,16 @@ private fun OperationsRouteContent(
                             callbacks = if (operation.mutating) {
                                 OperationExecutionCallbacks(
                                     onDecodedResponse = onDecodedResponse,
+                                    onSucceeded = {
+                                        sentToAddress?.let {
+                                            onCommandAcknowledged(
+                                                operation.command,
+                                                operation.payload,
+                                                it,
+                                                sentAtMillis,
+                                            )
+                                        }
+                                    },
                                 )
                             } else {
                                 var status: String? = null
@@ -1197,7 +1233,21 @@ private fun OperationsRouteContent(
                 snackbar = snackbar,
                 onOpenOperation = navigation::openOperation,
                 initialExecutionResult = latestExecutionResult,
+                onCommandAcknowledged = { action, address, sentAt ->
+                    onCommandAcknowledged(action.command, action.payload, address, sentAt)
+                },
             )
+        },
+        listeningPanel = {
+            listeningState.value
+                ?.takeIf { it.unitAddress == (bleState as? BleSessionState.Ready)?.address }
+                ?.let { session ->
+                    ListeningPushPanel(
+                        session = session,
+                        log = vehicleEventLog,
+                        onDismiss = { listeningState.value = null },
+                    )
+                }
         },
     )
 }

@@ -126,8 +126,11 @@ internal fun AdaptiveOperationsScreen(
     onOpenCommandConsole: () -> Unit = {},
     detailContent: @Composable (RecoveredDeviceOperation) -> Unit,
     modifier: Modifier = Modifier,
-) {
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    listeningPanel: @Composable () -> Unit = {},
+) = Column(modifier.fillMaxSize()) {
+    // Pinned above the lists so it stays visible wherever the listening command was sent from.
+    listeningPanel()
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val expanded = maxWidth >= 960.dp
         if (expanded && selectedOperation != null) {
             Row(Modifier.fillMaxSize()) {
