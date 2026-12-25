@@ -82,6 +82,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.karr.key.BuildConfig
 import com.karr.key.R
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleScanObservation
@@ -1929,8 +1930,8 @@ private fun BleSessionState.canMapScan(): Boolean =
 private fun Int.withAlpha(alpha: Int): Int =
     (this and 0x00ffffff) or (alpha.coerceIn(0, 255) shl 24)
 
-private const val MAP_USER_AGENT =
-    "KARR-Key/1.0.3 (+https://github.com/neednotapply/KARR-Key)"
+private val MAP_USER_AGENT =
+    "KARR-Key/${BuildConfig.VERSION_NAME} (+https://github.com/neednotapply/KARR-Key)"
 private const val OSM_TILE_CACHE_BYTES = 50L * 1024L * 1024L
 private const val OSM_TILE_CACHE_TRIM_BYTES = 40L * 1024L * 1024L
 private const val OSM_MIN_ZOOM = 0.0
