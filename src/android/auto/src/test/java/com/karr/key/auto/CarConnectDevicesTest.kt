@@ -1,5 +1,6 @@
 package com.karr.key.auto
 
+import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.KarrCandidateTier
 import com.karr.key.ble.KarrDeviceClassification
@@ -10,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The car scan list's device selection: favorite-first ordering, candidate filtering and the host cap. */
@@ -42,11 +44,17 @@ class CarConnectDevicesTest {
     }
 
     @Test
-    fun theListIsCappedToTheHostLimitReservingTheMapRowSlot() {
+    fun theListIsCappedToTheHostLimitLeavingRoomForTheStopAndMapRows() {
         val devices = (1..10).map { unit("00:00:00:00:00:" + it.toString().padStart(2, '0'), rssi = -it) }
+        val trailingRows = scanStateActions(BleSessionState.Scanning).size + 1
 
-        // limit 6 -> show 5 (one slot reserved for the always-appended map row).
-        assertEquals(5, carConnectDevices(devices, favoriteAddress = null, contentLimit = 6).size)
+        // limit 6 -> show 4, then Stop scanning and the map row.
+        assertEquals(4, carConnectDevices(devices, favoriteAddress = null, contentLimit = 6).size)
+        listOf(3, 6, 7, 10, 12, 100).forEach { limit ->
+            val shown = carConnectDevices(devices, favoriteAddress = null, contentLimit = limit).size
+            assertEquals("limit $limit", minOf(devices.size, limit - trailingRows), shown)
+            assertTrue("limit $limit", shown + trailingRows <= limit)
+        }
         // A degenerate tiny limit still shows at least one unit.
         assertEquals(1, carConnectDevices(devices, favoriteAddress = null, contentLimit = 1).size)
     }

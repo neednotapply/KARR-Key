@@ -16,7 +16,8 @@ import kotlinx.coroutines.flow.onEach
 /**
  * Detail for one mapped KARR unit, reached from [CarMapScreen]. Offers a Connect action only when
  * the unit is currently in Bluetooth range; a unit only known from a past sighting shows why it
- * can't be connected. Connecting returns to the root connection screen so its progress is visible.
+ * can't be connected. Connecting returns to the root connection screen so its progress is visible;
+ * a refused connect shows why and stays here so it can be retried.
  */
 internal class CarUnitDetailScreen(
     carContext: CarContext,
@@ -73,8 +74,9 @@ internal class CarUnitDetailScreen(
             -> {
                 services.bleController.stopScan()
                 services.bleController.connect(unit.address)
-                // Land on the connection screen so connect/auth progress is visible.
-                screenManager.popToRoot()
+                    // Land on the connection screen so connect/auth progress is visible.
+                    .onSuccess { screenManager.popToRoot() }
+                    .onFailure(carContext::showBleFailure)
             }
             else ->
                 CarToast.makeText(

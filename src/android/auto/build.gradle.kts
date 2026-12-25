@@ -17,6 +17,11 @@ android {
         // which needs desugaring below minSdk 26. Matches android:data.
         isCoreLibraryDesugaringEnabled = true
     }
+
+    // The car-host tests read the car library resources (e.g. host list limits).
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 kotlin {
@@ -38,4 +43,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("androidx.car.app:app-testing:1.7.0")
+    // app-testing only brings Robolectric at runtime; the car-host tests use its API directly.
+    testImplementation("org.robolectric:robolectric:4.14")
 }

@@ -2,6 +2,7 @@ package com.karr.key.auto
 
 import android.content.pm.PackageManager
 import androidx.car.app.CarContext
+import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.Header
@@ -179,7 +180,7 @@ internal class ConnectionScreen(
         dealerKeyProvisioned = services.deviceKeys.isProvisioned(DeviceKeyPurpose.DEALER),
     )
 
-    // The host caps list length; reserve one slot for the always-appended map row.
+    // The host caps list length; carConnectDevices leaves room for the rows appended after these.
     private fun scanListDevices(devices: List<DiscoveredDevice>): List<DiscoveredDevice> =
         carConnectDevices(
             devices,
@@ -339,6 +340,7 @@ internal class ConnectionScreen(
                                 .setOnClickListener {
                                     services.bleController.stopScan()
                                     services.bleController.connect(device.address)
+                                        .onFailure(carContext::showBleFailure)
                                 }
                                 .build(),
                         )
@@ -393,7 +395,9 @@ internal class ConnectionScreen(
     private fun actionRow(action: ScanStateAction): Row =
         Row.Builder()
             .setTitle(action.title)
-            .setOnClickListener { action.perform(services.bleController) }
+            .setOnClickListener {
+                action.perform(services.bleController).onFailure(carContext::showBleFailure)
+            }
             .build()
 
     private fun mapRow(): Row =
@@ -413,11 +417,16 @@ internal class ConnectionScreen(
         }
 }
 
+/** Tells the driver why a scan or connect was refused; these failures leave the state unchanged. */
+internal fun CarContext.showBleFailure(failure: Throwable) {
+    CarToast.makeText(this, failure.message ?: "Bluetooth request failed.", CarToast.LENGTH_LONG).show()
+}
+
 /** A way out of a connection state that the car screen offers as its own row. */
-internal enum class ScanStateAction(val title: String, val perform: (BleController) -> Unit) {
+internal enum class ScanStateAction(val title: String, val perform: (BleController) -> Result<Unit>) {
     SCAN("Scan for units", { it.startScan() }),
-    STOP("Stop scanning", { it.stopScan() }),
-    CANCEL("Cancel", { it.disconnect() }),
+    STOP("Stop scanning", { Result.success(it.stopScan()) }),
+    CANCEL("Cancel", { Result.success(it.disconnect()) }),
     RETRY("Retry", { it.retryReconnect() }),
 }
 
@@ -469,9 +478,10 @@ internal fun carScanRowText(device: DiscoveredDevice, favoriteAddress: String?):
 
 /**
  * The KARR units to show in the car scan list: manual-probe-eligible units, the favorite first and
- * then strongest signal, capped to the host's list [contentLimit] with one slot reserved for the
- * always-appended map row. Units in [shownOrder] keep their place ahead of newly found ones (the
- * favorite still leads). Pure and [internal] so the ordering is unit-tested without the car host.
+ * then strongest signal, capped to the host's list [contentLimit] less the rows the scan list
+ * appends after them (its state actions and the map row), but never below one unit. Units in
+ * [shownOrder] keep their place ahead of newly found ones (the favorite still leads). Pure and
+ * [internal] so the ordering is unit-tested without the car host.
  */
 internal fun carConnectDevices(
     devices: List<DiscoveredDevice>,
@@ -485,4 +495,9 @@ internal fun carConnectDevices(
         compareByDescending<DiscoveredDevice> { it.address.equals(favoriteAddress, ignoreCase = true) }
             .thenBy { shownOrder.indexOf(it.address).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE },
     )
-    .take((contentLimit - 1).coerceAtLeast(1))
+    .take(
+        // The scan list renders only in the Scanning state (ConnectionScreen.scanTemplate), which
+        // appends that state's action rows (STOP) and the map row after these devices; reserve those
+        // trailing rows so devices + trailing never exceed the host limit, but never go below one.
+        (contentLimit - scanStateActions(BleSessionState.Scanning).size - 1).coerceAtLeast(1),
+    )
