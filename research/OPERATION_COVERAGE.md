@@ -1349,3 +1349,43 @@ long/renamed selector label can't overprint the button hints (the sibling confir
 their text), and a test pins `valuePickerForCommand`'s documented "leaves `out` untouched on a no-picker
 command" contract. Committed `865b1ed`, pushed to main; flash to the test device pending its next
 reconnect (still unplugged, on the `09ddb6c` build plus the provisioned keys).
+
+## Update 2026-12-25 (cont.) — M5Stick surfaces unsolicited unit events (closes the last app-parity decode gap)
+
+With the requested-read decoders at full parity (the twelve `QtResponseDecoder` read handlers are all ported),
+the only decode paths the app had that the firmware lacked were the three **unsolicited pushes** the unit sends
+spontaneously and the apps show in their "unit events" feed: `VEHICLE_EVENT` (13), `REMOTE_LEARNT` (54) and
+`REMOTE_TEST_RECEIVED` (60). The M5 received these on its notify characteristic and silently discarded them. It
+now decodes each and, while connected and idle on the command menu, shows it briefly on the transient overlay —
+so, for example, the `REMOTE_LEARNT` confirmation is visible on the device during a remote-learn session instead
+of being lost.
+
+- The three opcodes were added to the firmware's `QtCommand` enum and `qtCommandFromCode()` recognition list.
+  They are **receive-only** — no new menu rows, nothing the user can send. `sendCommand()`'s response matching
+  is unchanged: a push arriving mid-command still falls through to its "skip and keep waiting" branch exactly as
+  it did while the code was unrecognized, and the auth handshake still ignores them (both verified in review).
+- A new non-blocking `BleClient::pollUnsolicited()` takes at most one queued notification and returns it only
+  when it is one of the three pushes (deleting the dequeued payload, same ownership discipline as
+  `sendCommand()`). `Ui::update()` calls it only on the command menu and only when no overlay is up, so an event
+  can't overwrite a Sent/Failed acknowledgment or interrupt a confirm / value-pick / send flow. Both run on the
+  same loop task, so the "between commands" contract holds and a push can never be stolen from a command that
+  needs it.
+- The decoders are byte-for-byte ports of `QtResponseDecoder`'s `decodeVehicleEvent` / `decodeRemoteLearnt` /
+  `decodeRemoteTestReceived`. `REMOTE_LEARNT`'s fob bytes are hex-dumped and labelled "(undecoded)" exactly as
+  the app does — no invented fob-id structure. Serial logs only the event code and payload length, never the
+  bytes (the fob serial is treated as the same class of identifier the MAC/PII redaction already covers). The
+  M5 keeps **no event history** (recorded in `ui.h`), unlike the phone/desktop apps — a transient overlay is the
+  deliberate choice on a three-button device.
+
+Verified: `pio test -e native` 163/163 across eight suites (new decoder cases cover each event source, the
+missing-byte "unknown"/"Door" fallbacks, the empty "Unable to decode" edge, the valet count both present and
+absent and independent of the press state, and the undecoded hex dump incl. "(no payload)"), and
+`pio run -e m5stick-c-plus` clean (flash 68.3%). A four-lens adversarial review
+(provenance / correctness-safety / integration-hygiene / tests) returned **clean on the first three**; its one
+finding was a test-hardening nit (pin that the valet count is appended independently of the press state), folded
+in before commit. Committed `b57643f`, pushed to main; flash pending the test device's next reconnect.
+
+With this, the firmware's decode surface matches the app's `QtResponseDecoder` dispatch in full — every read the
+app decodes and all three pushes it surfaces are now handled on the device. The reads that still render as hex
+(CAN filename/version, reset cause, IO protection, tilt) remain so by design: the app has no decoder for them
+either, so interpreting their bytes would be fabrication.
