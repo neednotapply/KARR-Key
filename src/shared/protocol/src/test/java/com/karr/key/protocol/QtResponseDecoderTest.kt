@@ -19,6 +19,44 @@ class QtResponseDecoderTest {
     }
 
     @Test
+    fun redactsIdentifiersFromTraceLines() {
+        // The PROTO debug trace dumps traceLines, so VIN, GPS coordinates and remote serials must
+        // be masked there while the UI lines keep them (the MAP channel was cleaned separately).
+        val vin = decode(QtCommand.READ_VIN, "1HGCM82633A004352".toByteArray(Charsets.US_ASCII))
+        assertEquals(listOf("VIN: 1HGCM82633A004352"), vin.lines)
+        assertEquals(listOf("VIN: [redacted]"), vin.traceLines)
+
+        val state = decode(
+            command = QtCommand.READ_STATE,
+            payload = bytes(
+                0x01, 0x00, 0xA6, 0x30, 0x44, 0x52, 0x20, 0x44,
+                0x30, 0x32, 0x39, 0x41, 0x35, 0x34, 0x44, 0xA0,
+                0x13, 0x8D, 0x07, 0x4C, 0xFE, 0x77, 0x03,
+            ),
+        )
+        assertTrue(state.lines.contains("Position: 36.686112, -121.804468"))
+        assertTrue(state.traceLines.contains("Position: [redacted]"))
+        assertTrue(state.traceLines.none { it.contains("36.686112") || it.contains("121.804468") })
+        // Non-identifier lines are carried through to the trace unchanged.
+        assertTrue(state.traceLines.contains("Ignition: Off"))
+        assertTrue(state.traceLines.contains("Battery: 12.454 V"))
+
+        val remotes = decode(
+            command = QtCommand.READ_REMOTES,
+            payload = bytes(
+                0x01, 0x01, 0x00, 0x00, 0x01,
+                0x02, 0x00, 0x00, 0x00, 0x03,
+            ),
+        )
+        assertTrue(remotes.lines.any { it.contains("serial 257") })
+        assertTrue(remotes.traceLines.none { it.contains("serial") })
+        // The useful non-identifier attributes survive in the trace form.
+        assertTrue(remotes.traceLines.contains("Learned remotes: 2"))
+        assertTrue(remotes.traceLines.contains("Remote 1: battery OK"))
+        assertTrue(remotes.traceLines.contains("Remote 2: battery low"))
+    }
+
+    @Test
     fun rejectsMalformedStoredVin() {
         val decoded = decode(QtCommand.READ_VIN, "1HGCM826I3A004352".toByteArray())
 

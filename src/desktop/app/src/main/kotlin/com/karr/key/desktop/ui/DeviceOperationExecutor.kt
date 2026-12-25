@@ -464,7 +464,7 @@ internal class DeviceOperationExecutor(
                 KarrTrace.log(KarrTrace.PROTO) {
                     if (decoded != null) {
                         "decoded ${executableAction.command.name}: ${decoded.heading} | " +
-                            decoded.lines.joinToString(" ; ")
+                            decoded.traceLines.joinToString(" ; ")
                     } else {
                         "decoded ${executableAction.command.name}: no decoder, raw only"
                     }

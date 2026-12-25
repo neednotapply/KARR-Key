@@ -375,7 +375,8 @@ internal fun MapScreen(
             },
             onReportedPositionTapped = { reported ->
                 KarrTrace.log(KarrTrace.MAP) {
-                    "jump to reported ${reported.latitude}, ${reported.longitude}"
+                    // Coordinates are PII: log only that the jump happened, never lat/lon.
+                    "jump to reported position"
                 }
                 focusRequest = MapFocusRequest(
                     point = reported,

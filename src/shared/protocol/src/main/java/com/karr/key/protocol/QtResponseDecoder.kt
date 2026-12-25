@@ -5,6 +5,13 @@ import java.util.Locale
 data class QtDecodedResponse(
     val heading: String,
     val lines: List<String>,
+    /**
+     * A trace-safe form of [lines] for the shareable PROTO debug log: identifier-bearing values
+     * (VIN, GPS coordinates, remote serials) are masked here so they never reach the trace, while
+     * the UI still renders the full [lines]. Defaults to [lines] for responses that carry no such
+     * identifier. See the PROTO trace in DeviceOperationExecutor on both platforms.
+     */
+    val traceLines: List<String> = lines,
     val securityState: QtSecurityState? = null,
     val unitModel: KarrUnitModel? = null,
     val vehiclePosition: VehiclePosition? = null,
@@ -144,6 +151,7 @@ object QtResponseDecoder {
         return QtDecodedResponse(
             heading = "Stored VIN",
             lines = listOf("VIN: $vin"),
+            traceLines = listOf("VIN: [redacted]"),
             vehicleVin = vin,
         )
     }
@@ -459,34 +467,39 @@ object QtResponseDecoder {
         }
         val availableSlots = payload.size / REMOTE_RECORD_BYTES
         val slotCount = minOf(availableSlots, MAX_REMOTE_SLOTS)
-        val active = buildList {
-            repeat(slotCount) { slot ->
-                val offset = slot * REMOTE_RECORD_BYTES
-                val flags = payload[offset + REMOTE_FLAGS_OFFSET].unsigned()
-                if (flags and REMOTE_ACTIVE_BIT != 0) {
-                    val serial = payload.u32LittleEndian(offset)!!
-                    val battery = if (flags and REMOTE_BATTERY_LOW_BIT != 0) {
-                        "battery low"
-                    } else {
-                        "battery OK"
-                    }
-                    add("Remote ${slot + 1}: serial $serial, $battery")
+        val active = mutableListOf<String>()
+        val activeTrace = mutableListOf<String>()
+        repeat(slotCount) { slot ->
+            val offset = slot * REMOTE_RECORD_BYTES
+            val flags = payload[offset + REMOTE_FLAGS_OFFSET].unsigned()
+            if (flags and REMOTE_ACTIVE_BIT != 0) {
+                val serial = payload.u32LittleEndian(offset)!!
+                val battery = if (flags and REMOTE_BATTERY_LOW_BIT != 0) {
+                    "battery low"
+                } else {
+                    "battery OK"
                 }
+                active.add("Remote ${slot + 1}: serial $serial, $battery")
+                // Trace-safe: the per-fob serial is an identifier, so keep only slot + battery.
+                activeTrace.add("Remote ${slot + 1}: $battery")
+            }
+        }
+        // The count/empty/partial framing is identical for the UI lines and the redacted trace form.
+        fun frame(entries: List<String>): List<String> = buildList {
+            add("Learned remotes: ${entries.size}")
+            if (entries.isEmpty()) {
+                add("No active remotes are stored in the returned records.")
+            } else {
+                addAll(entries)
+            }
+            if (availableSlots < MAX_REMOTE_SLOTS) {
+                add("Partial list: $availableSlots of $MAX_REMOTE_SLOTS slots returned.")
             }
         }
         return QtDecodedResponse(
             heading = "Learned remotes",
-            lines = buildList {
-                add("Learned remotes: ${active.size}")
-                if (active.isEmpty()) {
-                    add("No active remotes are stored in the returned records.")
-                } else {
-                    addAll(active)
-                }
-                if (availableSlots < MAX_REMOTE_SLOTS) {
-                    add("Partial list: $availableSlots of $MAX_REMOTE_SLOTS slots returned.")
-                }
-            },
+            lines = frame(active),
+            traceLines = frame(activeTrace),
         )
     }
 
@@ -689,6 +702,14 @@ object QtResponseDecoder {
         val securityState = secondary?.toSecurityState(ARMED_MASK)
         val vehiclePosition = decodeVehiclePosition(payload)
         val batteryMillivolts = payload.u16LittleEndian(STATE_BATTERY_OFFSET)
+        val positionLine = vehiclePosition?.let { position ->
+            "Position: " + String.format(
+                Locale.US,
+                "%.6f, %.6f",
+                position.latitude,
+                position.longitude,
+            )
+        }
         val openDoors = buildList {
             if (primary and FRONT_DRIVER_MASK != 0) add("Front driver / wired doors")
             if (primary and FRONT_PASSENGER_MASK != 0) add("Front passenger")
@@ -717,22 +738,19 @@ object QtResponseDecoder {
                 add("Battery: ${formatMillivolts(millivolts)}")
             }
 
-            vehiclePosition?.let { position ->
-                add(
-                    "Position: ${
-                        String.format(
-                            Locale.US,
-                            "%.6f, %.6f",
-                            position.latitude,
-                            position.longitude,
-                        )
-                    }",
-                )
-            }
+            positionLine?.let { add(it) }
         }
         return QtDecodedResponse(
             heading = "Vehicle state",
             lines = lines,
+            // GPS coordinates are an identifier: keep them in the UI lines but mask them in the
+            // trace-safe form by exact-value match (never the display label, which could be
+            // reworded), so the redaction fails closed. The MAP channel is cleaned separately.
+            traceLines = if (positionLine == null) {
+                lines
+            } else {
+                lines.map { if (it == positionLine) "Position: [redacted]" else it }
+            },
             securityState = securityState,
             vehiclePosition = vehiclePosition,
             batteryVolts = batteryMillivolts?.let { it / 1000.0 },
