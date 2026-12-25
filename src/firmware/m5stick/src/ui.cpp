@@ -71,6 +71,9 @@ constexpr uint32_t kLongPressMs = 700;
 // used for "Selected ...", just generalized to a header+message pair and
 // reused for more than one kind of outcome -- see showAck() below.
 constexpr uint32_t kAckMs = 1200;
+// An unsolicited unit event stays up longer than an ack: nobody asked for it,
+// its text is a full sentence, and there is no event feed to re-read it from.
+constexpr uint32_t kUnitEventMs = 3000;
 
 // The scan list redraws on this cadence rather than every update() call
 // (which runs every ~10ms per main.cpp's loop()) -- a full-screen redraw
@@ -497,10 +500,38 @@ const char* modeLabel(karr::KarrDeviceMode mode) {
   return "UNKNOWN";
 }
 
-void showAck(const std::string& header, const std::string& message) {
+void showAck(const std::string& header, const std::string& message,
+             uint32_t durationMs = kAckMs) {
   g_ackHeader = header;
   g_ackMessage = message;
-  g_ackUntilMs = millis() + kAckMs;
+  g_ackUntilMs = millis() + durationMs;
+}
+
+// Checks for one unsolicited unit push (see BleClient::pollUnsolicited()) and,
+// if there is one, shows its decoded line on the transient overlay. Returns
+// true if the screen needs a redraw.
+bool showPendingUnitEvent() {
+  karr::QtCommand command;
+  std::vector<uint8_t> payload;
+  if (!karr::BleClient::pollUnsolicited(command, payload)) {
+    return false;
+  }
+  // Type and length only -- never payload bytes (REMOTE_LEARNT carries fob
+  // bytes; same redaction rule as the response log).
+  Serial.printf("[ui] unit event: code=%u, %u byte(s)\n", static_cast<unsigned>(command),
+                static_cast<unsigned>(payload.size()));
+  std::vector<std::string> lines;
+  if (command == karr::QtCommand::VehicleEvent) {
+    lines = karr::decodeVehicleEventResponse(payload);
+  } else if (command == karr::QtCommand::RemoteLearnt) {
+    lines = karr::decodeRemoteLearntResponse(payload);
+  } else {
+    lines = karr::decodeRemoteTestReceivedResponse(payload);
+  }
+  // "Unit event" rather than the app's per-type headings: "Remote learned" and
+  // "Vehicle event" do not fit the title width.
+  showAck("Unit event", lines.front(), kUnitEventMs);
+  return true;
 }
 
 // ===========================================================================
@@ -2362,6 +2393,14 @@ void update() {
     // unit simply dropped the connection on its own).
     if (g_state == ScreenState::CommandMenu && !karr::BleClient::isConnected()) {
       handleUnpromptedDisconnect();
+      forceRenderNow = true;
+    }
+
+    // Unsolicited unit pushes are surfaced only here (connected and idle).
+    // Held back while any overlay is up so one event cannot overwrite
+    // another, or a "Sent"/"Failed" ack; it stays queued until then. Checked
+    // after the buttons so a press on this tick is still honoured.
+    if (g_state == ScreenState::CommandMenu && g_ackUntilMs == 0 && showPendingUnitEvent()) {
       forceRenderNow = true;
     }
   } else if (g_state == ScreenState::Confirm) {

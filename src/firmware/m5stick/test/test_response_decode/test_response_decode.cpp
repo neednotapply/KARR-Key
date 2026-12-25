@@ -12,10 +12,13 @@ using karr::decodeCanErrorsResponse;
 using karr::decodeCanReadFlagResponse;
 using karr::decodeFirmwareResponse;
 using karr::decodeModeResponse;
+using karr::decodeRemoteLearntResponse;
+using karr::decodeRemoteTestReceivedResponse;
 using karr::decodeRemotesResponse;
 using karr::decodeSettingsResponse;
 using karr::decodeSpecificSettingResponse;
 using karr::decodeStateResponse;
+using karr::decodeVehicleEventResponse;
 using karr::decodeViolationInhibitResponse;
 using karr::decodeViolationsResponse;
 
@@ -477,6 +480,93 @@ void test_can_errors_trailing_bytes(void) {
   TEST_ASSERT_TRUE(hasLine(lines, "1 additional payload bytes were not mapped."));
 }
 
+void test_vehicle_event_empty(void) {
+  assertLines(decodeVehicleEventResponse({}),
+              {"Unable to decode: expected at least one event-source byte; received 0 payload "
+               "bytes."});
+}
+
+void test_vehicle_event_ignition(void) {
+  assertLines(decodeVehicleEventResponse({0, 0}), {"Ignition: Off"});
+  assertLines(decodeVehicleEventResponse({0, 1}), {"Ignition: On"});
+  assertLines(decodeVehicleEventResponse({0, 0xAB}), {"Ignition: 0xAB"});
+  assertLines(decodeVehicleEventResponse({0}), {"Ignition: unknown"});
+}
+
+void test_vehicle_event_doors(void) {
+  assertLines(decodeVehicleEventResponse({1, 1, 0}), {"Front left door: Open"});
+  assertLines(decodeVehicleEventResponse({1, 0, 1}), {"Front right door: Closed"});
+  assertLines(decodeVehicleEventResponse({1, 1, 2}), {"Rear left door: Open"});
+  assertLines(decodeVehicleEventResponse({1, 1, 3}), {"Rear right door: Open"});
+  assertLines(decodeVehicleEventResponse({1, 1, 4}), {"Trunk: Open"});
+  assertLines(decodeVehicleEventResponse({1, 1, 5}), {"Hood: Open"});
+  assertLines(decodeVehicleEventResponse({1, 1, 6}), {"Door: Open"});
+  assertLines(decodeVehicleEventResponse({1, 1, 14}), {"Any door: Open"});
+  assertLines(decodeVehicleEventResponse({1, 2, 0x0F}), {"Door 0x0F: 0x02"});
+  assertLines(decodeVehicleEventResponse({1, 1}), {"Door: Open"});
+  assertLines(decodeVehicleEventResponse({1}), {"Door: unknown"});
+}
+
+void test_vehicle_event_bump(void) {
+  assertLines(decodeVehicleEventResponse({7, 0}), {"Bump: Early warning"});
+  assertLines(decodeVehicleEventResponse({7, 1}), {"Bump: Test trigger"});
+  assertLines(decodeVehicleEventResponse({7, 2}), {"Bump: Full trigger"});
+  assertLines(decodeVehicleEventResponse({7, 9}), {"Bump: 0x09"});
+  assertLines(decodeVehicleEventResponse({7}), {"Bump: unknown"});
+}
+
+void test_vehicle_event_valet(void) {
+  // Count is a little-endian u16 at Data[2..3]; absent below four bytes.
+  assertLines(decodeVehicleEventResponse({8, 1, 0x02, 0x01}),
+              {"Valet button: Pressed (count 258)"});
+  assertLines(decodeVehicleEventResponse({8, 0, 0x05}), {"Valet button: Released"});
+  assertLines(decodeVehicleEventResponse({8}), {"Valet button: unknown"});
+  // Count is appended independently of the press state (the app gates it on
+  // size >= 4 alone): a Released frame can carry one, and a Pressed frame can
+  // lack one. Pinning both off-diagonal cells guards against a future refactor
+  // wrongly nesting the count under the Pressed branch.
+  assertLines(decodeVehicleEventResponse({8, 0, 0x02, 0x01}),
+              {"Valet button: Released (count 258)"});
+  assertLines(decodeVehicleEventResponse({8, 1}), {"Valet button: Pressed"});
+}
+
+void test_vehicle_event_detail_free_sources(void) {
+  assertLines(decodeVehicleEventResponse({13}), {"Bus active"});
+  assertLines(decodeVehicleEventResponse({12}), {"Bus sleep"});
+  assertLines(decodeVehicleEventResponse({4}), {"Arm"});
+  assertLines(decodeVehicleEventResponse({2, 0xFF}), {"Disarm"});
+}
+
+void test_vehicle_event_named_and_unknown_sources(void) {
+  assertLines(decodeVehicleEventResponse({3}), {"Disarm 2"});
+  assertLines(decodeVehicleEventResponse({5}), {"Disarm inhibit"});
+  assertLines(decodeVehicleEventResponse({6}), {"Arm inhibit"});
+  assertLines(decodeVehicleEventResponse({9}), {"Trunk shunt"});
+  assertLines(decodeVehicleEventResponse({10}), {"Tilt"});
+  assertLines(decodeVehicleEventResponse({11}), {"Remote start"});
+  assertLines(decodeVehicleEventResponse({14}), {"GSM test result"});
+  assertLines(decodeVehicleEventResponse({15}), {"GPS test result"});
+  assertLines(decodeVehicleEventResponse({16}), {"Server test result"});
+  assertLines(decodeVehicleEventResponse({17}), {"GPS position update"});
+  assertLines(decodeVehicleEventResponse({0xC8}), {"Unknown event source (0xC8)"});
+}
+
+void test_remote_learnt_hex_dump(void) {
+  // Synthetic bytes: surfaced raw, never read as a serial.
+  assertLines(decodeRemoteLearntResponse({0x00, 0x0A, 0xFF}),
+              {"A remote was learned - raw payload 00 0A FF (undecoded)."});
+}
+
+void test_remote_learnt_no_payload(void) {
+  assertLines(decodeRemoteLearntResponse({}),
+              {"A remote was learned - raw payload (no payload) (undecoded)."});
+}
+
+void test_remote_test_received_ignores_payload(void) {
+  assertLines(decodeRemoteTestReceivedResponse({}), {"Test remote detected"});
+  assertLines(decodeRemoteTestReceivedResponse({0x01, 0x02}), {"Test remote detected"});
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
@@ -531,5 +621,15 @@ int main(int argc, char** argv) {
   RUN_TEST(test_remotes_partial_list_text);
   RUN_TEST(test_can_read_flag_raw_value_and_trailing_bytes);
   RUN_TEST(test_can_errors_trailing_bytes);
+  RUN_TEST(test_vehicle_event_empty);
+  RUN_TEST(test_vehicle_event_ignition);
+  RUN_TEST(test_vehicle_event_doors);
+  RUN_TEST(test_vehicle_event_bump);
+  RUN_TEST(test_vehicle_event_valet);
+  RUN_TEST(test_vehicle_event_detail_free_sources);
+  RUN_TEST(test_vehicle_event_named_and_unknown_sources);
+  RUN_TEST(test_remote_learnt_hex_dump);
+  RUN_TEST(test_remote_learnt_no_payload);
+  RUN_TEST(test_remote_test_received_ignores_payload);
   return UNITY_END();
 }

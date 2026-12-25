@@ -320,6 +320,14 @@
 //   Idle: Button A long press OR Button PWR short press (the same two back
 //         controls every other screen uses) returns to Logo. Idle's own
 //         B=cycle / A=select behavior is unchanged.
+// Unit events: while connected and idle on the command menu (either level),
+// Ui polls for the unit's unsolicited pushes (VEHICLE_EVENT, REMOTE_LEARNT,
+// REMOTE_TEST_RECEIVED) and shows each one briefly on the transient overlay.
+// Receive-only: there is no menu row or command for them. Unlike the
+// phone/desktop apps the M5 keeps NO persistent event feed, by design on a
+// two-button device; a push arriving during a command is skipped, and one
+// queued on another screen is shown on returning to the menu unless the next
+// command's queue drain discards it first.
 // Logo redraws only on forced renders (never on the periodic timer) since
 // its content is static.
 

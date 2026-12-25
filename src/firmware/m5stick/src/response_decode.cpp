@@ -294,6 +294,91 @@ std::string decodeDr1SpecificSetting(uint8_t selector, uint8_t value) {
   }
 }
 
+// Unsolicited-push helpers (QtResponseDecoder.decodeVehicleEvent and friends).
+// VEHICLE_EVENT sources the dispatcher expands (the app's INPUT_* constants).
+constexpr uint8_t kInputIgnition = 0;
+constexpr uint8_t kInputDoors = 1;
+constexpr uint8_t kInputDisarm = 2;
+constexpr uint8_t kInputArm = 4;
+constexpr uint8_t kInputBump = 7;
+constexpr uint8_t kInputValet = 8;
+constexpr uint8_t kInputBusSleep = 12;
+constexpr uint8_t kInputBusActive = 13;
+// Source byte, press state, and the little-endian u16 valet press count.
+constexpr size_t kValetCountBytes = 4;
+
+std::string hex2(uint8_t value) {
+  char buf[4];
+  snprintf(buf, sizeof(buf), "%02X", static_cast<unsigned>(value));
+  return buf;
+}
+
+// The Kotlin helpers take a nullable Int; here a byte the frame did not carry
+// is a null pointer (see byteAt()).
+const uint8_t* byteAt(const std::vector<uint8_t>& payload, size_t index) {
+  return index < payload.size() ? &payload[index] : nullptr;
+}
+
+// ignitionState / doorState / valetButton share one shape: two named values,
+// "unknown" when absent, raw hex otherwise.
+std::string twoState(const uint8_t* value, const char* zero, const char* one) {
+  if (value == nullptr) return "unknown";
+  if (*value == 0) return zero;
+  if (*value == 1) return one;
+  return "0x" + hex2(*value);
+}
+
+std::string bumpKind(const uint8_t* value) {
+  if (value == nullptr) return "unknown";
+  switch (*value) {
+    case 0: return "Early warning";
+    case 1: return "Test trigger";
+    case 2: return "Full trigger";
+    default: return "0x" + hex2(*value);
+  }
+}
+
+std::string doorName(const uint8_t* value) {
+  if (value == nullptr) return "Door";
+  switch (*value) {
+    case 0: return "Front left door";
+    case 1: return "Front right door";
+    case 2: return "Rear left door";
+    case 3: return "Rear right door";
+    case 4: return "Trunk";
+    case 5: return "Hood";
+    case 6: return "Door";
+    case 14: return "Any door";
+    default: return "Door 0x" + hex2(*value);
+  }
+}
+
+// Names for the sources the dispatcher does not expand (the expanded ones are
+// listed too, as in the Kotlin source, though they never reach here).
+std::string inputName(uint8_t value) {
+  switch (value) {
+    case 0: return "Ignition";
+    case 1: return "Doors";
+    case 2: return "Disarm";
+    case 3: return "Disarm 2";
+    case 4: return "Arm";
+    case 5: return "Disarm inhibit";
+    case 6: return "Arm inhibit";
+    case 7: return "Bump";
+    case 8: return "Valet";
+    case 9: return "Trunk shunt";
+    case 10: return "Tilt";
+    case 11: return "Remote start";
+    case 12: return "Bus sleep";
+    case 13: return "Bus active";
+    case 14: return "GSM test result";
+    case 15: return "GPS test result";
+    case 16: return "Server test result";
+    case 17: return "GPS position update";
+    default: return "Unknown event source (0x" + hex2(value) + ")";
+  }
+}
+
 }  // namespace
 
 std::vector<std::string> decodeModeResponse(const std::vector<uint8_t>& payload) {
@@ -606,6 +691,57 @@ std::vector<std::string> decodeSpecificSettingResponse(const std::vector<uint8_t
   snprintf(selectorLine, sizeof(selectorLine), "Selector: 0x%02X",
            static_cast<unsigned>(selector));
   return {std::string("Setting: ") + label, "Value: " + valueStr, selectorLine};
+}
+
+std::vector<std::string> decodeVehicleEventResponse(const std::vector<uint8_t>& payload) {
+  if (payload.empty()) {
+    return {"Unable to decode: expected at least one event-source byte; received 0 payload bytes."};
+  }
+  const uint8_t source = payload[0];
+  switch (source) {
+    case kInputIgnition:
+      return {"Ignition: " + twoState(byteAt(payload, 1), "Off", "On")};
+    case kInputDoors:
+      // Door state is Data[1]; the door id is Data[2].
+      return {doorName(byteAt(payload, 2)) + ": " +
+              twoState(byteAt(payload, 1), "Closed", "Open")};
+    case kInputBump:
+      return {"Bump: " + bumpKind(byteAt(payload, 1))};
+    case kInputValet: {
+      std::string line = "Valet button: " + twoState(byteAt(payload, 1), "Released", "Pressed");
+      if (payload.size() >= kValetCountBytes) {
+        const unsigned count =
+            static_cast<unsigned>(payload[2]) | (static_cast<unsigned>(payload[3]) << 8);
+        line += " (count " + std::to_string(count) + ")";
+      }
+      return {line};
+    }
+    case kInputBusActive: return {"Bus active"};
+    case kInputBusSleep: return {"Bus sleep"};
+    case kInputArm: return {"Arm"};
+    case kInputDisarm: return {"Disarm"};
+    default: return {inputName(source)};
+  }
+}
+
+std::vector<std::string> decodeRemoteLearntResponse(const std::vector<uint8_t>& payload) {
+  std::string hex;
+  for (const uint8_t value : payload) {
+    if (!hex.empty()) {
+      hex += " ";
+    }
+    hex += hex2(value);
+  }
+  if (payload.empty()) {
+    hex = "(no payload)";
+  }
+  // ASCII " - " for the app's em dash (see response_decode.h).
+  return {"A remote was learned - raw payload " + hex + " (undecoded)."};
+}
+
+std::vector<std::string> decodeRemoteTestReceivedResponse(const std::vector<uint8_t>& payload) {
+  (void)payload;  // the app never reads message.Data for this push.
+  return {"Test remote detected"};
 }
 
 }  // namespace karr

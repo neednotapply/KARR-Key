@@ -34,6 +34,8 @@ enum class QtCommand : uint8_t {
   ChangeMode = 5,
   LockDoors = 11,
   UnlockDoors = 12,
+  // Unsolicited push (unit -> phone only; never sent by this firmware).
+  VehicleEvent = 13,
   RequestAuth = 14,
   ProvideAuth = 15,
   AuthSuccess = 16,
@@ -60,9 +62,13 @@ enum class QtCommand : uint8_t {
   BumpTest = 48,
   GetTiltSensitivity = 50,
   RemoteLearn = 53,
+  // Unsolicited push: the unit reports that a remote was learned.
+  RemoteLearnt = 54,
   ClearRemotes = 56,
   ReadRemotes = 57,
   RemoteTestMode = 58,
+  // Unsolicited push: the unit reports that a test remote was pressed.
+  RemoteTestReceived = 60,
   ReadResetCause = 64,
   ReadIoProtection = 65,
   SnowMode = 71,

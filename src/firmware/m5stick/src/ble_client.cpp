@@ -819,6 +819,32 @@ void BleClient::disconnect() {
   drainNotifyQueue();
 }
 
+bool BleClient::pollUnsolicited(QtCommand& outCmd, std::vector<uint8_t>& outPayload) {
+  if (!isConnected() || g_notifyQueue == nullptr) {
+    return false;
+  }
+
+  std::vector<uint8_t>* payload = nullptr;
+  if (xQueueReceive(g_notifyQueue, &payload, 0) != pdTRUE) {
+    return false;
+  }
+
+  const PacketParseResult parsed = QtProtocolCodec::parse(*payload);
+  delete payload;  // ownership came with the dequeue, same as sendCommand().
+
+  QtCommand command;
+  if (!parsed.ok || !parsed.packet.command(command)) {
+    return false;
+  }
+  if (command != QtCommand::VehicleEvent && command != QtCommand::RemoteLearnt &&
+      command != QtCommand::RemoteTestReceived) {
+    return false;
+  }
+  outCmd = command;
+  outPayload = parsed.packet.payload;
+  return true;
+}
+
 CommandResult BleClient::sendCommand(QtCommand command, uint32_t timeoutMs,
                                       const std::vector<uint8_t>& payload) {
   CommandResult result;

@@ -77,6 +77,7 @@ bool qtCommandFromCode(uint8_t code, QtCommand& out) {
     case QtCommand::ChangeMode:
     case QtCommand::LockDoors:
     case QtCommand::UnlockDoors:
+    case QtCommand::VehicleEvent:
     case QtCommand::RequestAuth:
     case QtCommand::ProvideAuth:
     case QtCommand::AuthSuccess:
@@ -103,9 +104,11 @@ bool qtCommandFromCode(uint8_t code, QtCommand& out) {
     case QtCommand::BumpTest:
     case QtCommand::GetTiltSensitivity:
     case QtCommand::RemoteLearn:
+    case QtCommand::RemoteLearnt:
     case QtCommand::ClearRemotes:
     case QtCommand::ReadRemotes:
     case QtCommand::RemoteTestMode:
+    case QtCommand::RemoteTestReceived:
     case QtCommand::ReadResetCause:
     case QtCommand::ReadIoProtection:
     case QtCommand::SnowMode:

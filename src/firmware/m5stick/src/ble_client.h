@@ -347,6 +347,19 @@ class BleClient {
   static CommandResult sendCommand(QtCommand command, uint32_t timeoutMs,
                                     const std::vector<uint8_t>& payload = {});
 
+  // NON-BLOCKING check for an unsolicited unit push. Takes at most ONE
+  // queued notification (no wait). Returns true, with `outCmd`/`outPayload`
+  // set, only if it is a VehicleEvent, RemoteLearnt or RemoteTestReceived
+  // frame; anything else dequeued (unparsable, stale reply, other code) is
+  // discarded -- the same frames sendCommand()'s pre-write drain would have
+  // thrown away anyway. Returns false immediately if not connected.
+  //
+  // Call only from the loop task, BETWEEN commands (Ui::update() does): it
+  // consumes from the same queue sendCommand() waits on. A push that arrives
+  // while a command is in flight is skipped by sendCommand() and is not seen
+  // here.
+  static bool pollUnsolicited(QtCommand& outCmd, std::vector<uint8_t>& outPayload);
+
  private:
   BleClient() = delete;
 };
