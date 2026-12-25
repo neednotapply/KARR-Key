@@ -1185,3 +1185,40 @@ MAP-channel GPS cleanup addressed. The decoder now carries a trace-safe `traceLi
 three identifiers (fail-closed, exact-value match) while the UI keeps the full lines; one MAP-channel GPS
 log the earlier pass missed was also closed. Raw-hex channels stay intact by design. Not a protocol
 finding — a data-handling fix in our app — but recorded here because it came out of this sweep.
+
+## Update 2026-12-24 — PII-at-rest audit: identifiers are encrypted at rest; the plaintext export is an owner choice
+
+Following the trace-channel hygiene fix above (`fb76ef6`), a full audit traced where the three decoded
+identifiers — the VIN (`READ_VIN`), the vehicle GPS "Position:" line (`READ_STATE`) and the per-fob serials
+(`READ_REMOTES`) — actually come to rest in our app: on disk, in any export, and over the network. The
+question was whether a device backup could carry a user's identifiers off the phone.
+
+**At rest: sound — every sensitive store is Android-Keystore-encrypted.**
+
+- `LocalMapHistoryStore` (map observations: device MAC + phone GPS + the vehicle's reported GPS) — encrypted
+  SQLite, every sensitive column `encrypted_*` via a Keystore-backed cipher.
+- `LocalDeviceReadStore` (the decoded READ snapshots, whose lines carry VIN/GPS/serial) — encrypted SQLite,
+  same cipher; the device address is encrypted with a randomized IV and matched in memory, not in SQL.
+- `LocalVehicleIdentityStore` (the VIN→make/model decode cache) — encrypted.
+- The operation journal persists only outgoing command payloads (opcode-level control bytes; reads are
+  payload-free), never a decoded identifier.
+- A device backup therefore carries only ciphertext, and the Keystore key is not itself backed up. There is
+  no at-rest identifier leak to close.
+
+**Two surfaces are plaintext / outbound by design — owner-controlled, disclosed choices, not defects:**
+
+1. **The WiGLE map-history export.** Export is user-initiated (a file the owner explicitly writes through the
+   system file picker). The WiGLE wardriving format inherently carries the device MAC and GPS, and the app
+   additionally embeds the decoded READ snapshot (which can include VIN/GPS/serial) in a trailing
+   `KarrReadData` column. Because this is the owner deliberately exporting their own captured data, the
+   decision (2026-12-24) is to **leave the export as-is** rather than redact it. (A redaction that masked only
+   the identifier lines in that export cell — paired with a freshest-wins import guard so a re-import could
+   not degrade the fuller encrypted local copy — was prototyped and then set aside under that decision;
+   nothing was committed.)
+2. **The NHTSA vPIC VIN decode.** On a `READ_VIN` the app forwards the VIN to the public NHTSA vPIC API to
+   decode make / model / year. This is disclosed in-app ("sends the VIN to the public NHTSA vPIC service") and
+   in the manifest; it is the owner's own VIN going to a public government decoder. Whether that send stays
+   automatic or is gated behind an explicit tap remains the maintainer's call.
+
+Not a protocol finding — a data-handling posture note — but recorded here as the close of the
+identifier-hygiene thread the trace fix (`fb76ef6`) opened.
