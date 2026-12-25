@@ -1269,4 +1269,7 @@ upload and boot.
 earlier simplification). The newly-reachable destructive operations that are sweep-eligible —
 factory-reset, clear-remotes, clear-violations — would therefore fire on every unit in range once a sweep
 is armed. Tightening the device's sweep set to the app's `autoConnectOperations` exclusions, or adding a
-single pre-arm confirm, is noted for a future pass.
+single pre-arm confirm, was resolved the same day in `09ddb6c`: a mutating pick now routes through a
+one-time pre-arm confirmation (a new `SweepArmConfirm` screen stating the blast radius) before the sweep
+arms, while reads still arm immediately. The gate is the unit-tested `sweepArmNeedsConfirm` predicate, and
+`startAutoSweep()`'s two callers are both gated, so no mutating op can arm unconfirmed.
