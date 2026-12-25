@@ -325,6 +325,10 @@ enum class ResponseKind : uint8_t {
   Violations,
   ViolationInhibit,
   Settings,
+  CanReadFlag,
+  CanErrors,
+  Remotes,
+  SpecificSetting,
 };
 ResponseKind g_responseKind = ResponseKind::Generic;
 // First visible display row of the decoded Response view (see
@@ -792,6 +796,12 @@ std::vector<std::string> decodeForKind() {
                                                   g_readyModel);
     case ResponseKind::Settings:
       return karr::decodeSettingsResponse(g_responsePayload, g_readyHasModel, g_readyModel);
+    case ResponseKind::CanReadFlag: return karr::decodeCanReadFlagResponse(g_responsePayload);
+    case ResponseKind::CanErrors: return karr::decodeCanErrorsResponse(g_responsePayload);
+    case ResponseKind::Remotes: return karr::decodeRemotesResponse(g_responsePayload);
+    case ResponseKind::SpecificSetting:
+      return karr::decodeSpecificSettingResponse(g_responsePayload, g_readyHasModel,
+                                                 g_readyModel);
     case ResponseKind::Generic: break;
   }
   return {};
@@ -1834,15 +1844,15 @@ void stopAutoSweep() {
 // Trunk, the mode code for a ChangeMode row) for every mutating row.
 void handleSendCommand(size_t menuIndex) {
   const CommandMenuItem& item = kCommandMenu[menuIndex];
-  // DIAG (temporary): log command code + payload bytes so a serial capture
-  // shows exactly what went out. Remove before release.
-  Serial.printf("[ui] sending %s cmd=%u payload=[",
+  // Diagnostic breadcrumb only: the command label, its code, and the payload
+  // LENGTH -- never the payload bytes. (Twin of the response-path breadcrumb,
+  // kept byte-free for the same hygiene reason; these payloads are static
+  // control codes rather than PII, but leaving raw byte dumps around is the
+  // pattern that regresses into a leak.)
+  Serial.printf("[ui] sending %s cmd=%u (%u payload byte(s))\n",
                 item.label,
-                static_cast<unsigned>(item.command));
-  for (size_t i = 0; i < item.payload.size(); ++i) {
-    Serial.printf("%s%02X", i ? " " : "", item.payload[i]);
-  }
-  Serial.printf("]\n");
+                static_cast<unsigned>(item.command),
+                static_cast<unsigned>(item.payload.size()));
 
   const karr::CommandResult result =
       karr::BleClient::sendCommand(item.command, karr::kCommandTimeoutMs, item.payload);
@@ -1879,18 +1889,23 @@ void handleSendCommand(size_t menuIndex) {
         g_responseKind = ResponseKind::ViolationInhibit;
         break;
       case karr::QtCommand::ReadAllSettings: g_responseKind = ResponseKind::Settings; break;
+      case karr::QtCommand::CanReadFlag: g_responseKind = ResponseKind::CanReadFlag; break;
+      case karr::QtCommand::CheckCanErrors: g_responseKind = ResponseKind::CanErrors; break;
+      case karr::QtCommand::ReadRemotes: g_responseKind = ResponseKind::Remotes; break;
+      case karr::QtCommand::ReadSpecificSetting:
+        g_responseKind = ResponseKind::SpecificSetting;
+        break;
       default: g_responseKind = ResponseKind::Generic; break;
     }
     g_responseScroll = 0;
     g_state = ScreenState::Response;
-    // DIAG (temporary): dump the read payload bytes (e.g. the mode byte from
-    // a ReadMode, the state bytes from a ReadState). Remove before release.
-    Serial.printf("[ui] response: %u byte(s) [",
-                   static_cast<unsigned>(result.responsePayload.size()));
-    for (size_t i = 0; i < result.responsePayload.size(); ++i) {
-      Serial.printf("%s%02X", i ? " " : "", result.responsePayload[i]);
-    }
-    Serial.printf("] (genericAck=%d)\n", result.wasGenericAck ? 1 : 0);
+    // Diagnostic breadcrumb only. The raw payload is deliberately NOT printed:
+    // a read payload can carry PII (VIN from ReadVin, GPS from ReadState,
+    // per-fob serials from ReadRemotes) and Serial is a persistent channel.
+    Serial.printf("[ui] response: %u byte(s), kind=%d (genericAck=%d)\n",
+                  static_cast<unsigned>(result.responsePayload.size()),
+                  static_cast<int>(g_responseKind),
+                  result.wasGenericAck ? 1 : 0);
     return;
   }
 

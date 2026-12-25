@@ -10,7 +10,11 @@ namespace karr {
 namespace {
 
 constexpr size_t kModeResponseBytes = 3;
-constexpr uint8_t kModeArmedMask = 0x08;
+// Armed when bit 3 OR bit 7 of the mode status byte is set. QTAP's StartPage
+// decodes Armed = ((Data[0] & 8) >> 3) | ((Data[0] & 0x80) >> 7); this any-bit
+// mask reproduces that, so a unit that reports only the high bit is not
+// mis-read as disarmed. Ported from QtResponseDecoder.kt MODE_ARMED_MASK (0x88).
+constexpr uint8_t kModeArmedMask = 0x88;
 
 constexpr uint8_t kFrontDriverMask = 0x01;
 constexpr uint8_t kFrontPassengerMask = 0x02;
@@ -251,6 +255,75 @@ void addRedSettings(std::vector<std::string>& lines, const std::vector<uint8_t>&
   addSetting(lines, p, 15, "Dome-light fade", kDomeFade);
 }
 
+// CAN-controller status (QtResponseDecoder.decodeCanErrors): four boolean bytes.
+constexpr size_t kCanErrorFlagBytes = 4;
+
+// Learned remotes (QtResponseDecoder.decodeRemotes): up to eight records of a
+// little-endian uint32 serial followed by a flags byte.
+constexpr size_t kRemoteRecordBytes = 5;
+constexpr size_t kMaxRemoteSlots = 8;
+constexpr size_t kRemoteFlagsOffset = 4;
+constexpr uint8_t kRemoteActiveBit = 0x01;
+constexpr uint8_t kRemoteBatteryLowBit = 0x02;
+
+// Selector labels, as in qtSpecificSettingOptions (QtSpecificSetting.kt).
+struct SpecificSettingOption {
+  uint8_t selector;
+  const char* label;
+};
+
+constexpr SpecificSettingOption kSpecificSettingOptions[] = {
+    {0x00, "Auto-lock with ignition"},
+    {0x01, "Auto-unlock with ignition"},
+    {0x02, "Passive arm locks doors"},
+    {0x03, "User arming"},
+    {0x04, "Lock / unlock pulse"},
+    {0x05, "Short pulse duration"},
+    {0x06, "Arm / disarm tones"},
+    {0x07, "Parking-light OEM trigger"},
+    {0x08, "Setting 8 (unmapped on DR1)"},
+    {0x09, "Setting 9 (unmapped on DR1)"},
+    {0x0A, "Confirmation chirp duration"},
+    {0x0B, "Factory-alarm output duration"},
+    {0x0C, "Arm / disarm trigger polarity"},
+    {0x0D, "User factory-alarm inhibit"},
+    {0x0E, "Alarm output"},
+    {0x0F, "Setting 15 (unmapped on DR1)"},
+    {0x10, "Unlock in user mode"},
+    {0x11, "Shock sensor sensitivity"},
+    {0x12, "BCA mode duration"},
+    {0x13, "Alarm color"},
+    {0x14, "Dealer arming"},
+    {0x15, "Auto-lock on Bluetooth disconnect"},
+};
+
+// Value text for a DR1 CAN unit (QtResponseDecoder.decodeDr1SpecificSetting);
+// empty when the selector has no recovered mapping.
+std::string decodeDr1SpecificSetting(uint8_t selector, uint8_t value) {
+  switch (selector) {
+    case 0x00:
+    case 0x01:
+    case 0x06:
+    case 0x07:
+    case 0x0D:
+    case 0x10:
+    case 0x15: return choice(value, kOnOff);
+    case 0x02: return choice(value, kNoYes);
+    case 0x03: return choice(value, kUserArming);
+    case 0x04: return choice(value, kLockPulse);
+    case 0x05: return choice(value, kShortPulse);
+    case 0x0A: return choice(value, kChirp);
+    case 0x0B: return choice(value, kFactoryOutput);
+    case 0x0C: return choice(value, kPolarity);
+    case 0x0E: return choice(value, kAlarmOutput);
+    case 0x11: return "Level " + std::to_string(static_cast<unsigned>(value));
+    case 0x12: return std::to_string(static_cast<unsigned>(value)) + " days";
+    case 0x13: return choice(value, kAlarmColor);
+    case 0x14: return choice(value, kDealerArming);
+    default: return "";
+  }
+}
+
 }  // namespace
 
 std::vector<std::string> decodeModeResponse(const std::vector<uint8_t>& payload) {
@@ -451,6 +524,117 @@ std::vector<std::string> decodeSettingsResponse(const std::vector<uint8_t>& payl
     default: lines.push_back(unconfirmed + unitTypeName(unitModel) + "."); break;
   }
   return lines;
+}
+
+std::vector<std::string> decodeCanReadFlagResponse(const std::vector<uint8_t>& payload) {
+  if (payload.empty()) {
+    return {"Unable to decode: expected a single flag byte; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  const uint8_t flag = payload[0];
+  char raw[20];
+  snprintf(raw, sizeof(raw), "Raw value: 0x%02X", static_cast<unsigned>(flag));
+
+  std::vector<std::string> lines;
+  lines.push_back(std::string("Flag: ") + (flag != 0 ? "Set (non-zero)" : "Clear (zero)"));
+  lines.push_back(raw);
+  if (payload.size() > 1) {
+    lines.push_back(std::to_string(payload.size() - 1) +
+                    " additional payload bytes were not mapped.");
+  }
+  return lines;
+}
+
+std::vector<std::string> decodeCanErrorsResponse(const std::vector<uint8_t>& payload) {
+  if (payload.size() < kCanErrorFlagBytes) {
+    return {"Unable to decode: expected four CAN-controller status bytes; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  const char* const faultLabels[kCanErrorFlagBytes] = {"Bus off", "RX passive", "TX passive",
+                                                       "Transmit error"};
+  std::string faults;
+  for (size_t i = 0; i < kCanErrorFlagBytes; ++i) {
+    if (payload[i] != 0) {
+      if (!faults.empty()) {
+        faults += ", ";
+      }
+      faults += faultLabels[i];
+    }
+  }
+
+  std::vector<std::string> lines;
+  lines.push_back(faults.empty()
+                      ? std::string("Bus status: healthy - no CAN-controller faults reported")
+                      : "Bus faults: " + faults);
+  if (payload.size() > kCanErrorFlagBytes) {
+    lines.push_back(std::to_string(payload.size() - kCanErrorFlagBytes) +
+                    " additional payload bytes were not mapped.");
+  }
+  return lines;
+}
+
+std::vector<std::string> decodeRemotesResponse(const std::vector<uint8_t>& payload) {
+  if (payload.size() < kRemoteRecordBytes) {
+    return {"Unable to decode: expected at least one 5-byte remote record; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  const size_t availableSlots = payload.size() / kRemoteRecordBytes;
+  const size_t slotCount = std::min(availableSlots, kMaxRemoteSlots);
+
+  std::vector<std::string> active;
+  for (size_t slot = 0; slot < slotCount; ++slot) {
+    const size_t offset = slot * kRemoteRecordBytes;
+    const uint8_t flags = payload[offset + kRemoteFlagsOffset];
+    if (flags & kRemoteActiveBit) {
+      const uint32_t serial = u32le(payload, offset);
+      const char* battery = (flags & kRemoteBatteryLowBit) ? "battery low" : "battery OK";
+      active.push_back("Remote " + std::to_string(slot + 1) + ": serial " +
+                       std::to_string(serial) + ", " + battery);
+    }
+  }
+
+  std::vector<std::string> lines;
+  lines.push_back("Learned remotes: " + std::to_string(active.size()));
+  if (active.empty()) {
+    lines.push_back("No active remotes are stored in the returned records.");
+  } else {
+    lines.insert(lines.end(), active.begin(), active.end());
+  }
+  if (availableSlots < kMaxRemoteSlots) {
+    lines.push_back("Partial list: " + std::to_string(availableSlots) + " of " +
+                    std::to_string(kMaxRemoteSlots) + " slots returned.");
+  }
+  return lines;
+}
+
+std::vector<std::string> decodeSpecificSettingResponse(const std::vector<uint8_t>& payload,
+                                                       bool hasUnitModel, uint8_t unitModel) {
+  if (payload.size() < 2) {
+    return {"Unable to decode: expected a setting selector and value byte; received " +
+            std::to_string(payload.size()) + " payload bytes."};
+  }
+  const uint8_t selector = payload[0];
+  const uint8_t value = payload[1];
+
+  const char* label = "Unknown selector";
+  for (const SpecificSettingOption& option : kSpecificSettingOptions) {
+    if (option.selector == selector) {
+      label = option.label;
+      break;
+    }
+  }
+
+  const bool isDr1 = hasUnitModel && (unitModel & kUnitTypeMask) == kUnitTypeDr1Can;
+  const std::string decodedValue =
+      isDr1 ? decodeDr1SpecificSetting(selector, value) : std::string("");
+  const std::string valueStr =
+      decodedValue.empty() ? "Raw value " + std::to_string(static_cast<unsigned>(value))
+                           : decodedValue;
+
+  char selectorLine[20];
+  snprintf(selectorLine, sizeof(selectorLine), "Selector: 0x%02X",
+           static_cast<unsigned>(selector));
+  return {std::string("Setting: ") + label, "Value: " + valueStr, selectorLine};
 }
 
 }  // namespace karr

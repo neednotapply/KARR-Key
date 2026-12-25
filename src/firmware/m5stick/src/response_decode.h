@@ -5,8 +5,10 @@
 //
 // Port of QtResponseDecoder.kt (decodeMode / decodeState / decodeBattery /
 // decodeFirmware / decodeViolations /
-// decodeViolationInhibit / decodeSettings) and the type-byte -> name map of
-// KarrUnitModel.kt. Each function returns display lines in the same order as
+// decodeViolationInhibit / decodeSettings / decodeCanReadFlag /
+// decodeCanErrors / decodeRemotes / decodeSpecificSetting +
+// decodeDr1SpecificSetting, with the selector labels of QtSpecificSetting.kt)
+// and the type-byte -> name map of KarrUnitModel.kt. Each function returns display lines in the same order as
 // the Kotlin decoder; a payload too short to decode yields a single
 // "Unable to decode: ..." line.
 //
@@ -37,6 +39,11 @@ std::vector<std::string> decodeViolationInhibitResponse(const std::vector<uint8_
 // model selects (or a note that the model's layout is not confirmed).
 std::vector<std::string> decodeSettingsResponse(const std::vector<uint8_t>& payload,
                                                 bool hasUnitModel, uint8_t unitModel);
+std::vector<std::string> decodeCanReadFlagResponse(const std::vector<uint8_t>& payload);
+std::vector<std::string> decodeCanErrorsResponse(const std::vector<uint8_t>& payload);
+std::vector<std::string> decodeRemotesResponse(const std::vector<uint8_t>& payload);
+std::vector<std::string> decodeSpecificSettingResponse(const std::vector<uint8_t>& payload,
+                                                       bool hasUnitModel, uint8_t unitModel);
 
 }  // namespace karr
 

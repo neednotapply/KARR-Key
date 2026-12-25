@@ -8,9 +8,13 @@
 #include "response_decode.h"
 
 using karr::decodeBatteryResponse;
+using karr::decodeCanErrorsResponse;
+using karr::decodeCanReadFlagResponse;
 using karr::decodeFirmwareResponse;
 using karr::decodeModeResponse;
+using karr::decodeRemotesResponse;
 using karr::decodeSettingsResponse;
+using karr::decodeSpecificSettingResponse;
 using karr::decodeStateResponse;
 using karr::decodeViolationInhibitResponse;
 using karr::decodeViolationsResponse;
@@ -307,6 +311,172 @@ void test_settings_unknown_values(void) {
                "Factory-alarm output duration: Unknown value 255"});
 }
 
+static bool anyLineContains(const std::vector<std::string>& lines, const std::string& text) {
+  for (const std::string& line : lines) {
+    if (line.find(text) != std::string::npos) return true;
+  }
+  return false;
+}
+
+static void assertSingleLineContains(const std::vector<std::string>& lines,
+                                     const std::string& text) {
+  TEST_ASSERT_EQUAL_UINT32(1, lines.size());
+  TEST_ASSERT_TRUE(anyLineContains(lines, text));
+}
+
+// Fixtures for the next four decoders are ported from QtResponseDecoderTest.kt.
+void test_can_read_flag_set_and_clear(void) {
+  TEST_ASSERT_TRUE(anyLineContains(decodeCanReadFlagResponse({0x00}), "Clear (zero)"));
+  TEST_ASSERT_TRUE(anyLineContains(decodeCanReadFlagResponse({0x01}), "Set (non-zero)"));
+}
+
+void test_can_read_flag_empty(void) {
+  assertSingleLineContains(decodeCanReadFlagResponse({}), "a single flag byte");
+}
+
+void test_can_errors_healthy(void) {
+  TEST_ASSERT_TRUE(anyLineContains(decodeCanErrorsResponse({0x00, 0x00, 0x00, 0x00}), "healthy"));
+}
+
+void test_can_errors_fault_byte_order(void) {
+  const auto lines = decodeCanErrorsResponse({0x01, 0x00, 0x01, 0x01});
+  TEST_ASSERT_EQUAL_UINT32(1, lines.size());
+  TEST_ASSERT_TRUE(lines[0].rfind("Bus faults:", 0) == 0);
+  TEST_ASSERT_TRUE(anyLineContains(lines, "Bus off"));
+  TEST_ASSERT_TRUE(anyLineContains(lines, "TX passive"));
+  TEST_ASSERT_TRUE(anyLineContains(lines, "Transmit error"));
+  TEST_ASSERT_FALSE(anyLineContains(lines, "RX passive"));
+}
+
+void test_can_errors_too_short(void) {
+  assertSingleLineContains(decodeCanErrorsResponse({0x00, 0x00}),
+                           "four CAN-controller status bytes");
+}
+
+void test_remotes_serial_and_battery(void) {
+  const auto lines = decodeRemotesResponse(
+      {0x01, 0x01, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x03});
+  TEST_ASSERT_TRUE(anyLineContains(lines, "Learned remotes: 2"));
+  TEST_ASSERT_TRUE(anyLineContains(lines, "serial 257, battery OK"));
+  TEST_ASSERT_TRUE(anyLineContains(lines, "serial 2, battery low"));
+}
+
+void test_remotes_skip_inactive_slots(void) {
+  const auto lines = decodeRemotesResponse(
+      {0xAA, 0xBB, 0xCC, 0xDD, 0x00, 0x05, 0x00, 0x00, 0x00, 0x01});
+  TEST_ASSERT_TRUE(anyLineContains(lines, "Learned remotes: 1"));
+  TEST_ASSERT_TRUE(anyLineContains(lines, "serial 5"));
+  for (const std::string& line : lines) {
+    TEST_ASSERT_TRUE(line.rfind("Remote 1:", 0) != 0);
+  }
+}
+
+void test_remotes_too_short(void) {
+  assertSingleLineContains(decodeRemotesResponse({0x00}),
+                           "at least one 5-byte remote record");
+}
+
+void test_specific_setting_dr1(void) {
+  assertLines(decodeSpecificSettingResponse({0x04, 0x02}, true, 0x04),
+              {"Setting: Lock / unlock pulse", "Value: Double unlock", "Selector: 0x04"});
+}
+
+void test_specific_setting_without_model_is_raw(void) {
+  assertLines(decodeSpecificSettingResponse({0x04, 0x02}, false, 0),
+              {"Setting: Lock / unlock pulse", "Value: Raw value 2", "Selector: 0x04"});
+}
+
+void test_specific_setting_too_short(void) {
+  assertSingleLineContains(decodeSpecificSettingResponse({0x04}, true, 0x04),
+                           "a setting selector and value byte");
+}
+
+static bool hasLine(const std::vector<std::string>& lines, const std::string& text) {
+  for (const std::string& line : lines) {
+    if (line == text) return true;
+  }
+  return false;
+}
+
+void test_mode_armed_bit7_only(void) {
+  TEST_ASSERT_TRUE(hasLine(decodeModeResponse({0x80, 0x00, 0x01}), "Security: Armed"));
+}
+
+void test_mode_armed_bit3_only(void) {
+  TEST_ASSERT_TRUE(hasLine(decodeModeResponse({0x08, 0x00, 0x01}), "Security: Armed"));
+}
+
+void test_mode_disarmed_neither_bit(void) {
+  TEST_ASSERT_TRUE(hasLine(decodeModeResponse({0x00, 0x00, 0x01}), "Security: Disarmed"));
+}
+
+static void assertDr1Setting(uint8_t selector, uint8_t value, const char* settingLine,
+                             const char* valueLine) {
+  const auto lines = decodeSpecificSettingResponse({selector, value}, true, 0x04);
+  TEST_ASSERT_EQUAL_UINT32(3, lines.size());
+  TEST_ASSERT_EQUAL_STRING(settingLine, lines[0].c_str());
+  TEST_ASSERT_EQUAL_STRING(valueLine, lines[1].c_str());
+}
+
+void test_specific_setting_dr1_values_and_labels(void) {
+  assertDr1Setting(0x03, 0x01, "Setting: User arming", "Value: Active");
+  assertDr1Setting(0x00, 0x01, "Setting: Auto-lock with ignition", "Value: On");
+  assertDr1Setting(0x05, 0x01, "Setting: Short pulse duration", "Value: 400 ms");
+  assertDr1Setting(0x0A, 0x01, "Setting: Confirmation chirp duration", "Value: 14 ms");
+  assertDr1Setting(0x11, 0x07, "Setting: Shock sensor sensitivity", "Value: Level 7");
+  assertDr1Setting(0x12, 0x03, "Setting: BCA mode duration", "Value: 3 days");
+  assertDr1Setting(0x13, 0x02, "Setting: Alarm color", "Value: Red");
+  assertDr1Setting(0x14, 0x01, "Setting: Dealer arming", "Value: Passive after timer");
+}
+
+void test_specific_setting_dr1_unmapped_selector(void) {
+  assertLines(decodeSpecificSettingResponse({0x08, 0x01}, true, 0x04),
+              {"Setting: Setting 8 (unmapped on DR1)", "Value: Raw value 1", "Selector: 0x08"});
+}
+
+void test_specific_setting_unknown_selector(void) {
+  assertLines(decodeSpecificSettingResponse({0x7F, 0x00}, false, 0),
+              {"Setting: Unknown selector", "Value: Raw value 0", "Selector: 0x7F"});
+}
+
+void test_remotes_all_inactive(void) {
+  const auto lines = decodeRemotesResponse({0x00, 0x00, 0x00, 0x00, 0x00});
+  TEST_ASSERT_TRUE(hasLine(lines, "Learned remotes: 0"));
+  TEST_ASSERT_TRUE(hasLine(lines, "No active remotes are stored in the returned records."));
+}
+
+void test_remotes_capped_at_eight_slots(void) {
+  std::vector<uint8_t> p;
+  for (uint8_t serial = 1; serial <= 9; ++serial) {
+    p.insert(p.end(), {serial, 0x00, 0x00, 0x00, 0x01});
+  }
+  TEST_ASSERT_EQUAL_UINT32(45, p.size());
+  const auto lines = decodeRemotesResponse(p);
+  TEST_ASSERT_TRUE(hasLine(lines, "Learned remotes: 8"));
+  for (const std::string& line : lines) {
+    TEST_ASSERT_TRUE(line.rfind("Partial list:", 0) != 0);
+  }
+}
+
+void test_remotes_partial_list_text(void) {
+  const auto lines = decodeRemotesResponse(
+      {0x01, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x01});
+  TEST_ASSERT_TRUE(hasLine(lines, "Partial list: 2 of 8 slots returned."));
+}
+
+void test_can_read_flag_raw_value_and_trailing_bytes(void) {
+  TEST_ASSERT_TRUE(hasLine(decodeCanReadFlagResponse({0x0A}), "Raw value: 0x0A"));
+  const auto lines = decodeCanReadFlagResponse({0x0A, 0x00});
+  TEST_ASSERT_TRUE(hasLine(lines, "Raw value: 0x0A"));
+  TEST_ASSERT_TRUE(hasLine(lines, "1 additional payload bytes were not mapped."));
+}
+
+void test_can_errors_trailing_bytes(void) {
+  const auto lines = decodeCanErrorsResponse({0x00, 0x00, 0x00, 0x00, 0x00});
+  TEST_ASSERT_TRUE(hasLine(lines, "Bus status: healthy - no CAN-controller faults reported"));
+  TEST_ASSERT_TRUE(hasLine(lines, "1 additional payload bytes were not mapped."));
+}
+
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
@@ -339,5 +509,27 @@ int main(int argc, char** argv) {
   RUN_TEST(test_settings_qt6_green_and_red);
   RUN_TEST(test_settings_unconfirmed_model);
   RUN_TEST(test_settings_unknown_values);
+  RUN_TEST(test_can_read_flag_set_and_clear);
+  RUN_TEST(test_can_read_flag_empty);
+  RUN_TEST(test_can_errors_healthy);
+  RUN_TEST(test_can_errors_fault_byte_order);
+  RUN_TEST(test_can_errors_too_short);
+  RUN_TEST(test_remotes_serial_and_battery);
+  RUN_TEST(test_remotes_skip_inactive_slots);
+  RUN_TEST(test_remotes_too_short);
+  RUN_TEST(test_specific_setting_dr1);
+  RUN_TEST(test_specific_setting_without_model_is_raw);
+  RUN_TEST(test_specific_setting_too_short);
+  RUN_TEST(test_mode_armed_bit7_only);
+  RUN_TEST(test_mode_armed_bit3_only);
+  RUN_TEST(test_mode_disarmed_neither_bit);
+  RUN_TEST(test_specific_setting_dr1_values_and_labels);
+  RUN_TEST(test_specific_setting_dr1_unmapped_selector);
+  RUN_TEST(test_specific_setting_unknown_selector);
+  RUN_TEST(test_remotes_all_inactive);
+  RUN_TEST(test_remotes_capped_at_eight_slots);
+  RUN_TEST(test_remotes_partial_list_text);
+  RUN_TEST(test_can_read_flag_raw_value_and_trailing_bytes);
+  RUN_TEST(test_can_errors_trailing_bytes);
   return UNITY_END();
 }
