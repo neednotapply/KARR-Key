@@ -1453,3 +1453,36 @@ six-lens adversarial Opus review (provenance, the second blocking send's lock/re
 disconnect routing, the header-semantics change, regression, tests) refuted every speculative concern against the
 code and found exactly one real fail-safe fidelity gap — the generic-ack acceptance above — which was folded in
 before commit. Committed `b83bc3b`, pushed to main; flash pending the test device's next reconnect.
+
+## Update 2026-12-25 (cont.) — M5Stick expires stale scan/sweep candidates (10s freshness)
+
+Same verified gap sweep, next item (MEDIUM). The M5's scan-candidate map (`g_candidates` in ble_client.cpp)
+was never pruned for staleness. A unit that left range stayed in the scan list with a frozen RSSI, and the
+auto-sweep kept it as an eligible target, spending a full connect-timeout retrying a departed unit every
+cooldown for the rest of the sweep. The apps already prune via a shared `DiscoveryFreshness` window
+(MAX_AGE_MILLIS = 10_000) + `pruneStaleDevices`.
+
+Ported to the firmware:
+
+- Each `BleCandidate` carries a `lastSeenMs` timestamp, stamped `= millis()` on every advertisement sighting
+  (both the new-candidate and repeat-sighting branches of `ScanCallbacks::onResult()`, under
+  g_candidatesMutex), mirroring the app overwriting its device record's last-seen on each scan result.
+- `BleClient::candidates()` drops entries older than `kCandidateMaxAgeMs` (10_000 ms) before returning the
+  list. candidates() is the single access point for the map, so one prune covers **both** the scan list
+  (drawScanList's snapshot) and the auto-sweep (runSweepTick), and keeps the map bounded. A selected unit that
+  leaves range is dropped within ~10 s and the scan-list selection falls back to row 0 (bounds-safe).
+- `isCandidateStale()` (new framework-free candidate_freshness.{h,cpp}) is the pure, host-tested predicate:
+  `(now - lastSeen) >= maxAge`, unsigned and wraparound-safe. The `>=` boundary is an exact match for
+  `DiscoveryFreshness`, whose own unit test asserts a device is expired at exactly `lastSeen + MAX_AGE_MILLIS`.
+  6 Unity cases (fresh, zero-elapsed, boundary-exact-is-stale, just-over, and both millis()-wrap directions).
+
+Concurrency: the prune reads `now = millis()` **inside** g_candidatesMutex. onResult() stamps under the same
+mutex, so reading `now` inside the critical section guarantees `now` >= every stored stamp (off-wrap) and
+avoids the unsigned underflow that reading `now` before the lock would allow — a sighting firing in the gap
+could stamp `lastSeenMs > now` and wrongly prune a just-seen unit. This race was caught and fixed before the
+review. Verified: `pio test -e native` 185/185, `pio run -e m5stick-c-plus` clean (flash 68.5%). An adversarial
+Opus review (provenance, the mutex/now-inside-lock ordering, the erase-while-iterating prune, return-by-value
+aliasing, the sweep interaction, the selection-index regression) found no correctness or memory-safety defect
+and one real provenance off-by-one — the firmware's original strict `>` vs the app's `>=` — which was corrected
+(the operator, the comments, and the boundary test that had asserted the wrong side) before commit. Committed
+`e3f25e1`, pushed to main; flash pending the test device's next reconnect.
