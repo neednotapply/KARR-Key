@@ -1418,3 +1418,38 @@ sub-step-dwell / one-step / wrap-with-gap / full-loop and the three guard cases)
 ui integration, the screen-change reset, regression/overrun safety) returned **no blocker/high/medium findings —
 "ship it"**; its one test nit (the sub-step-dwell vector) was folded in before commit. Committed `a39efe6`, pushed
 to main; flash pending the test device's next reconnect.
+
+## Update 2026-12-25 (cont.) — M5Stick verifies a mode change with a follow-up READ_MODE (stale-mode correctness)
+
+A verified multi-surface gap sweep (3 Sonnet finders → Opus adjudication) run after the decode surface reached
+parity found that the protocol/decode surface is exhausted but **non-protocol** work remains; its highest-value
+item was a real correctness bug on the M5. The firmware set its menu-header mode (`g_readyMode`) exactly once, at
+auth, and never updated it, and a mutating command — CHANGE_MODE included — showed a bare "Sent" with no
+verification. So a silently-rejected or no-op mode change still read as success, and even an explicit Status > Mode
+read left the header stale. The apps (`DeviceOperationExecutor` / `BleModeChangeExchange.changeAndConfirm`) instead
+read the mode back after a CHANGE_MODE and report the change confirmed only on a match.
+
+The firmware now ports that behavior:
+
+- After a CHANGE_MODE ack, `verifyModeChange()` issues a follow-up READ_MODE, compares the observed mode to the
+  requested one, and shows **"Now &lt;MODE&gt;"** on a match (green) or **"Got &lt;X&gt; not &lt;Y&gt;"** on a mismatch (the
+  change is reported not-confirmed). A missing mode byte or a READ_MODE that doesn't return is likewise reported
+  not-confirmed, and — exactly like the apps — the CHANGE_MODE is **never repeated**. A link drop during the
+  read-back routes to the same `handleUnpromptedDisconnect()` path a mid-command drop on the primary send already
+  uses. Either way `g_readyMode` is refreshed to the unit's real mode, and an explicit Status > Mode read now
+  refreshes the header too (both were previously stale-until-reconnect).
+- `classifyModeChange()` (new framework-free `mode_change.{h,cpp}`) is the pure, host-tested 4-way outcome
+  classifier (Confirmed / Mismatch / NoModeByte / Unverified); 5 Unity cases.
+- `sendCommand()` gained an `acceptGenericAck` flag (default true, so every existing caller is byte-identical).
+  The read-back passes **false**, so a bare ACK_OK is skipped and the loop waits for the real READ_MODE data frame
+  — a 1:1 port of `changeAndConfirm`'s `acceptedCodes = {command, AckError}`. Without it, a unit that acks before
+  (or instead of) its data frame would make a genuinely successful change look like a no-mode-byte failure with a
+  stale header — the exact symptom this fix targets.
+
+The mode is the low 3 bits of READ_MODE `payload[0]` (`modeFromStatusByte` masks the armed bits, same as
+`decodeModeResponse`); each CHANGE_MODE row's payload byte is the target mode code. Nothing in the auth/handshake
+path is touched. Verified: `pio test -e native` 179/179, `pio run -e m5stick-c-plus` clean (flash 68.5%). A
+six-lens adversarial Opus review (provenance, the second blocking send's lock/re-entrancy/queue safety, the
+disconnect routing, the header-semantics change, regression, tests) refuted every speculative concern against the
+code and found exactly one real fail-safe fidelity gap — the generic-ack acceptance above — which was folded in
+before commit. Committed `b83bc3b`, pushed to main; flash pending the test device's next reconnect.
