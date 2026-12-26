@@ -575,6 +575,32 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
+    fun doorAndTrunkLearnAskTheInstallerAppsWireWarningBeforeSending() {
+        val operations = RecoveredWorkflowCatalog.operations
+            .filter { operation -> operation.command == QtCommand.LEARN_DOORS }
+            .associateBy { operation -> operation.bindings.single().action.id }
+
+        val expectedPrompts = mapOf(
+            "learn-wired-doors" to
+                "Learning Doors Requires the door wire to be connected. Continue?",
+            "learn-trunk" to
+                "Learning Trunk Requires the trunk wire to be connected. Continue?",
+            // No recovered wire warning for these two.
+            "confirm-dome-light-fade" to null,
+            "learn-arm-disarm" to null,
+        )
+        assertEquals(expectedPrompts.keys, operations.keys)
+        expectedPrompts.forEach { (id, prompt) ->
+            val operation = operations.getValue(id)
+            val action = operation.bindings.single().action
+            assertEquals(prompt, action.confirmationPrompt)
+            assertEquals(prompt, operation.confirmationPrompt)
+            assertEquals(prompt != null, action.requiresSendConfirmation)
+            assertEquals(prompt != null, operation.requiresSendConfirmation)
+        }
+    }
+
+    @Test
     fun remoteTestModeIsAnInstallerOnlyQt6RedStartStopOperation() {
         val operations = RecoveredWorkflowCatalog.operations
             .filter { operation -> operation.command == QtCommand.REMOTE_TEST_MODE }
@@ -748,6 +774,9 @@ class RecoveredWorkflowCatalogTest {
                 "lock-arm",
                 "silent-lock",
                 "clear-violations",
+                // Gated by the installer app's own wire-connection warning.
+                "learn-wired-doors",
+                "learn-trunk",
             ),
             actions.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
         )

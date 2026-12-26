@@ -21,6 +21,14 @@ data class RecoveredDeviceAction(
     val singleShot: Boolean = false,
     val experimental: Boolean = false,
     val statePrecondition: RecoveredStatePrecondition? = null,
+    /**
+     * A recovered per-operation confirmation message lifted verbatim from the original app's button
+     * handler (e.g. the installer's wire-connection warning), shown before sending. Null means the
+     * generic risk-based confirmation is used.
+     */
+    // Installer 1.39 decompile, FRMSWTBLEInstaller.decompiled.cs: btnLearnDoor handler (:16226)
+    // and btnLearnTrunk_Click (:19321).
+    val confirmationPrompt: String? = null,
 ) {
     init {
         require(id.isNotBlank())
@@ -44,13 +52,14 @@ data class RecoveredDeviceAction(
     /**
      * Whether a UI must get an explicit confirmation before sending this action: its command is
      * confirmation-gated by the same [QtCommandProfile] the raw console uses, the action is an
-     * experimental candidate, or it arms the vehicle (an [expectedSecurityState] of
-     * [QtSecurityState.ARMED]) — so a one-tap arm can never immobilize a vehicle by accident.
+     * experimental candidate, it arms the vehicle (an [expectedSecurityState] of
+     * [QtSecurityState.ARMED]) — so a one-tap arm can never immobilize a vehicle by accident — or
+     * the original app asked its own question first (a [confirmationPrompt]).
      * Derived, so it cannot drift from the command classification.
      */
     val requiresSendConfirmation: Boolean
         get() = command.profile.requiresConfirmation || experimental ||
-            expectedSecurityState == QtSecurityState.ARMED
+            expectedSecurityState == QtSecurityState.ARMED || confirmationPrompt != null
 
     fun packet(): ByteArray = QtProtocolCodec.generateOriginal(
         command = command,
@@ -83,6 +92,13 @@ data class RecoveredDeviceOperation(
         require(bindings.isNotEmpty())
         require(bindings.map { it.action.command }.distinct().size == 1)
         require(bindings.map { it.action.payload }.distinct().size == 1)
+        // Every binding must agree on the recovered confirmation prompt, so the operation's prompt
+        // (read from the first binding) and its confirmation gate (which fires if any binding has
+        // one) can never diverge. Without this, a multi-binding operation that carried a prompt on
+        // only some bindings could let a UI skip the warning for the binding it prefers.
+        require(bindings.map { it.action.confirmationPrompt }.distinct().size == 1) {
+            "Bindings of an operation must share the same confirmationPrompt."
+        }
     }
 
     val roles: Set<UserRole>
@@ -114,12 +130,19 @@ data class RecoveredDeviceOperation(
     /**
      * Whether a UI must confirm before sending this operation, or before arming an auto-connect
      * sweep with it: its command is confirmation-gated by the same [QtCommandProfile] the console
-     * uses, the operation is experimental, or any binding arms the vehicle (an expected security
-     * state of [QtSecurityState.ARMED]). Derived, so it cannot drift from the classification.
+     * uses, the operation is experimental, any binding arms the vehicle (an expected security
+     * state of [QtSecurityState.ARMED]), or any binding carries a recovered
+     * [RecoveredDeviceAction.confirmationPrompt]. Derived, so it cannot drift from the
+     * classification.
      */
     val requiresSendConfirmation: Boolean
         get() = command.profile.requiresConfirmation || experimental ||
-            bindings.any { binding -> binding.action.expectedSecurityState == QtSecurityState.ARMED }
+            bindings.any { binding -> binding.action.expectedSecurityState == QtSecurityState.ARMED } ||
+            bindings.any { binding -> binding.action.confirmationPrompt != null }
+
+    // Safe to read the first binding: the init block requires every binding to share this prompt.
+    val confirmationPrompt: String?
+        get() = bindings.first().action.confirmationPrompt
 }
 
 /**
@@ -483,6 +506,8 @@ object RecoveredWorkflowCatalog {
                 source = INSTALLER_SOURCE,
                 modelRequirement = WIRED_DOOR_LEARN_MODELS,
                 modeRequirement = INSTALLER_MODE_ONLY,
+                confirmationPrompt =
+                    "Learning Doors Requires the door wire to be connected. Continue?",
             ),
             mutate(
                 id = "learn-trunk",
@@ -497,6 +522,8 @@ object RecoveredWorkflowCatalog {
                 source = INSTALLER_SOURCE,
                 modelRequirement = WIRED_TRUNK_LEARN_MODELS,
                 modeRequirement = INSTALLER_MODE_ONLY,
+                confirmationPrompt =
+                    "Learning Trunk Requires the trunk wire to be connected. Continue?",
             ),
             mutate(
                 id = "confirm-dome-light-fade",
@@ -979,6 +1006,7 @@ object RecoveredWorkflowCatalog {
         singleShot: Boolean = false,
         experimental: Boolean = false,
         statePrecondition: RecoveredStatePrecondition? = null,
+        confirmationPrompt: String? = null,
     ) = RecoveredDeviceAction(
         id = id,
         label = label,
@@ -995,6 +1023,7 @@ object RecoveredWorkflowCatalog {
         singleShot = singleShot,
         experimental = experimental,
         statePrecondition = statePrecondition,
+        confirmationPrompt = confirmationPrompt,
     )
 
     private fun modeSwitch(

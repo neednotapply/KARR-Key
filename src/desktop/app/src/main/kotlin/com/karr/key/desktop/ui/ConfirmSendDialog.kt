@@ -68,10 +68,12 @@ internal fun ConfirmActionDialog(
         }
     }
     val detail = if (action.experimental) action.description else profile.note ?: action.description
+    val summary = "This is $kind command (${action.command.name}$payload) on the " +
+        "${profile.layer.label} layer. $detail Send it to the connected unit?"
     SendConfirmationDialog(
         title = "Send ${action.label}?",
-        message = "This is $kind command (${action.command.name}$payload) on the " +
-            "${profile.layer.label} layer. $detail Send it to the connected unit?",
+        // The original app's own question, when it had one, leads.
+        message = action.confirmationPrompt?.let { prompt -> "$prompt\n\n$summary" } ?: summary,
         onConfirm = onConfirm,
         onDismiss = onDismiss,
     )
