@@ -137,7 +137,13 @@ fun main(args: Array<String>) {
     ).let { values -> ByteArray(values.size) { values[it].toByte() } }
     val settings = checkNotNull(QtUnitSettings.parse(payload, model))
     render(out, "unit-settings-editor", widthDp = 640, heightDp = 2200) {
-        UnitSettingsEditor(current = settings, model = model, onWrite = {}, onDismiss = {})
+        UnitSettingsEditor(
+            current = settings,
+            baseline = payload,
+            model = model,
+            onWrite = {},
+            onDismiss = {},
+        )
     }
 
     // The scan list after one unit is starred: the favorite shows a filled star and a

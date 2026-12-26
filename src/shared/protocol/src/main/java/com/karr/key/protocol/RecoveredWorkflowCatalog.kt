@@ -222,6 +222,12 @@ object RecoveredWorkflowCatalog {
         supportedDescription = "Valet mode",
     )
 
+    /** Modes in which the unit's settings may be written back. */
+    val USER_OR_VALET_MODE = RecoveredModeRequirement(
+        supportedModes = setOf(KarrDeviceMode.USER, KarrDeviceMode.VALET),
+        supportedDescription = "User or Valet mode",
+    )
+
     private val DEALER_MODE_ONLY = RecoveredModeRequirement(
         supportedModes = setOf(KarrDeviceMode.DEALER),
         supportedDescription = "Dealer mode",

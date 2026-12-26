@@ -27,13 +27,18 @@ internal fun SendConfirmationDialog(
     message: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    confirmEnabled: Boolean = true,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(message, modifier = Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = {
-            TextButton(onClick = onConfirm, modifier = Modifier.testTag("command-confirm-send")) {
+            TextButton(
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                modifier = Modifier.testTag("command-confirm-send"),
+            ) {
                 Text("Send")
             }
         },

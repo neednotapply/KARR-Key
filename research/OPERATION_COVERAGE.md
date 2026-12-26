@@ -1681,3 +1681,61 @@ builder). Pushed to main. The inline Section-B and gating-rationale notes above 
 
 M5 firmware (`command_menu.cpp`) is NOT updated: it has no stop-bump-test row and still marks "Bump test" sweepable
 (the apps now exclude it). A parity pass is queued for the next on-device flash — the device is currently unplugged.
+
+## Update 2026-12-25 (cont.) — Settings-write wizard: raw-baseline patch + re-read verify (the flagship)
+
+The WRITE_ALL_SETTINGS editor already shipped on phone and desktop; this hardens it into a safe wizard rather than a
+new feature. Grounded in a 3-agent decompile/source map (app write-flow, settings model, decompiled callers), designed
+around a table-free patch, implemented by one builder, then put through a 4-lens adversarial Opus review — all four
+lenses (patch byte-math, re-read/transport safety, Compose-state/regression, provenance/safety) returned **zero**
+findings after reading source and, in two cases, running the byte math.
+
+**The defect being fixed (confirmed in our code AND the decompiled apps).** The old write re-serialized the WHOLE
+edited form (`editedSettings.serialize(model)`). `serialize()` writes literal `0` to every offset the per-model layout
+does not understand and rewrites values that `parse()` clamped on read. On DR1 CAN that **clobbers bytes 8
+(CrashSensitivity), 9 (NoDealerLocks) and 15 (DomeLightFade) on every save, even an unchanged one**; GREEN/RED zero
+still more offsets. The decompiled **customer** app (QTAP) does exactly this zero-fill (`GetBytes` writes 0 at 8/9/15),
+which is what our Kotlin mirrors; the **installer** app does serialize those three, but with its own parser bugs
+(CrashSensitivity read from `data[7]`, `data[15]` never parsed), so no app is a clean source of truth for them. Neither
+app keeps a raw baseline, diffs, confirms, or re-reads to verify a settings write — our flow is now safer than both
+originals.
+
+**The fix — a raw-baseline patch needing no new per-model tables** (`QtUnitSettingsWrite.kt`, shared). We retain the
+raw READ_ALL_SETTINGS payload (`editableBaseline`), bound to the same BLE address as the parsed settings. The write
+payload is computed as: `before = seed.serialize(model)`, `after = edited.serialize(model)`, then every baseline byte
+is kept **except** the offsets where `before != after` (the bytes the edit actually changed), which take the edited
+value. Consequences, all covered by `QtUnitSettingsWritePatchTest`:
+- Unmodeled bytes (DR1 8/9/15) are **preserved** — `before`/`after` both hold the literal 0 there, so they never count
+  as "changed" and the real unit value survives.
+- Clamped/out-of-range bytes are **preserved** when their field is untouched (both sides clamp identically → no diff →
+  baseline byte kept), and only rewritten when the user edits that field.
+- An unchanged edit reproduces the baseline **byte-for-byte** → nothing is written (Send is disabled at 0 changed
+  offsets).
+- The payload grows past the baseline length only for QT6 BLUE's 23rd parking-light byte on a unit that returned 22
+  bytes, and only when that byte itself changed; trailing bytes the layout does not emit are kept.
+
+**Safety rails added (phone + desktop, mirrored; shared logic so they cannot drift).**
+- A visible **"This write has not been verified on hardware."** disclosure on the write-confirm dialog, alongside the
+  existing "overwrites ALL unit settings / physical effect not confirmed" text and a byte-offset change list.
+- **Block, do not auto-drive:** writing is disabled (with a reason shown) unless the unit is in **User or Valet mode**
+  and the model is one `writePatch` supports. New `USER_OR_VALET_MODE` requirement; checked at the editor gate **and**
+  re-checked at send time; the write never issues CHANGE_MODE itself (mirrors the customer app, which only exposes
+  Settings in User/Valet).
+- **Post-write re-read verification:** after the write ACK, one fresh READ_ALL_SETTINGS (same empty payload/codec as a
+  normal read, same-unit-address guarded before and after) is compared byte-for-byte to the bytes sent →
+  **Verified / Differs(offsets) / Unknown**. It **never retries** the destructive write; a failed/absent re-read fails
+  safe to Unknown; the message notes the unit may normalize values since the path is not hardware-verified.
+- The write stays **single-shot** and remains structurally **out of the auto-connect sweep and the raw console** (it is
+  an ad-hoc action, not a catalog operation). Baseline and verify are both bound to the live unit, so a snapshot read
+  from one unit can never be patched or verified against another.
+
+**Deliberate scope limits (not defects).** The baseline is the read that seeded the editor, not a second fresh read
+taken immediately before the write — the post-write verify is the safety net for any drift. Inhibits remain a separate
+manual editor, not coupled as an "only if changed" step of the settings write. A 22-byte QT6 BLUE unit now receives 22
+bytes (unless the parking-light byte changed), where the original always sent 23; whether such a unit accepts 22 is, like
+the rest of this path, untested on hardware. There is no Compose UI test harness in these modules, so the editor/dialog
+wiring is covered only indirectly (the shared patch/verify/gate logic is unit-tested).
+
+Verified: `:shared:protocol:test` (193) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` +
+`:android:auto:testDebugUnitTest` (76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL. Firmware and Android Auto source
+are untouched.

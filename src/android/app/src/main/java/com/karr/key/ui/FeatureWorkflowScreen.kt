@@ -70,6 +70,8 @@ import com.karr.key.protocol.RecoveredOperationBinding
 import com.karr.key.protocol.RecoveredPreflightDecision
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtDecodedResponse
+import com.karr.key.protocol.settingsWriteBlockReason
+import com.karr.key.protocol.settingsWriteVerificationMessage
 import com.karr.key.protocol.QtErrorCode
 import com.karr.key.protocol.QtPacket
 import com.karr.key.protocol.QtProtocolCodec
@@ -174,6 +176,9 @@ fun DeviceOperationScreen(
     // has no editable settings. The editor is offered only while this still matches the live unit,
     // so a snapshot read from one unit can never be written to another.
     var readUnitAddress by remember(operation.id) { mutableStateOf<String?>(null) }
+    // The raw payload those settings were parsed from. A write patches these bytes, so bytes the
+    // editor does not model reach the unit unchanged.
+    var editableBaseline by remember(operation.id) { mutableStateOf<ByteArray?>(null) }
     // Keyed like a pending confirmation, so an open editor never carries over to another unit.
     var showSettingsEditor by remember(
         operation.id,
@@ -210,6 +215,9 @@ fun DeviceOperationScreen(
             ?.let { result ->
                 commandStatus = result.status
                 decodedResponse = result.decodedResponse
+                // A response delivered from elsewhere has no raw baseline, so it is not editable.
+                readUnitAddress = null
+                editableBaseline = null
                 lastResponse = result.rawResponse
             }
     }
@@ -288,6 +296,7 @@ fun DeviceOperationScreen(
         val sentToAddress = liveAddress
         sending = true
         decodedResponse = null
+        editableBaseline = null
         lastResponse = null
         scope.launch {
             try {
@@ -520,6 +529,11 @@ fun DeviceOperationScreen(
                         } else {
                             null
                         }
+                        editableBaseline = if (readUnitAddress != null) {
+                            result.response.payload.copyOf()
+                        } else {
+                            null
+                        }
                         // Bound the same way, so a mask can only seed a write to its own unit.
                         decodedResponse?.violationInhibitMask?.let { mask ->
                             (controller.state.value as? BleSessionState.Ready)?.address
@@ -560,6 +574,18 @@ fun DeviceOperationScreen(
                             }
                         }
                         notify("${action.label} acknowledged.")
+                        if (executableAction.command == QtCommand.WRITE_ALL_SETTINGS) {
+                            val written = executableAction.payload
+                                .let { values -> ByteArray(values.size) { values[it].toByte() } }
+                            val acknowledged = commandStatus
+                            commandStatus = "$acknowledged\nRe-reading settings to verify..."
+                            val verification = settingsWriteVerificationMessage(
+                                intended = written,
+                                reread = exchange.rereadSettings(controller, sentToAddress),
+                            )
+                            commandStatus = "$acknowledged\n$verification"
+                            notify(verification)
+                        }
                     }
                     is BleCommandExchangeResult.Rejected -> {
                         val rejectCode = result.response.payload.firstOrNull()
@@ -1168,11 +1194,20 @@ fun DeviceOperationScreen(
                                 liveAddress != null &&
                                 readUnitAddress == liveAddress
                             ) {
+                                val writeBlockReason =
+                                    settingsWriteBlockReason(unitModel, unitMode)
                                 OutlinedButton(
                                     onClick = { showSettingsEditor = true },
-                                    enabled = !sending,
+                                    enabled = !sending && writeBlockReason == null,
                                 ) {
                                     Text("Edit settings…")
+                                }
+                                writeBlockReason?.let { reason ->
+                                    Text(
+                                        reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                             if ((decoded.editableSettings != null ||
@@ -1269,18 +1304,25 @@ fun DeviceOperationScreen(
 
     val seed = decodedResponse?.editableSettings
     val editorModel = unitModel
-    if (showSettingsEditor && seed != null && editorModel != null &&
+    val baseline = editableBaseline
+    if (showSettingsEditor && seed != null && baseline != null && editorModel != null &&
         liveAddress != null && readUnitAddress == liveAddress
     ) {
+        val writeBlockReason = settingsWriteBlockReason(editorModel, unitMode)
         UnitSettingsEditor(
             current = seed,
+            baseline = baseline,
             model = editorModel,
+            writeBlockReason = writeBlockReason,
             onDismiss = { showSettingsEditor = false },
-            onWrite = { editedSettings ->
+            onWrite = { patch ->
                 showSettingsEditor = false
-                val bytes = editedSettings.serialize(editorModel)
-                if (bytes != null) {
-                    execute(writeAllSettingsAction(bytes.map { it.toInt() and 0xff }))
+                // Checked again at send time; the write never switches the unit's mode itself.
+                if (writeBlockReason != null) {
+                    commandStatus = writeBlockReason
+                    notify(writeBlockReason)
+                } else if (!sending) {
+                    execute(writeAllSettingsAction(patch.map { it.toInt() and 0xff }))
                 }
             },
         )
@@ -1306,6 +1348,28 @@ fun DeviceOperationScreen(
             },
         )
     }
+}
+
+/**
+ * One fresh READ_ALL_SETTINGS from the unit at [address], or null when none was obtained from that
+ * same unit. Used to verify a write; it never retries anything.
+ */
+private suspend fun BleCommandExchange.rereadSettings(
+    controller: BleController,
+    address: String?,
+): ByteArray? {
+    fun onSameUnit() =
+        address != null && (controller.state.value as? BleSessionState.Ready)?.address == address
+    if (!onSameUnit()) return null
+    val result = sendAndAwait(
+        packet = QtProtocolCodec.generateOriginal(QtCommand.READ_ALL_SETTINGS, ByteArray(0)),
+        expectedCommand = QtCommand.READ_ALL_SETTINGS,
+        acceptGenericAck = false,
+    )
+    return (result as? BleCommandExchangeResult.Acknowledged)
+        ?.takeIf { onSameUnit() }
+        ?.response
+        ?.payload
 }
 
 private fun writeViolationInhibitAction(payload: List<Int>) = RecoveredDeviceAction(

@@ -32,18 +32,27 @@ import androidx.compose.ui.unit.dp
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.QtSettingField
 import com.karr.key.protocol.QtUnitSettings
+import com.karr.key.protocol.SETTINGS_WRITE_UNVERIFIED_NOTICE
 import com.karr.key.protocol.editableFields
+import com.karr.key.protocol.writePatch
+import com.karr.key.protocol.writePatchChangedOffsets
 
 /** How many changed settings the write confirmation names before summarising the rest. */
 private const val MAX_LISTED_CHANGES = 6
 
-/** A no-hex editor over a settings snapshot read from a unit. */
+/**
+ * A no-hex editor over a settings snapshot read from a unit. [baseline] is the raw payload
+ * [current] was parsed from; [onWrite] receives that payload with only the edited bytes replaced,
+ * and is never called when no byte would change. A non-null [writeBlockReason] disables writing.
+ */
 @Composable
 fun UnitSettingsEditor(
     current: QtUnitSettings,
+    baseline: ByteArray,
     model: KarrUnitModel,
-    onWrite: (QtUnitSettings) -> Unit,
+    onWrite: (ByteArray) -> Unit,
     onDismiss: () -> Unit,
+    writeBlockReason: String? = null,
 ) {
     var edited by remember(current) { mutableStateOf(current) }
     var confirming by remember(current) { mutableStateOf(false) }
@@ -58,6 +67,9 @@ fun UnitSettingsEditor(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                writeBlockReason?.let { reason ->
+                    Text(reason, color = MaterialTheme.colorScheme.error)
+                }
                 fields.groupBy { it.section }.forEach { (section, sectionFields) ->
                     Text(
                         section.label,
@@ -144,7 +156,10 @@ fun UnitSettingsEditor(
             }
         },
         confirmButton = {
-            TextButton(onClick = { confirming = true }) { Text("Review & write…") }
+            TextButton(
+                onClick = { confirming = true },
+                enabled = writeBlockReason == null,
+            ) { Text("Review & write…") }
         },
         dismissButton = {
             Row {
@@ -168,20 +183,31 @@ fun UnitSettingsEditor(
                 else -> null
             }
         }
+        val changedOffsets =
+            QtUnitSettings.writePatchChangedOffsets(baseline, current, edited, model)
         SendConfirmationDialog(
             title = "Write settings to unit?",
             message = buildString {
                 append("This overwrites ALL unit settings on the connected unit. ")
-                append("Physical effect is not confirmed.\n\n")
+                append("Physical effect is not confirmed.\n")
+                append("$SETTINGS_WRITE_UNVERIFIED_NOTICE\n\n")
                 append("Fields changed: ${changes.size}")
                 changes.take(MAX_LISTED_CHANGES).forEach { append("\n$it") }
                 if (changes.size > MAX_LISTED_CHANGES) {
                     append("\n+${changes.size - MAX_LISTED_CHANGES} more")
                 }
+                if (changedOffsets.isEmpty()) {
+                    append("\n\nNo changes to write.")
+                } else {
+                    append("\n\nByte offsets changed: ${changedOffsets.joinToString(", ")}")
+                }
+                writeBlockReason?.let { append("\n\n$it") }
             },
+            confirmEnabled = changedOffsets.isNotEmpty() && writeBlockReason == null,
             onConfirm = {
                 confirming = false
-                onWrite(edited)
+                val patch = QtUnitSettings.writePatch(baseline, current, edited, model)
+                if (patch != null) onWrite(patch)
             },
             onDismiss = { confirming = false },
         )
