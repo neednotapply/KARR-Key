@@ -17,6 +17,7 @@ import com.karr.key.data.journalDisconnect
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.LIVE_STATUS_POLL_READ_TIMEOUT_MILLIS
+import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtDecodedResponse
 import com.karr.key.protocol.QtErrorCode
@@ -107,6 +108,15 @@ internal class CarCommandExecutor(
      */
     val mutatingInFlight = MutableStateFlow(false)
 
+    /** The connection screen's polled status, held here so every car screen gates on the same one. */
+    var live = CarLiveStatus()
+
+    /** The connected unit's polled state; null when not Ready or nothing is held for this unit. */
+    fun liveStatus(): LiveUnitStatus? {
+        val ready = controller.state.value as? BleSessionState.Ready ?: return null
+        return live.takeIf { it.address == ready.address }?.status
+    }
+
     fun close() {
         deviceReadStore.close()
     }
@@ -155,6 +165,7 @@ internal class CarCommandExecutor(
             deviceAuthenticated = deviceAuthenticated,
             unitModel = unitModel,
             unitMode = unitMode,
+            liveStatus = liveStatus(),
         )
         if (blockingReason != null) {
             return CarOperationOutcome.Blocked(blockingReason)

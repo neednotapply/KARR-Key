@@ -18,6 +18,7 @@ import com.karr.key.data.LocalOperationState
 import com.karr.key.desktop.data.DesktopOperationStore
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
+import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtDecodedResponse
 import com.karr.key.protocol.QtPacket
@@ -82,6 +83,8 @@ internal data class OperationExecutionAccess(
     val compatibility: RecoveredModelCompatibility,
     val recoveryStatus: ImmobilizerRecoveryStatus?,
     val blockingReason: String?,
+    /** True when the active block is the live-state precondition. */
+    val stateBlocked: Boolean = false,
 ) {
     val canExecute: Boolean
         get() = blockingReason == null
@@ -92,6 +95,7 @@ internal fun RecoveredDeviceOperation.executionAccess(
     deviceAuthenticated: Boolean,
     unitModel: KarrUnitModel?,
     unitMode: KarrDeviceMode?,
+    liveStatus: LiveUnitStatus? = null,
 ): OperationExecutionAccess {
     val binding = preferredBinding(session, unitModel, unitMode)
     val decision = RolePolicy().authorize(session, binding.feature, deviceAuthenticated)
@@ -103,6 +107,7 @@ internal fun RecoveredDeviceOperation.executionAccess(
         unitModel = unitModel,
         unitMode = unitMode,
     )
+    val stateBlockReason = binding.action.statePrecondition?.blockReason(liveStatus)
     val blockingReason = when {
         decision is AuthorizationDecision.Denied -> decision.reason
         !deviceAuthenticated -> "Connect and authenticate a unit."
@@ -110,6 +115,7 @@ internal fun RecoveredDeviceOperation.executionAccess(
         compatibility is RecoveredModelCompatibility.Unknown -> compatibility.reason
         recoveryStatus?.available == false ->
             recoveryStatus.reason ?: "The recovery command is not available."
+        stateBlockReason != null -> stateBlockReason
         else -> null
     }
     return OperationExecutionAccess(
@@ -120,6 +126,7 @@ internal fun RecoveredDeviceOperation.executionAccess(
         compatibility = compatibility,
         recoveryStatus = recoveryStatus,
         blockingReason = blockingReason,
+        stateBlocked = stateBlockReason != null && blockingReason == stateBlockReason,
     )
 }
 
@@ -139,12 +146,14 @@ internal class DeviceOperationExecutor(
         unitModel: KarrUnitModel?,
         unitMode: KarrDeviceMode?,
         callbacks: OperationExecutionCallbacks = OperationExecutionCallbacks(),
+        liveStatus: LiveUnitStatus? = null,
     ) {
         var access = operation.executionAccess(
             session = session,
             deviceAuthenticated = deviceAuthenticated,
             unitModel = unitModel,
             unitMode = unitMode,
+            liveStatus = liveStatus,
         )
         KarrTrace.log(KarrTrace.POLICY) {
             "execute ${access.action.command.name} " +
@@ -156,7 +165,8 @@ internal class DeviceOperationExecutor(
             // If the unit's mode is the only thing blocking this command, drive it to a supported
             // mode and re-evaluate — the same behavior the auto-connect sweep uses. A role/hardware
             // block is not a mode block, so no hop is made and the gate below still stops the send.
-            if (access.blockingReason != null && deviceAuthenticated) {
+            // A mode hop never resolves a live-state block: don't CHANGE_MODE for a command we'll refuse.
+            if (access.blockingReason != null && !access.stateBlocked && deviceAuthenticated) {
                 val drive = modeChangeExchange.driveToRequiredMode(
                     session = session,
                     action = access.action,
@@ -175,6 +185,7 @@ internal class DeviceOperationExecutor(
                         deviceAuthenticated = deviceAuthenticated,
                         unitModel = unitModel,
                         unitMode = drive.finalMode,
+                        liveStatus = liveStatus,
                     )
                 }
             }

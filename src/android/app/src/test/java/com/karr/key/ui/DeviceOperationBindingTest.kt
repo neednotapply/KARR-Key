@@ -4,11 +4,13 @@ import com.karr.key.ble.BleSessionState
 import com.karr.key.core.FeatureCatalog
 import com.karr.key.core.Session
 import com.karr.key.core.UserRole
+import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.RecoveredActionPreflight
 import com.karr.key.protocol.RecoveredWorkflowCatalog
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -230,6 +232,39 @@ class DeviceOperationBindingTest {
         assertFalse(disconnected.canExecute)
         assertFalse(wrongRole.canExecute)
         assertTrue(allowed.canExecute)
+    }
+
+    @Test
+    fun ignitionOnBlocksCustomerArmBeforeSend() {
+        val lock = operation(QtCommand.LOCK_DOORS, listOf(0))
+        fun access(liveStatus: LiveUnitStatus?) = lock.executionAccess(
+            session = session(UserRole.CUSTOMER),
+            deviceAuthenticated = true,
+            unitModel = KarrUnitModel.DR1_CAN,
+            unitMode = KarrDeviceMode.USER,
+            liveStatus = liveStatus,
+        )
+
+        val blocked = access(LiveUnitStatus(ignitionOn = true))
+        assertFalse(blocked.canExecute)
+        assertNotNull(blocked.blockingReason)
+        assertTrue(access(LiveUnitStatus(ignitionOn = false)).canExecute)
+        assertTrue(access(null).canExecute)
+    }
+
+    @Test
+    fun ignitionOnBlocksInstallerArmBindingToo() {
+        val access = operation(QtCommand.LOCK_DOORS, listOf(0)).executionAccess(
+            session = session(UserRole.INSTALLER),
+            deviceAuthenticated = true,
+            unitModel = KarrUnitModel.DR1_CAN,
+            unitMode = KarrDeviceMode.USER,
+            liveStatus = LiveUnitStatus(ignitionOn = true),
+        )
+
+        assertFalse(access.canExecute)
+        assertNotNull(access.blockingReason)
+        assertTrue(access.stateBlocked)
     }
 
     @Test

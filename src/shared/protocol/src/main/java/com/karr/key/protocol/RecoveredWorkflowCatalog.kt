@@ -20,6 +20,7 @@ data class RecoveredDeviceAction(
     val expectedSecurityState: QtSecurityState? = null,
     val singleShot: Boolean = false,
     val experimental: Boolean = false,
+    val statePrecondition: RecoveredStatePrecondition? = null,
 ) {
     init {
         require(id.isNotBlank())
@@ -276,6 +277,11 @@ object RecoveredWorkflowCatalog {
     private val actions = mapOf(
         "customer.vehicles" to commonIdentityReads + recoveredIdentityReads,
         "customer.controls" to listOf(
+            // Ignition-off precaution on the LOCK_DOORS[0] arming packet (this binding and the installer
+            // "Test arm / lock") and on silent-lock: a DR1 CAN unit in User mode refused arming with the
+            // engine running (owner field observation, 2026-12-25). Applied as a safety precaution; the
+            // interactive surfaces gate proactively, the auto-connect sweep relies on the unit's NAK,
+            // which is the backstop everywhere.
             mutate(
                 id = "lock-arm",
                 label = "Lock and arm",
@@ -284,6 +290,7 @@ object RecoveredWorkflowCatalog {
                 payload = listOf(0),
                 source = CUSTOMER_SOURCE,
                 expectedSecurityState = QtSecurityState.ARMED,
+                statePrecondition = RecoveredStatePrecondition.IGNITION_OFF,
             ),
         ),
         "customer.unlock" to listOf(
@@ -309,6 +316,7 @@ object RecoveredWorkflowCatalog {
                 preflight = RecoveredActionPreflight.SILENT_CONTROL_SETTINGS,
                 modelRequirement = SILENT_CONTROL_MODELS,
                 expectedSecurityState = QtSecurityState.ARMED,
+                statePrecondition = RecoveredStatePrecondition.IGNITION_OFF,
             ),
             mutate(
                 id = "silent-unlock",
@@ -489,6 +497,7 @@ object RecoveredWorkflowCatalog {
                 command = QtCommand.LOCK_DOORS,
                 payload = listOf(0),
                 source = INSTALLER_SOURCE,
+                statePrecondition = RecoveredStatePrecondition.IGNITION_OFF,
             ),
             mutate(
                 id = "test-unlock",
@@ -584,6 +593,7 @@ object RecoveredWorkflowCatalog {
                 modelRequirement = QT_FAMILY_ONLY,
                 singleShot = true,
                 experimental = true,
+                statePrecondition = RecoveredStatePrecondition.IGNITION_OFF,
             ),
         ),
         "dealer.snow_window" to listOf(
@@ -915,6 +925,7 @@ object RecoveredWorkflowCatalog {
         expectedSecurityState: QtSecurityState? = null,
         singleShot: Boolean = false,
         experimental: Boolean = false,
+        statePrecondition: RecoveredStatePrecondition? = null,
     ) = RecoveredDeviceAction(
         id = id,
         label = label,
@@ -930,6 +941,7 @@ object RecoveredWorkflowCatalog {
         expectedSecurityState = expectedSecurityState,
         singleShot = singleShot,
         experimental = experimental,
+        statePrecondition = statePrecondition,
     )
 
     private fun modeSwitch(

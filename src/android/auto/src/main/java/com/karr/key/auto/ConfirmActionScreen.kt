@@ -61,6 +61,7 @@ internal class ConfirmActionScreen(
             deviceAuthenticated = connection.deviceAuthenticated,
             unitModel = connection.unitModel,
             unitMode = connection.unitMode,
+            liveStatus = executor.liveStatus(),
         )
         val message = when {
             sending -> "Sending ${operation.label}..."

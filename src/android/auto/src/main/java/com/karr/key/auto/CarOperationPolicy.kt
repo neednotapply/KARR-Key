@@ -6,6 +6,7 @@ import com.karr.key.core.Session
 import com.karr.key.core.UserRole
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
+import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredModelCompatibility
 import com.karr.key.protocol.RecoveredOperationBinding
@@ -43,6 +44,7 @@ internal object CarOperationPolicy {
         deviceAuthenticated: Boolean,
         unitModel: KarrUnitModel?,
         unitMode: KarrDeviceMode?,
+        liveStatus: LiveUnitStatus? = null,
     ): String? {
         val binding = customerBinding(operation)
             ?: return "This operation is not available to the Customer role."
@@ -50,7 +52,8 @@ internal object CarOperationPolicy {
         if (decision is AuthorizationDecision.Denied) return decision.reason
         if (!deviceAuthenticated) return "Connect and authenticate a unit."
         return when (val compatibility = binding.action.compatibilityWith(unitModel, unitMode)) {
-            RecoveredModelCompatibility.Supported -> null
+            RecoveredModelCompatibility.Supported ->
+                binding.action.statePrecondition?.blockReason(liveStatus)
             is RecoveredModelCompatibility.Unsupported -> compatibility.reason
             is RecoveredModelCompatibility.Unknown -> compatibility.reason
         }

@@ -1022,6 +1022,7 @@ private fun KeyShell(
                                 },
                                 onOpenCommandConsole = navigation::openCommandConsole,
                                 onDecodedResponse = onOperationDecodedResponse,
+                                liveStatus = liveUnitStatus,
                             )
                         }
                         entry<AppRoute.CommandConsole> {
@@ -1116,6 +1117,7 @@ private fun KeyShell(
                                     },
                                     onOpenCommandConsole = navigation::openCommandConsole,
                                     onDecodedResponse = onOperationDecodedResponse,
+                                    liveStatus = liveUnitStatus,
                                 )
                             }
                         }
@@ -1151,6 +1153,7 @@ private fun OperationsRouteContent(
     onLatestExecutionResultChanged: (OperationExecutionResult) -> Unit,
     onOpenCommandConsole: () -> Unit = {},
     onDecodedResponse: (com.karr.key.protocol.QtDecodedResponse?) -> Unit = {},
+    liveStatus: LiveUnitStatus? = null,
 ) {
     val scope = rememberCoroutineScope()
     val executor = remember(controller, operationStore, deviceReadStore, snackbar) {
@@ -1236,6 +1239,7 @@ private fun OperationsRouteContent(
                                     },
                                 )
                             },
+                            liveStatus = liveStatus,
                         )
                     } finally {
                         executingOperationId = null
@@ -1244,6 +1248,7 @@ private fun OperationsRouteContent(
             }
         },
         executingOperationId = executingOperationId,
+        liveStatus = liveStatus,
         connectedUnit = (bleState as? BleSessionState.Ready)?.address,
         detailContent = { operation ->
             DeviceOperationScreen(
@@ -1258,6 +1263,7 @@ private fun OperationsRouteContent(
                 deviceReadStore = deviceReadStore,
                 snackbar = snackbar,
                 onOpenOperation = navigation::openOperation,
+                liveStatus = liveStatus,
                 initialExecutionResult = latestExecutionResult,
                 onCommandAcknowledged = { action, address, sentAt ->
                     onCommandAcknowledged(action.command, action.payload, address, sentAt)

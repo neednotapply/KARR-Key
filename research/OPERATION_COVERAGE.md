@@ -1587,3 +1587,51 @@ acceptable. Verified: `:shared:transport:test` + `:android:auto:testDebugUnitTes
 BUILD SUCCESSFUL (new filter tests green, car module recompiles). Committed `eb4e840`, pushed to main. With this,
 **every shippable item on the 2026-12-25 non-protocol M5/Auto queue is done; only the DHU-gated Auto long-read
 truncation remains unverifiable without a head unit here.**
+
+## Update 2026-12-25 (cont.) — Live-state command gating: arm commands disabled while the ignition is on
+
+New field finding (owner report on a real DR1 CAN unit, engine running; recorded in the evidence repo's
+`dr1_field_compatibility.md`): the unit refuses `LOCK_DOORS` arming while the ignition is on — it will not arm a
+running vehicle. The 2026-08-17 field pass was captured ignition-off, so this is the first engine-running
+observation; a full engine-running accept/reject pass remains a tracked capture item (only arming is characterized
+so far).
+
+Acted on it with a PROACTIVE live-state gate. The app already reads the unit's live state (the 10 s `READ_STATE`
+poll feeds `LiveUnitStatus`: ignition/doors/hood/trunk/battery) but only enforced an ignition precondition
+*reactively* — the installer immobilizer-output test's send-time `RecoveredActionPreflight.IGNITION_OFF`, a
+`READ_STATE` round-trip that denies after the tap — wired to one op. The proactive gate surfaces the precondition
+before the tap:
+
+- New shared `RecoveredStatePrecondition.IGNITION_OFF` (protocol module) with `blockReason(LiveUnitStatus?)`: a pure
+  function returning a reason only when the live status positively reports ignition on; an unknown (null) ignition
+  never blocks, so it fails open to the unit's NAK. A new `statePrecondition` field on `RecoveredDeviceAction`
+  carries it.
+- Gated the vehicle-arming actions: `lock-arm` and the installer `test-lock` (the same `LOCK_DOORS[0]` arming packet
+  — they merge into one operation, so the gate follows the packet regardless of which role-binding `preferredBinding`
+  selects), `silent-lock`, and the immobilizer test (now proactively greyed in addition to its unchanged reactive
+  preflight). Disarm/unlock, mode returns, trunk, and every read — anything a driver might need with the engine
+  running — are deliberately NOT gated, so a running car can always be disarmed.
+- Fed `LiveUnitStatus` into the proactive gate on every interactive surface: phone + desktop `executionAccess` (a new
+  `stateBlocked` signal + a last-precedence block, below role/auth/model/mode) drives the list- and detail-Send
+  disable with a "Switch the ignition off first." reason (attached to the control's a11y `stateDescription`); and
+  Android Auto `CarOperationPolicy.blockingReason` (threaded the car session's polled `LiveUnitStatus`, held on
+  `CarCommandExecutor`) so the Auto row grey-out, confirm screen and send guard honor it too.
+- Scope is interactive-surface. The auto-connect sweep is NOT pre-gated (its per-unit poll is off and it reads no
+  state before sending), so a swept arm relies on the unit's NAK — the backstop everywhere. The user-facing string is
+  an app-side precaution making no cross-model protocol claim: only DR1 CAN is hardware-confirmed; the precaution is
+  applied across models because arming a running vehicle is never intended.
+
+A 3-lens adversarial Opus review (correctness/integration, safety/semantics, provenance/honesty/UX) ran before
+commit. It confirmed the core safety properties — disarm/unlock never gated; unknown/stale status can only ever
+wrongly block an *arm*, never a disarm; a state block returns before any operation-store record or mode hop — and
+surfaced fixes that were applied: (1) the `LOCK_DOORS[0]` arm operation merges the gated customer `lock-arm` with the
+installer `test-lock`, and `preferredBinding` resolves a dealer/installer-only session to the (previously ungated)
+`test-lock` — closed by gating `test-lock` too, with an installer-session regression test; (2) reworded the reason
+from a unit-behavior assertion to an app-side instruction (honesty rule — only DR1 confirmed); (3) replaced a
+fragile reason-string comparison with a typed `stateBlocked` signal on the access object; (4) hardened `execute()`
+so a pure state block never triggers a mode-change hop for a command it will then refuse; (5) attached the reason to
+the disabled Send button's a11y semantics; (6) extended the gate to Android Auto so `CarOperationPolicy` can't drift
+from the phone's `executionAccess`. The sweep scope was reviewed and judged safe (no retry storm, no false success,
+not left armed) and documented as interactive-only rather than claimed universal. Verified: `:shared:protocol:test`
+(184) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` + `:android:auto:testDebugUnitTest`
+(76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL. Pushed to main.

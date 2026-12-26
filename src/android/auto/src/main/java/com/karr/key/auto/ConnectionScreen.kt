@@ -51,7 +51,7 @@ internal class ConnectionScreen(
     private var shownScanOrder: List<String> = emptyList()
 
     /** Polled vehicle state of the connected unit; reset whenever the connection changes. */
-    private var live = CarLiveStatus()
+    private var live by executor::live
 
     /** Set on this screen's first start, so the favorite auto-scan is considered only that once. */
     private var favoriteAutoScanConsidered = false
@@ -273,6 +273,7 @@ internal class ConnectionScreen(
             armed = state.armed,
             operations = CarOperationPolicy.carVisibleOperations(session),
         ) { operation ->
+            // No liveStatus here: a state-blocked action still opens its confirmation, which says why.
             CarOperationPolicy.blockingReason(
                 operation = operation,
                 session = session,

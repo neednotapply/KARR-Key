@@ -58,6 +58,7 @@ import com.karr.key.core.UserRole
 import com.karr.key.core.displayName
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
+import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.RecoveredCompatibilityConstraint
 import com.karr.key.protocol.RecoveredDeviceOperation
@@ -128,6 +129,7 @@ internal fun AdaptiveOperationsScreen(
     detailContent: @Composable (RecoveredDeviceOperation) -> Unit,
     modifier: Modifier = Modifier,
     listeningPanel: @Composable () -> Unit = {},
+    liveStatus: LiveUnitStatus? = null,
 ) = Column(modifier.fillMaxSize()) {
     // Pinned above the lists so it stays visible wherever the listening command was sent from.
     listeningPanel()
@@ -150,6 +152,7 @@ internal fun AdaptiveOperationsScreen(
                     onExecuteOperation = onExecuteOperation,
                     executingOperationId = executingOperationId,
                     connectedUnit = connectedUnit,
+                    liveStatus = liveStatus,
                     onOpenCommandConsole = onOpenCommandConsole,
                     modifier = Modifier
                         .weight(0.43f)
@@ -182,6 +185,7 @@ internal fun AdaptiveOperationsScreen(
                 onExecuteOperation = onExecuteOperation,
                 executingOperationId = executingOperationId,
                 connectedUnit = connectedUnit,
+                liveStatus = liveStatus,
                 onOpenCommandConsole = onOpenCommandConsole,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -207,6 +211,7 @@ private fun OperationsCatalogPane(
     connectedUnit: String?,
     onOpenCommandConsole: () -> Unit,
     modifier: Modifier = Modifier,
+    liveStatus: LiveUnitStatus? = null,
 ) {
     val operations = listableOperations()
     val workflows = workflowFiltersFor(operations)
@@ -493,6 +498,7 @@ private fun OperationsCatalogPane(
                         onExecute = onExecuteOperation,
                         executingOperationId = executingOperationId,
                         connectedUnit = connectedUnit,
+                        liveStatus = liveStatus,
                     )
                 }
             }
@@ -597,6 +603,7 @@ private fun OperationListRow(
     onExecute: (RecoveredDeviceOperation) -> Unit,
     executingOperationId: String?,
     connectedUnit: String?,
+    liveStatus: LiveUnitStatus?,
 ) {
     val availability = operationModelAvailability(
         session = session,
@@ -611,6 +618,7 @@ private fun OperationListRow(
         deviceAuthenticated = deviceAuthenticated,
         unitModel = unitModel,
         unitMode = unitMode,
+        liveStatus = liveStatus,
     )
     val modeSwitchOffer = modeSwitchOffer(
         session = session,
@@ -728,7 +736,8 @@ private fun OperationListRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (showBlockedIcon && deviceAuthenticated && !canOpen) {
+            // A live-state block leaves the card openable, so its reason is shown here as well.
+            if (showBlockedIcon && deviceAuthenticated && (!canOpen || executionAccess.stateBlocked)) {
                 executionAccess.blockingReason?.let { reason ->
                     Text(
                         text = reason,

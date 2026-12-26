@@ -60,6 +60,7 @@ import com.karr.key.data.LocalOperationState
 import com.karr.key.data.LocalOperationStore
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
+import com.karr.key.protocol.LiveUnitStatus
 import com.karr.key.protocol.RecoveredActionPreflight
 import com.karr.key.protocol.RecoveredCompatibilityConstraint
 import com.karr.key.protocol.RecoveredDeviceAction
@@ -98,6 +99,7 @@ fun DeviceOperationScreen(
     onOpenOperation: (RecoveredDeviceOperation) -> Unit,
     initialExecutionResult: OperationExecutionResult? = null,
     onCommandAcknowledged: (RecoveredDeviceAction, String, Long) -> Unit = { _, _, _ -> },
+    liveStatus: LiveUnitStatus? = null,
 ) {
     val binding = remember(
         operation.id,
@@ -711,11 +713,14 @@ fun DeviceOperationScreen(
     // A mode-only block no longer disables Send — the drive resolves it on tap.
     val modeReady = modeAutoResolvable ||
         selectedAction.compatibilityWith(unitModel, unitMode) == RecoveredModelCompatibility.Supported
+    // Proactive live-state gate: disable, with a reason, what the unit would refuse right now.
+    val stateBlockReason = selectedAction.statePrecondition?.blockReason(liveStatus)
     val canSendMutation = decision == AuthorizationDecision.Allowed &&
         deviceAuthenticated &&
         modeReady &&
         inputValid &&
         recoveryStatus?.available != false &&
+        stateBlockReason == null &&
         !sending
     // A pending confirmation never carries over to another operation or connected unit.
     var pendingConfirm by remember(
@@ -831,6 +836,9 @@ fun DeviceOperationScreen(
                                 }
                             },
                             enabled = canSendMutation,
+                            modifier = Modifier.semantics {
+                                stateBlockReason?.let { stateDescription = it }
+                            },
                         ) {
                             if (sending) {
                                 CircularProgressIndicator(
@@ -847,6 +855,13 @@ fun DeviceOperationScreen(
                                 } else {
                                     "Send command"
                                 },
+                            )
+                        }
+                        stateBlockReason?.let { reason ->
+                            Text(
+                                reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     } else {

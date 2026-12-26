@@ -3,7 +3,10 @@ package com.karr.key.auto
 import com.karr.key.core.FeatureCatalog
 import com.karr.key.core.Session
 import com.karr.key.core.UserRole
+import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
+import com.karr.key.protocol.LiveUnitStatus
+import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import org.junit.Assert.assertEquals
@@ -135,6 +138,27 @@ class CarOperationPolicyTest {
         )
 
         assertNull(reason)
+    }
+
+    @Test
+    fun ignitionOnBlocksArmingButNotDisarming() {
+        fun reason(command: QtCommand, ignitionOn: Boolean) = CarOperationPolicy.blockingReason(
+            operation = CarOperationPolicy.carVisibleOperations(session(UserRole.CUSTOMER))
+                .first { it.command == command },
+            session = session(UserRole.CUSTOMER),
+            deviceAuthenticated = true,
+            unitModel = KarrUnitModel.QT6_RED,
+            unitMode = KarrDeviceMode.USER,
+            liveStatus = LiveUnitStatus(ignitionOn = ignitionOn),
+        )
+
+        listOf(QtCommand.LOCK_DOORS, QtCommand.SILENT_LOCK).forEach { command ->
+            assertNotNull(command.name, reason(command, ignitionOn = true))
+            assertNull(command.name, reason(command, ignitionOn = false))
+        }
+        listOf(QtCommand.UNLOCK_DOORS, QtCommand.SILENT_UNLOCK).forEach { command ->
+            assertNull(command.name, reason(command, ignitionOn = true))
+        }
     }
 
     private fun operationForFeature(featureId: String): RecoveredDeviceOperation =

@@ -107,6 +107,7 @@ internal class OperationsScreen(
             deviceAuthenticated = connection.deviceAuthenticated,
             unitModel = connection.unitModel,
             unitMode = connection.unitMode,
+            liveStatus = executor.liveStatus(),
         )
         val builder = Row.Builder().setTitle(operation.label)
         if (operation == reads.reading) {

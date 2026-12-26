@@ -536,6 +536,7 @@ fun KarrDesktopApp(
                                 listState = operationsListState,
                                 vehicleEventLog = vehicleEventLog,
                                 listeningState = listeningSession,
+                                liveStatus = liveUnitStatus,
                                 onDecodedResponse = { decoded ->
                                     liveUnitStatus = liveUnitStatus.mergedWith(decoded)
                                 },
@@ -564,6 +565,7 @@ fun KarrDesktopApp(
                                         listState = operationsListState,
                                         vehicleEventLog = vehicleEventLog,
                                         listeningState = listeningSession,
+                                        liveStatus = liveUnitStatus,
                                         onDecodedResponse = { decoded ->
                                             liveUnitStatus = liveUnitStatus.mergedWith(decoded)
                                         },
@@ -853,6 +855,7 @@ private fun OperationsRouteContent(
     vehicleEventLog: List<TimedVehicleEvent>,
     listeningState: MutableState<ListeningSession?>,
     onDecodedResponse: (com.karr.key.protocol.QtDecodedResponse?) -> Unit = {},
+    liveStatus: LiveUnitStatus? = null,
 ) {
     val scope = rememberCoroutineScope()
     val executor = remember(controller, operationStore, deviceReadStore, snackbar) {
@@ -937,6 +940,7 @@ private fun OperationsRouteContent(
                                     },
                                 )
                             },
+                            liveStatus = liveStatus,
                         )
                     } finally {
                         executingOperationId = null
@@ -945,6 +949,7 @@ private fun OperationsRouteContent(
             }
         },
         executingOperationId = executingOperationId,
+        liveStatus = liveStatus,
         connectedUnit = (bleState as? BleSessionState.Ready)?.address,
         detailContent = { operation ->
             DeviceOperationScreen(
@@ -959,6 +964,7 @@ private fun OperationsRouteContent(
                 deviceReadStore = deviceReadStore,
                 snackbar = snackbar,
                 onOpenOperation = navigation::openOperation,
+                liveStatus = liveStatus,
                 initialExecutionResult = latestExecutionResult,
                 onCommandAcknowledged = { action, address, sentAt ->
                     onCommandAcknowledged(action.command, action.payload, address, sentAt)
