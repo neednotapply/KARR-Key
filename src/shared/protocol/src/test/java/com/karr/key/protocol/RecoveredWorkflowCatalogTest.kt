@@ -111,8 +111,11 @@ class RecoveredWorkflowCatalogTest {
         assertTrue(modeCodes.contains(listOf(KarrDeviceMode.VALET.code)))
         assertTrue(modeCodes.contains(listOf(KarrDeviceMode.INSTALLER.code)))
 
-        // A single-payload command still appears.
-        assertEquals(listOf(listOf(1)), known[QtCommand.BUMP_TEST].orEmpty().map { it.payload })
+        // The bump test's two payloads (stop, start) appear in first-byte order.
+        assertEquals(
+            listOf(listOf(0), listOf(1)),
+            known[QtCommand.BUMP_TEST].orEmpty().map { it.payload },
+        )
 
         // Plain reads take no payload, so they are absent rather than listed with an empty one.
         assertFalse(known.containsKey(QtCommand.READ_STATE))
@@ -138,6 +141,8 @@ class RecoveredWorkflowCatalogTest {
         assertTrue(ops.none { operation -> operation.command == QtCommand.CHANGE_MODE })
         // Door-learn is a per-unit interactive calibration, not a fleet "arm & send" action.
         assertTrue(ops.none { operation -> operation.command == QtCommand.LEARN_DOORS })
+        // The bump test (and its stop) is a per-unit interactive self-test, not a fleet action.
+        assertTrue(ops.none { operation -> operation.command == QtCommand.BUMP_TEST })
         // The default auto-connect operation stays available.
         assertTrue(ops.any { operation -> operation.id == "read-state" })
         // Reads are listed before commands.
@@ -171,7 +176,7 @@ class RecoveredWorkflowCatalogTest {
             operation.command to operation.payload
         }
 
-        assertEquals(49, operations.size)
+        assertEquals(50, operations.size)
         assertEquals(operationPackets.size, operationPackets.distinct().size)
 
         val readState = operations.single { operation ->
@@ -384,7 +389,7 @@ class RecoveredWorkflowCatalogTest {
     @Test
     fun bumpTestRequiresInstallerOperatingMode() {
         val action = RecoveredWorkflowCatalog.operations.single { operation ->
-            operation.command == QtCommand.BUMP_TEST
+            operation.command == QtCommand.BUMP_TEST && operation.payload == listOf(1)
         }.bindings.single().action
 
         val blocked = action.compatibilityWith(
@@ -517,7 +522,7 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
-    fun installerDoorLearnStepsExposeRecoveredSelectorsForCanFittedUnits() {
+    fun installerDoorLearnStepsExposeRecoveredSelectorsForWiredUnits() {
         val operations = RecoveredWorkflowCatalog.operations
             .filter { operation -> operation.command == QtCommand.LEARN_DOORS }
 
@@ -535,14 +540,17 @@ class RecoveredWorkflowCatalogTest {
             ),
             operations.map { operation -> operation.label },
         )
+        val expectedModels = mapOf(
+            listOf(0x00) to setOf(KarrUnitModel.QT6_BLUE, KarrUnitModel.QT6_GREEN, KarrUnitModel.QT6_RED),
+            listOf(0x01) to setOf(KarrUnitModel.QT6_BLUE, KarrUnitModel.QT6_RED),
+            listOf(0x03) to setOf(KarrUnitModel.QT6_BLUE, KarrUnitModel.QT6_RED),
+            listOf(0x04) to setOf(KarrUnitModel.QT6_BLUE),
+        )
         operations.forEach { operation ->
             assertTrue(operation.mutating)
             val action = operation.bindings.single().action
             assertEquals("KARR Installer 1.39 managed caller", action.source)
-            assertEquals(
-                setOf(KarrUnitModel.QT6_CAN, KarrUnitModel.DR1_CAN),
-                action.modelRequirement?.supportedModels,
-            )
+            assertEquals(expectedModels[operation.payload], action.modelRequirement?.supportedModels)
             // Door-learn is a commissioning write: gated to Installer mode like the bump test, so
             // the implicit mode-driver drives the unit to Installer mode (dealer key) first.
             assertEquals(

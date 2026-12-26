@@ -212,7 +212,7 @@ fire-and-read.
 | `LOW_POWER_OR_REPAIR_MODE` (46) | State change, CORE | Customer **"repair mode"** / local diagnostic | Caller + payload; define the reversible transition and its confirm-read. |
 | `SECURE_ARM` (68), `SECURE_DISARM` (69) | State change, CORE | Customer arm/disarm family (distinct from `LOCK`/`UNLOCK`/`SILENT_*`) | Caller + payload; clarify how they differ from the exposed arm/disarm controls so two near-identical operations are not shown without cause. |
 | `SET_TILT_SENSITIVITY` (49), `SET_MOVEMENT_SENSITIVITY` (76) | State change, CORE | Sensitivity configuration (the write side of the reads above) | The value-byte range/encoding from the recovered caller. |
-| `LEARN_DOORS` (43), `DOOR_CHANGE` (51) | State change, CAN bus | Installer door-learn routine | Caller + the multi-step learn sequence; CAN-fitted units only. |
+| `LEARN_DOORS` (43), `DOOR_CHANGE` (51) | State change (`LEARN_DOORS`: CORE; `DOOR_CHANGE`: CAN bus) | Installer door-learn routine | Caller + the multi-step learn sequence. `LEARN_DOORS` is a hardwired door-trigger learn, shown on wired QT6 units (Blue/Green/Red) and hidden on CAN units. |
 
 ### C. Intentionally out of scope (not gaps to close casually)
 
@@ -506,9 +506,10 @@ against our guided-operation catalog rather than our command coverage (which was
 
 **Gating recorded, so the restrictions read as decisions and not omissions.** Three bounds sit on
 top of the confirmed caller and payload:
-- *CAN-fitted models only* (QT6 CAN, DR1 CAN). `LEARN_DOORS` is a CAN-bus command and the
-  Section-B note already read "CAN-fitted units only"; the other models have no CAN interface to
-  learn doors over.
+- *Wired QT6 models only* (Blue, Green, Red; individual selectors are narrower). `LEARN_DOORS` is
+  a hardwired door-trigger learn that the installer app exposes on wired QT6 units and hides on CAN
+  units (QT6 CAN, DR1 CAN). Our earlier CAN-fitted gate was inverted and is corrected (decompile
+  re-verified 2026-12-25, installer per-UnitId layout switch).
 - *Installer mode only*, matching the bump test. Door-learn is a commissioning write issued from
   the installer app's fitment buttons, so it is gated to Installer mode; the app's implicit
   mode-driver then drives the unit to Installer mode (which authenticates with the dealer key)
@@ -527,7 +528,7 @@ top of the confirmed caller and payload:
 Confirmation is left one-tap: it is derived from the command classification (destructive /
 experimental / arming) and `LEARN_DOORS` is a reversible state change, so a forced dialog would be
 inconsistent with its peers (clear-violations, the installer output tests). The blast radius is
-bounded instead by the installer role, the CAN-fitted and Installer-mode gates, the sweep
+bounded instead by the installer role, the wired-model and Installer-mode gates, the sweep
 exclusion, and the per-unit provisioned-key handshake (no bundled universal credentials).
 
 ## Update 2026-12-23 — UX-parity audit of the non-protocol surface; favorite-vehicle added
@@ -1635,3 +1636,48 @@ from the phone's `executionAccess`. The sweep scope was reviewed and judged safe
 not left armed) and documented as interactive-only rather than claimed universal. Verified: `:shared:protocol:test`
 (184) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` + `:android:auto:testDebugUnitTest`
 (76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL. Pushed to main.
+
+## Update 2026-12-25 (cont.) — Two verified quick wins: bump-test "Stop" + LEARN_DOORS gate inversion
+
+Both recovered from the installer app and verified against its decompiled source (a Sonnet investigation plus an
+adversarial Opus cross-check, each high-confidence with exact citations into `FRMSWTBLEInstaller.decompiled.cs`), then
+an independent Opus review of the built diff. One reviewer disagreement on a single selector was adjudicated against
+the source (below) rather than taken on either reviewer's word.
+
+**Bump-test "Stop" (BUMP_TEST / opcode 48, payload [0]).** We modeled only payload [1] (start). The installer sends
+[1] on entering the bump-test screen (and from the "Enable Shock Sensor (if not responding)" button) and [0] when
+backing out of that screen to CAN settings (installer :13161 / :16665). Added an installer-mode `bump-test-stop`
+action (payload [0], QT6 + DR1 CAN, Installer mode). The [0]=stop reading is an INFERENCE — the app never labels the
+byte and its only Bump_Test reply handler just logs "Bump_Test Changed", so the unit's behaviour is unobservable from
+the app; the action description says so and that it is untested on hardware. BUMP_TEST is now excluded from the
+auto-connect fleet sweep (both payloads): a per-unit interactive sensor self-test, and a blanket "stop", are not
+fleet actions — matching the existing LEARN_DOORS / SNOW_MODE exclusions. (A user whose stored sweep op was the
+bump-test start now falls back to read-state, which is harmless.)
+
+**LEARN_DOORS gate was inverted (opcode 43).** The four installer door-learn steps were gated to CAN-fitted units
+{QT6_CAN, DR1_CAN} on the assumption LEARN_DOORS is a CAN-bus command (Section B and `QtCommandProfile` both said so).
+The source shows the opposite: door-learn is a hardwired door-trigger learn that the installer's per-UnitId layout
+switch exposes on WIRED QT6 units and HIDES on CAN units (QTCAN→QT6_CAN and DRDEALER→DR1_CAN hide every learn button).
+Corrected to per-selector wired sets: selector 0 (learn-wired-doors) → {Blue, Green, Red}, shown only when
+ActiveLowDoors=On; selector 1 (learn-trunk) → {Blue, Red}, when ActiveLowTrunk=On; selector 3 (confirm-dome-light-fade)
+→ {Blue, Red}, the second step of the dome-fade flow; selector 4 (learn-arm-disarm) → {Blue} only. The command-profile
+layer was relabelled `CAN_BUS` → `CORE` (a wired door-trigger learn on the unit's own MCU; `DOOR_CHANGE` stays
+`CAN_BUS`). The automatic LEARN_DOORS [4] step the installer fires on "Next" for ALL models (no unit check) is a fixed
+wizard sequence, not a door-learn button, and is deliberately NOT exposed as a standalone CAN/DR1 operation — reproduce
+it only inside a faithful installer wizard if one is built.
+
+**Selector-4 Blue-only, adjudicated against source.** The built-diff reviewer flagged {Blue} as possibly too narrow
+(arguing Red supports arm/disarm) while the verification cross-check had concluded Blue-only; the reviewer explicitly
+could not verify trigger-type reachability per model. The source settles it: in `LoadSettings` the `ddltriggertype`
+picker is non-interactive for wired units (`IsVisible=false`, `IsEnabled=false`, installer :18013-18016) and its index
+is preset per model — Green=0, Blue=1, Red=2 (:18081-18087). `btnLearnArmDisarm.IsVisible=true` occurs at exactly one
+site (:18699), inside the `SelectedIndex==1` branch only. Red is locked at index 2 (its ==2 branch sets the button
+false) and Green at 0, so only Blue reaches selector 4. {Blue} is correct; the "in practice Blue only" description is
+accurate, not an overclaim.
+
+Verified: `:shared:protocol:test` (184) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` +
+`:android:auto:testDebugUnitTest` (76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL (re-run independently of the
+builder). Pushed to main. The inline Section-B and gating-rationale notes above were corrected in the same change.
+
+M5 firmware (`command_menu.cpp`) is NOT updated: it has no stop-bump-test row and still marks "Bump test" sweepable
+(the apps now exclude it). A parity pass is queued for the next on-device flash — the device is currently unplugged.

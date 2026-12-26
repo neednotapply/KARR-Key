@@ -147,7 +147,8 @@ val QtCommand.profile: QtCommandProfile
         QtCommand.SILENT_UNLOCK -> stateChange(QtCommandLayer.CAN_BUS)
         QtCommand.VEHICLE_CONTROL ->
             stateChange(QtCommandLayer.CAN_BUS, "Generic vehicle output; payload selects the action.")
-        QtCommand.LEARN_DOORS -> stateChange(QtCommandLayer.CAN_BUS, "Enters a door-learn routine.")
+        QtCommand.LEARN_DOORS ->
+            stateChange(QtCommandLayer.CORE, "Installer wired door/trigger learn routine.")
         QtCommand.DOOR_CHANGE -> stateChange(QtCommandLayer.CAN_BUS)
         QtCommand.CAN_LEARN_MODE -> stateChange(QtCommandLayer.CAN_BUS)
 

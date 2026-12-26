@@ -71,7 +71,7 @@ class ModeSwitchOfferTest {
     }
 
     private fun bumpTest() = RecoveredWorkflowCatalog.operations
-        .single { operation -> operation.command == QtCommand.BUMP_TEST }
+        .single { operation -> operation.command == QtCommand.BUMP_TEST && operation.payload == listOf(1) }
         .bindings
         .single()
         .action

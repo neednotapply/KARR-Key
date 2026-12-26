@@ -190,9 +190,21 @@ object RecoveredWorkflowCatalog {
         supportedDescription = "recovered QT6 models or DR1 CAN",
     )
 
-    private val CAN_FITTED_MODELS = RecoveredModelRequirement(
-        supportedModels = setOf(KarrUnitModel.QT6_CAN, KarrUnitModel.DR1_CAN),
-        supportedDescription = "CAN-fitted units (QT6 CAN or DR1 CAN)",
+    // The installer app shows the door-learn buttons only on WIRED QT6 units and hides them on
+    // CAN-fitted units (QTCAN/DRDEALER). Door-learn is a hardwired door-trigger calibration on the
+    // unit's own MCU, not a CAN operation; per-selector visibility recovered from the installer's
+    // per-UnitId layout switch (decompile re-verified 2026-12-25).
+    private val WIRED_DOOR_LEARN_MODELS = RecoveredModelRequirement(
+        supportedModels = setOf(KarrUnitModel.QT6_BLUE, KarrUnitModel.QT6_GREEN, KarrUnitModel.QT6_RED),
+        supportedDescription = "wired QT6 units (Blue, Green, Red)",
+    )
+    private val WIRED_TRUNK_LEARN_MODELS = RecoveredModelRequirement(
+        supportedModels = setOf(KarrUnitModel.QT6_BLUE, KarrUnitModel.QT6_RED),
+        supportedDescription = "wired QT6 Blue or Red",
+    )
+    private val WIRED_ARM_DISARM_LEARN_MODELS = RecoveredModelRequirement(
+        supportedModels = setOf(KarrUnitModel.QT6_BLUE),
+        supportedDescription = "wired QT6 Blue",
     )
 
     private val INSTALLER_MODE_ONLY = RecoveredModeRequirement(
@@ -429,11 +441,12 @@ object RecoveredWorkflowCatalog {
                 description =
                     "Recovered installer door-learn step: LEARN_DOORS selector 0 (wired doors), " +
                         "confirmed at the installer app's 'Learn Door' button (btnLearnDoor -> " +
-                        "lblWiredDoorsFinal).",
+                        "lblWiredDoorsFinal). The original shows this only on wired QT6 units " +
+                        "and only when ActiveLowDoors is On.",
                 command = QtCommand.LEARN_DOORS,
                 payload = listOf(0x00),
                 source = INSTALLER_SOURCE,
-                modelRequirement = CAN_FITTED_MODELS,
+                modelRequirement = WIRED_DOOR_LEARN_MODELS,
                 modeRequirement = INSTALLER_MODE_ONLY,
             ),
             mutate(
@@ -442,11 +455,12 @@ object RecoveredWorkflowCatalog {
                 description =
                     "Recovered installer door-learn step: LEARN_DOORS selector 1 (trunk), " +
                         "confirmed at the installer app's 'Learn Trunk' button (btnLearnTrunk -> " +
-                        "lblTrunkFinal).",
+                        "lblTrunkFinal). Shown only on wired QT6 Blue/Red when ActiveLowTrunk " +
+                        "is On.",
                 command = QtCommand.LEARN_DOORS,
                 payload = listOf(0x01),
                 source = INSTALLER_SOURCE,
-                modelRequirement = CAN_FITTED_MODELS,
+                modelRequirement = WIRED_TRUNK_LEARN_MODELS,
                 modeRequirement = INSTALLER_MODE_ONLY,
             ),
             mutate(
@@ -455,11 +469,12 @@ object RecoveredWorkflowCatalog {
                 description =
                     "Recovered installer door-learn step: LEARN_DOORS selector 3 (dome-light " +
                         "fade confirmation), confirmed at the installer app's dome-light " +
-                        "confirmation button (btnDomeLightOkay).",
+                        "confirmation button (btnDomeLightOkay). The second step of the " +
+                        "dome-light-fade flow, on wired QT6 Blue/Red.",
                 command = QtCommand.LEARN_DOORS,
                 payload = listOf(0x03),
                 source = INSTALLER_SOURCE,
-                modelRequirement = CAN_FITTED_MODELS,
+                modelRequirement = WIRED_TRUNK_LEARN_MODELS,
                 modeRequirement = INSTALLER_MODE_ONLY,
             ),
             mutate(
@@ -468,11 +483,12 @@ object RecoveredWorkflowCatalog {
                 description =
                     "Recovered installer door-learn step: LEARN_DOORS selector 4 (dealer " +
                         "arm/disarm learn), confirmed at the installer app's arm/disarm learn " +
-                        "button (btnLearnArmDisarm).",
+                        "button (btnLearnArmDisarm). Reached from the installer's " +
+                        "arm/disarm-learn button; in practice wired QT6 Blue only.",
                 command = QtCommand.LEARN_DOORS,
                 payload = listOf(0x04),
                 source = INSTALLER_SOURCE,
-                modelRequirement = CAN_FITTED_MODELS,
+                modelRequirement = WIRED_ARM_DISARM_LEARN_MODELS,
                 modeRequirement = INSTALLER_MODE_ONLY,
             ),
         ),
@@ -486,6 +502,20 @@ object RecoveredWorkflowCatalog {
                 description = "Runs the recovered installer bump-test command.",
                 command = QtCommand.BUMP_TEST,
                 payload = listOf(1),
+                source = INSTALLER_SOURCE,
+                modelRequirement = INSTALLER_BUMP_TEST_MODELS,
+                modeRequirement = INSTALLER_MODE_ONLY,
+            ),
+            mutate(
+                id = "bump-test-stop",
+                label = "Stop bump test",
+                description =
+                    "Sends the installer app's bump-test off byte (payload 0), which the app " +
+                        "sends automatically when backing out of the bump-test screen. The byte " +
+                        "is never labelled in the original app and this stop has not been " +
+                        "exercised on hardware.",
+                command = QtCommand.BUMP_TEST,
+                payload = listOf(0),
                 source = INSTALLER_SOURCE,
                 modelRequirement = INSTALLER_BUMP_TEST_MODELS,
                 modeRequirement = INSTALLER_MODE_ONLY,
@@ -764,6 +794,9 @@ object RecoveredWorkflowCatalog {
             // physical context across a fleet is meaningless, so it stays a per-unit operation
             // like the other interactive / per-unit cases excluded above.
             .filterNot { operation -> operation.command == QtCommand.LEARN_DOORS }
+            // The bump test (and its stop) is a per-unit interactive sensor self-test, not a fleet
+            // "arm & send" action — excluded like door-learn.
+            .filterNot { operation -> operation.command == QtCommand.BUMP_TEST }
             // Snow mode: the set needs a user-entered duration, so it is not a blanket fleet action.
             .filterNot { operation -> operation.command == QtCommand.SNOW_MODE }
             .sortedWith(compareBy({ operation -> operation.category != "Reads" }, { it.label }))
