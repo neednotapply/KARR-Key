@@ -214,8 +214,8 @@ compatibility details leave restricted commands unconfirmed and disabled; they
 are not treated as evidence of support.
 
 An authenticated DR1 CAN observation returned `ACK_ERROR Invalid_Command (01)`
-for `READ_REMOTES`, so that read is limited to the QT6 products recovered from
-the legacy caller and blocked locally for other units. `BUMP_TEST` with its
+for `READ_REMOTES`, so that read is limited to QT6 RED (the only model the
+recovered installer caller exposes it on) and blocked locally for other units. `BUMP_TEST` with its
 active payload returned `ACK_ERROR Invalid_Mode (03)` outside the permitted
 state; the recovered Installer caller covers QT6 and DR1 CAN products but
 reaches the active bump-test workflow only in Installer mode. KARR Key retains the

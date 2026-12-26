@@ -143,6 +143,12 @@ class RecoveredWorkflowCatalogTest {
         assertTrue(ops.none { operation -> operation.command == QtCommand.LEARN_DOORS })
         // The bump test (and its stop) is a per-unit interactive self-test, not a fleet action.
         assertTrue(ops.none { operation -> operation.command == QtCommand.BUMP_TEST })
+        // Remote learn/test need someone pressing a fob, and clearing erases every paired fob.
+        assertTrue(ops.none { operation -> operation.command == QtCommand.REMOTE_LEARN })
+        assertTrue(ops.none { operation -> operation.command == QtCommand.REMOTE_TEST_MODE })
+        assertTrue(ops.none { operation -> operation.command == QtCommand.CLEAR_REMOTES })
+        // Reading the learned remotes is a plain read and stays.
+        assertTrue(ops.any { operation -> operation.command == QtCommand.READ_REMOTES })
         // The default auto-connect operation stays available.
         assertTrue(ops.any { operation -> operation.id == "read-state" })
         // Reads are listed before commands.
@@ -354,11 +360,19 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
-    fun learnedRemoteReadIsLimitedToRecoveredQt6Models() {
+    fun learnedRemoteReadIsAnInstallerReadLimitedToQt6Red() {
         val action = RecoveredWorkflowCatalog.operations.single { operation ->
             operation.command == QtCommand.READ_REMOTES
-        }.bindings.first().action
+        }.bindings.single().action
 
+        assertEquals("KARR Installer 1.39 managed caller", action.source)
+        assertEquals(setOf(KarrUnitModel.QT6_RED), action.modelRequirement?.supportedModels)
+        assertTrue(
+            action.compatibilityWith(
+                KarrUnitModel.QT6_BLUE,
+                KarrDeviceMode.USER,
+            ) is RecoveredModelCompatibility.Unsupported,
+        )
         assertTrue(
             action.compatibilityWith(
                 KarrUnitModel.DR1_CAN,
@@ -561,14 +575,42 @@ class RecoveredWorkflowCatalogTest {
     }
 
     @Test
-    fun remoteTestModeIsADealerFloorStartStopOperation() {
+    fun remoteTestModeIsAnInstallerOnlyQt6RedStartStopOperation() {
         val operations = RecoveredWorkflowCatalog.operations
             .filter { operation -> operation.command == QtCommand.REMOTE_TEST_MODE }
 
         assertEquals(listOf(listOf(1), listOf(0)), operations.map { operation -> operation.payload })
         operations.forEach { operation ->
             assertTrue(operation.mutating)
-            assertEquals(UserRole.DEALER, operation.lowestRole)
+            assertEquals(UserRole.INSTALLER, operation.lowestRole)
+            val binding = operation.bindings.single()
+            assertEquals("installer.tests", binding.feature.id)
+            assertEquals("KARR Installer 1.39 managed caller", binding.action.source)
+            assertEquals(
+                setOf(KarrUnitModel.QT6_RED),
+                binding.action.modelRequirement?.supportedModels,
+            )
+        }
+    }
+
+    @Test
+    fun remoteLifecycleActionsAreAttributedToTheirCallersAndLimitedToQt6Red() {
+        val dealer = RecoveredWorkflowCatalog.actionsFor("dealer.remotes")
+        assertEquals(
+            listOf("start-remote-learning", "stop-remote-learning", "clear-remotes"),
+            dealer.map(RecoveredDeviceAction::id),
+        )
+        assertTrue(dealer.all { it.source == "KARR BT Dealer 3.131 managed caller" })
+
+        val customer = RecoveredWorkflowCatalog.actionsFor("customer.remote_learning")
+        assertEquals(
+            listOf("start-remote-learning", "stop-remote-learning"),
+            customer.map(RecoveredDeviceAction::id),
+        )
+        assertTrue(customer.all { it.source == "KARR BT 2.15 managed caller" })
+
+        (dealer + customer).forEach { action ->
+            assertEquals(setOf(KarrUnitModel.QT6_RED), action.modelRequirement?.supportedModels)
         }
     }
 
@@ -727,7 +769,7 @@ class RecoveredWorkflowCatalogTest {
         // binding, so they confirm before the sweep broadcasts them to every unit it finds).
         assertTrue(sweep.filterNot { it.mutating }.none { it.requiresSendConfirmation })
         assertEquals(
-            setOf("clear-remotes", "reset-to-default", "lock-doors-00", "silent-lock-00", "clear-violations"),
+            setOf("reset-to-default", "lock-doors-00", "silent-lock-00", "clear-violations"),
             sweep.filter { it.requiresSendConfirmation }.map { it.id }.toSet(),
         )
     }

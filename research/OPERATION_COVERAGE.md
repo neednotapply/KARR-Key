@@ -588,7 +588,7 @@ hatch: it carries only commands QTAP never sends a user — parked/dangerous/out
 no recovered user-facing caller (secure-key, VIN, elite-mode, door-change, CAN/bootload transfers,
 debug and unit-emitted marker codes). The last researched console preset, Remote_Test_Mode (58), is
 confirmed defined-but-never-sent by QTAP (EnumQTCommand.cs:63 only; its Start/Stop payloads were
-recovered from the dealer/installer APKs, no longer on hand), so it stays a preset rather than a
+recovered from the installer APK, no longer on hand), so it stays a preset rather than a
 guided operation whose role and gating we could no longer source faithfully.
 
 Two differences surfaced by the same pass, under verification next (NOT hex gaps):
@@ -659,10 +659,10 @@ rows leave the console cleanly; the remaining 30 can only *lose their interactiv
 guided operations.
 
 **Promotable (recovered caller + concrete payload → guided no-hex surface).**
-- **REMOTE_TEST_MODE** — a start/stop RF remote-test window, recovered from the dealer and installer
-  apps. Becomes two one-tap operations over the recovered start/stop bytes, mirroring the existing
-  remote-learning start/stop pair. Floor: Dealer (the recovered callers lived in the dealer/installer
-  apps).
+- **REMOTE_TEST_MODE** — a start/stop RF remote-test window, recovered from the installer app only
+  (the dealer app never sends it). Becomes two one-tap operations over the recovered start/stop bytes,
+  mirroring the existing remote-learning start/stop pair. Floor: Installer (the only recovered caller),
+  QT6 RED only.
 - **SNOW_MODE** — the dealer "snow mode" temporary reduced-sensitivity window, recovered byte-exact
   from the dealer app's set/query callers: a set carrying a one-byte duration in hours, and an
   empty-payload query. The duration makes this a small no-hex editor (a duration field plus a query
@@ -733,10 +733,10 @@ Either way the raw-hex surface disappears for every command that has a real reco
 the substance of the goal.
 
 **Provenance caveat (SNOW_MODE, REMOTE_TEST_MODE).** Their payloads were recovered from
-dealer/installer decompiles that are no longer on hand. The bytes are preserved in-code and attested
-here, which meets the closing-rule bar (confirmed caller + concrete payload); but because the
-original managed decompiles cannot be re-opened, their Dealer role/gating is inferred from which app
-held the caller, not re-verified line-by-line.
+dealer (SNOW_MODE) and installer (REMOTE_TEST_MODE) decompiles that are no longer on hand. The bytes
+are preserved in-code and attested here, which meets the closing-rule bar (confirmed caller + concrete
+payload); each operation's role follows the app that held the caller (Dealer for SNOW_MODE, Installer
+for REMOTE_TEST_MODE).
 
 **Implementation status.** The promotions, editor routing, reclassification and drops land in the
 apps as small increments (guided-operation catalog + console filter + protocol-layer profile); the
@@ -779,8 +779,9 @@ identity and armed state (Read_Mode), the full per-model settings layouts (Read_
 the violation-inhibit bitmap (Read_Violation_Inhibit), the violation history with each entry's
 trigger source and age (Read_Violations), live vehicle events by input source (Vehicle_Event),
 vehicle battery voltage (Read_VehicleBatteryVoltage), CAN-controller fault flags
-(Check_CAN_Errors), the CAN read flag (CAN_ReadFlag), learned remotes (Read_Remotes), and the
-deliberately-undecoded remote-learnt push. In several cases our decoder is a superset: the
+(Check_CAN_Errors), the CAN read flag (CAN_ReadFlag), and the deliberately-undecoded
+remote-learnt push. (Read_Remotes is decoded too, but its parse site is the installer app's
+RemoteModel, not QTAP — see the remote-lifecycle correction below.) In several cases our decoder is a superset: the
 Vehicle_Event dispatcher reproduces the installer's fuller HandleVehicleEvents (door, bump,
 valet and bus detail), which the customer app only partially implements.
 
@@ -1739,3 +1740,55 @@ wiring is covered only indirectly (the shared patch/verify/gate logic is unit-te
 Verified: `:shared:protocol:test` (193) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` +
 `:android:auto:testDebugUnitTest` (76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL. Firmware and Android Auto source
 are untouched.
+
+## Update 2026-12-25 (cont.) — Remote lifecycle: provenance, QT6-RED gating, sweep safety
+
+A 3-agent map (recover the remote flows from all three decompiled apps; map what our catalog already exposes;
+adversarially verify the attribution claims) established the true caller of every remote opcode first-hand, then one
+builder applied the corrections and an independent Opus pass reviewed the diff (clean on all of: attribution
+completeness, gating, sweep invariant, test non-vacuity, dead-code/fail-closed, the Auto send-gate, and provenance
+honesty). This is a correctness pass — every remote opcode was already decoded and exposed; only *who* calls it, *which
+unit* it is offered on, and *whether it belongs in the unattended sweep* were wrong.
+
+**Verified caller truth (opcode → the app(s) that actually send it, all QT6 RED only):**
+- `REMOTE_LEARN` (53, start [1]/stop [0]) — CUSTOMER (QTAP `btnLearnRemotes_Click`) and DEALER
+  (`UnitSettingsRefreshed.btnLearnRemotes_Clicked`). Shown only for QT6 RED (customer ProductCode contains `QTRED`;
+  dealer `UnitType.TypeEnum == 3`). The installer never sends it.
+- `CLEAR_REMOTES` (56, no payload) — DEALER only (`btnClearRemotes_Clicked`), QT6 RED, destructive.
+- `READ_REMOTES` (57) — INSTALLER only (`btnViewRemotes_Click` sends it; the 8×5-byte `RemoteModel` response parser is
+  installer-only). The customer app has neither a sender nor a parser; the dealer app never sends 57.
+- `REMOTE_TEST_MODE` (58, start [1]/stop [0]) — INSTALLER only (`btnTestRemotes_Click`), QT6 RED, ~42 s app-side window.
+- `REMOTE_LEARN_TIMEOUT` (55) and `REMOTE_DEBUG` (59) — enum-only in every app, never transmitted; correctly remain
+  unexposed as operations.
+
+**Corrections applied:**
+- `READ_REMOTES` was sourced `CUSTOMER_SOURCE` and gated to all four recovered QT6 models. Both were wrong: re-sourced
+  to `INSTALLER_SOURCE` (its only real caller/parser) and narrowed to QT6 RED. Its role floor therefore moves from
+  Dealer to Installer. It lives only under `installer.checks`.
+- `REMOTE_TEST_MODE` was sourced `DEALER_SOURCE` under `dealer.remotes`, but the dealer app never sends opcode 58 and it
+  had **no installer-surface home at all**. Re-homed to `installer.tests` with `INSTALLER_SOURCE`, QT6 RED.
+- `dealer.remotes` previously carried read + test + learn + clear (a shared six-op list). Trimmed to exactly what the
+  dealer app calls — learn start/stop and clear — with `DEALER_SOURCE`, QT6 RED. (The earlier "remote management is
+  installer-only" framing was **refuted**: learn and clear are genuine dealer operations; only read and test are
+  installer-only.)
+- Every remote operation (customer learn, dealer learn + clear, installer read + test) is now gated to `QT6_RED_ONLY`,
+  matching all three originals, which expose remote UI only on QT6 RED. On Android Auto the learn ops ride the customer
+  binding and the gate is enforced at send time (`CarCommandExecutor` returns `Blocked` on a non-RED unit), not merely
+  greyed out.
+- `REMOTE_LEARN`, `REMOTE_TEST_MODE` and `CLEAR_REMOTES` are excluded from the unattended auto-connect sweep (an
+  interactive learn/test window needs someone pressing a fob; a clear erases every paired fob) — joining the existing
+  bump-test / door-learn / snow-mode exclusions. `READ_REMOTES` stays in the sweep (a plain read). The
+  destructive-sweep-confirm set correctly drops `clear-remotes`.
+
+**User-facing consequence (flagged):** these ops no longer appear on a DR1 (or any non-RED) unit. This is grounded — no
+original app offers RF-remote functions outside QT6 RED, and the DR1 has no confirmed RF-remote support
+(dr1_field_compatibility.md). It is trivially reversible (widen the gate) if a hardware capture later shows a DR1 does
+respond. No decode or opcode was removed; only the surfacing was corrected.
+
+Also corrected the stale inline claims this surfaced: the "parse sites in QTAP" list no longer includes `Read_Remotes`
+(its parser is the installer's `RemoteModel`), the REMOTE_TEST_MODE promotable/caveat notes now read installer-only, and
+`DEVELOPMENT.md` + `HARDWARE_CAPTURE_PLAN.md` now say READ_REMOTES is QT6 RED / installer-access.
+
+Verified: `:shared:protocol:test` (194) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` +
+`:android:auto:testDebugUnitTest` (76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL. Firmware untouched; no Android
+Auto source change was needed (the existing policy honors the model gate).

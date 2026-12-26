@@ -17,7 +17,7 @@ repo's `dr1_field_compatibility.md` (capture of 2026-08-17).
 QT differences the app encodes that session B can observe with reads alone:
 
 - Settings blob layout differs per QT6 variant (22 bytes; 23 on QT6 BLUE).
-- `READ_REMOTES` is offered only on the four QT6 variants (eight 5-byte records expected).
+- `READ_REMOTES` is offered only on QT6 RED (eight 5-byte records expected).
 - The violation-inhibit driver-door bit is bit 4 on QT6 CAN and bit 1 elsewhere. A read shows the
   mask; proving the mapping needs a write, which is out of scope.
 - The customer app queries `CAN_READ_FLAG` on QT6 CAN v42 or later. The flag's meaning is unknown.
@@ -73,7 +73,7 @@ Corrections to the group names used when planning this session:
    must never reach a vehicle on its own, especially with any other unit in range.
 4. Power off any M5Stick running the KARR firmware. Its AutoSweep can sound the siren.
 5. Have the keys for the roles you need. `Read specific unit setting` needs installer access.
-   The CAN reads and `Read learned remotes` need dealer or installer access.
+   The CAN reads need dealer or installer access; `Read learned remotes` needs installer access.
 6. Carry the mechanical key and a working fob **on your person**, not in the car.
 7. Vehicle outdoors or in open air, in Park, parking brake on, nobody inside or in the trunk,
    not needed for the next few hours.
@@ -285,7 +285,7 @@ DR1 status: `OK`, `REJ xx`, `silent`, `open` (never captured). Session B treats 
 | [ ] | CAN_READ_FLAG | 0x13 | 1 | OK | G | byte | Meaning unknown |
 | [ ] | CHECK_CAN_ERRORS | 0x2A | 1 | open | G | all bytes | |
 | [ ] | READ_SPECIFIC_SETTING | 0x02 | 0 | partial | G | per selector | `0C 0D 0F 10 11 12 13` open |
-| [ ] | READ_REMOTES | 0x39 | 0 | blocked | G | full frame | QT6 only; redact serials |
+| [ ] | READ_REMOTES | 0x39 | 0 | blocked | G | full frame | QT6 RED only; redact serials |
 | [ ] | READ_IO_PROTECTION | 0x41 | 0 | OK | G | byte | Recheck optional |
 | [ ] | READ_RESET_CAUSE | 0x40 | 0 | OK | G | bytes | Recheck optional |
 | [ ] | GET_TILT_SENSITIVITY | 0x32 | 0 | OK | G | byte | Recheck optional |

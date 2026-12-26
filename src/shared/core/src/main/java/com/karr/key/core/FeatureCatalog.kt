@@ -129,7 +129,7 @@ object FeatureCatalog {
         feature(
             "dealer.remotes",
             "Remotes",
-            "Review and manage authorized unit remotes.",
+            "Learn and clear authorized unit remotes.",
             "Unit service",
             UserRole.DEALER,
             Capability.DEALER_DEVICE_SERVICE,
@@ -189,7 +189,7 @@ object FeatureCatalog {
         feature(
             "installer.tests",
             "Validation tests",
-            "Run recovered bump, arm/disarm, trunk, and experimental alarm-output tests.",
+            "Run recovered bump, arm/disarm, trunk, remote, and experimental alarm-output tests.",
             "Validation",
             UserRole.INSTALLER,
             Capability.INSTALLER_FITMENT,

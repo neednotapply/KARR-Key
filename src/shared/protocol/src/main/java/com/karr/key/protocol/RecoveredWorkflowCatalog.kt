@@ -395,6 +395,7 @@ object RecoveredWorkflowCatalog {
                 command = QtCommand.REMOTE_LEARN,
                 payload = listOf(1),
                 source = CUSTOMER_SOURCE,
+                modelRequirement = QT6_RED_ONLY,
             ),
             mutate(
                 id = "stop-remote-learning",
@@ -403,6 +404,7 @@ object RecoveredWorkflowCatalog {
                 command = QtCommand.REMOTE_LEARN,
                 payload = listOf(0),
                 source = CUSTOMER_SOURCE,
+                modelRequirement = QT6_RED_ONLY,
             ),
         ),
         "customer.diagnostics" to commonDiagnostics + recoveredInfoReads,
@@ -429,7 +431,34 @@ object RecoveredWorkflowCatalog {
             ),
             read("read-state", "Read ignition, door, and movement state", QtCommand.READ_STATE),
         ),
-        "dealer.remotes" to remoteServiceActions(DEALER_SOURCE),
+        "dealer.remotes" to listOf(
+            mutate(
+                id = "start-remote-learning",
+                label = "Start remote learning",
+                description = "Places the connected unit into recovered remote-learning mode.",
+                command = QtCommand.REMOTE_LEARN,
+                payload = listOf(1),
+                source = DEALER_SOURCE,
+                modelRequirement = QT6_RED_ONLY,
+            ),
+            mutate(
+                id = "stop-remote-learning",
+                label = "Stop remote learning",
+                description = "Stops recovered remote-learning mode.",
+                command = QtCommand.REMOTE_LEARN,
+                payload = listOf(0),
+                source = DEALER_SOURCE,
+                modelRequirement = QT6_RED_ONLY,
+            ),
+            mutate(
+                id = "clear-remotes",
+                label = "Clear learned remotes",
+                description = "Clears remotes stored by the connected unit.",
+                command = QtCommand.CLEAR_REMOTES,
+                source = DEALER_SOURCE,
+                modelRequirement = QT6_RED_ONLY,
+            ),
+        ),
         "dealer.violations" to violationActions(DEALER_SOURCE),
         "dealer.diagnostics" to commonDiagnostics + recoveredInfoReads + recoveredCanReads,
         "installer.unit" to commonIdentityReads + recoveredIdentityReads,
@@ -614,6 +643,24 @@ object RecoveredWorkflowCatalog {
                 singleShot = true,
                 experimental = true,
             ),
+            mutate(
+                id = "start-remote-test",
+                label = "Start remote test",
+                description = "Starts recovered RF remote-test mode.",
+                command = QtCommand.REMOTE_TEST_MODE,
+                payload = listOf(1),
+                source = INSTALLER_SOURCE,
+                modelRequirement = QT6_RED_ONLY,
+            ),
+            mutate(
+                id = "stop-remote-test",
+                label = "Stop remote test",
+                description = "Stops recovered RF remote-test mode.",
+                command = QtCommand.REMOTE_TEST_MODE,
+                payload = listOf(0),
+                source = INSTALLER_SOURCE,
+                modelRequirement = QT6_RED_ONLY,
+            ),
         ),
         "installer.immobilizer_test" to listOf(
             mutate(
@@ -787,7 +834,8 @@ object RecoveredWorkflowCatalog {
      * switches (CHANGE_MODE) — a mode change now happens implicitly, driving a unit to a selected
      * command's required mode before sending, rather than being chosen on its own — and the
      * door-learn steps, a per-unit physically-interactive calibration sequence rather than a
-     * fleet action.
+     * fleet action. The bump test, snow mode and the remote learn/test/clear operations are
+     * likewise left out (see the filters below).
      */
     val autoConnectOperations: List<RecoveredDeviceOperation> by lazy {
         operations
@@ -805,6 +853,12 @@ object RecoveredWorkflowCatalog {
             .filterNot { operation -> operation.command == QtCommand.BUMP_TEST }
             // Snow mode: the set needs a user-entered duration, so it is not a blanket fleet action.
             .filterNot { operation -> operation.command == QtCommand.SNOW_MODE }
+            // Remote learning and remote test open an interactive window on one unit (someone has
+            // to press a fob), and clearing remotes erases every paired fob: none belongs in an
+            // unattended sweep.
+            .filterNot { operation -> operation.command == QtCommand.REMOTE_LEARN }
+            .filterNot { operation -> operation.command == QtCommand.REMOTE_TEST_MODE }
+            .filterNot { operation -> operation.command == QtCommand.CLEAR_REMOTES }
             .sortedWith(compareBy({ operation -> operation.category != "Reads" }, { it.label }))
     }
 
@@ -836,49 +890,6 @@ object RecoveredWorkflowCatalog {
                 "but cannot display the current one. Reading it back is a tracked research item."
         else -> null
     }
-
-    private fun remoteServiceActions(source: String) = listOf(
-        readRemotes(),
-        mutate(
-            id = "start-remote-learning",
-            label = "Start remote learning",
-            description = "Places the connected unit into recovered remote-learning mode.",
-            command = QtCommand.REMOTE_LEARN,
-            payload = listOf(1),
-            source = source,
-        ),
-        mutate(
-            id = "stop-remote-learning",
-            label = "Stop remote learning",
-            description = "Stops recovered remote-learning mode.",
-            command = QtCommand.REMOTE_LEARN,
-            payload = listOf(0),
-            source = source,
-        ),
-        mutate(
-            id = "clear-remotes",
-            label = "Clear learned remotes",
-            description = "Clears remotes stored by the connected unit.",
-            command = QtCommand.CLEAR_REMOTES,
-            source = source,
-        ),
-        mutate(
-            id = "start-remote-test",
-            label = "Start remote test",
-            description = "Starts recovered RF remote-test mode.",
-            command = QtCommand.REMOTE_TEST_MODE,
-            payload = listOf(1),
-            source = source,
-        ),
-        mutate(
-            id = "stop-remote-test",
-            label = "Stop remote test",
-            description = "Stops recovered RF remote-test mode.",
-            command = QtCommand.REMOTE_TEST_MODE,
-            payload = listOf(0),
-            source = source,
-        ),
-    )
 
     private fun violationActions(source: String) = listOf(
         read("read-violations", "Read violations", QtCommand.READ_VIOLATIONS),
@@ -918,8 +929,11 @@ object RecoveredWorkflowCatalog {
             QtCommand.READ_VIOLATIONS,
             QtCommand.CAN_READ_FLAG,
             QtCommand.CHECK_CAN_ERRORS,
-            QtCommand.READ_REMOTES,
             -> CUSTOMER_SOURCE
+            // Caller-recovered from the installer client only: btnViewRemotes_Click sends it, the
+            // 8x5-byte RemoteModel response parser is installer-only, and no customer or dealer
+            // caller exists.
+            QtCommand.READ_REMOTES -> INSTALLER_SOURCE
             // Hardware-confirmed only: no managed caller recovered, but confirmed responding on a
             // real DR1 CAN unit (see HARDWARE_DR1_SOURCE / dr1_field_compatibility.md).
             QtCommand.READ_SERIAL,
@@ -947,7 +961,7 @@ object RecoveredWorkflowCatalog {
         id = "read-remotes",
         label = "Read learned remotes",
         command = QtCommand.READ_REMOTES,
-        modelRequirement = RECOVERED_QT6_MODELS,
+        modelRequirement = QT6_RED_ONLY,
     )
 
     private fun mutate(
