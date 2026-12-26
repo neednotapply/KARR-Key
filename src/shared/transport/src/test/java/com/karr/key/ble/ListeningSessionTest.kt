@@ -1,9 +1,13 @@
 package com.karr.key.ble
 
+import com.karr.key.protocol.PacketParseResult
 import com.karr.key.protocol.QtCommand
 import com.karr.key.protocol.QtProtocolCodec
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ListeningSessionTest {
@@ -41,6 +45,42 @@ class ListeningSessionTest {
         assertNull(
             listeningSessionAfter(testing, QtCommand.REMOTE_TEST_MODE, listOf(0), unit, 2_000L),
         )
+    }
+
+    @Test
+    fun stopPacketCarriesTheSessionsCommandWithPayloadZero() {
+        for (command in listOf(QtCommand.REMOTE_LEARN, QtCommand.REMOTE_TEST_MODE)) {
+            val packet = ListeningSession(command, unit, startedAtMillis = 0L).stopPacket()
+
+            assertArrayEquals(QtProtocolCodec.generateOriginal(command, byteArrayOf(0)), packet)
+            val parsed = (QtProtocolCodec.parse(packet) as PacketParseResult.Success).packet
+            assertEquals(command, parsed.command)
+            assertArrayEquals(byteArrayOf(0), parsed.payload)
+        }
+    }
+
+    @Test
+    fun stopPacketIsTheStopThatEndsTheSession() {
+        for (command in listOf(QtCommand.REMOTE_LEARN, QtCommand.REMOTE_TEST_MODE)) {
+            val active = ListeningSession(command, unit, startedAtMillis = 0L)
+            val parsed = (QtProtocolCodec.parse(active.stopPacket()) as PacketParseResult.Success).packet
+            val payload = parsed.payload.map { it.toInt() and 0xFF }
+
+            assertNull(listeningSessionAfter(active, command, payload, unit, 2_000L))
+        }
+    }
+
+    @Test
+    fun targetsOnlyTheReadyUnitTheSessionStartedOn() {
+        val active = start(QtCommand.REMOTE_LEARN)!!
+
+        assertTrue(active.targetsReadyUnit(BleSessionState.Ready(address = unit, name = null)))
+        assertFalse(
+            active.targetsReadyUnit(
+                BleSessionState.Ready(address = "00:00:00:00:00:02", name = null),
+            ),
+        )
+        assertFalse(active.targetsReadyUnit(BleSessionState.Idle))
     }
 
     @Test

@@ -93,6 +93,8 @@ import com.karr.key.ble.shouldConnectFavorite
 import com.karr.key.ble.vehicleEvents
 import com.karr.key.ble.ListeningSession
 import com.karr.key.ble.listeningSessionAfter
+import com.karr.key.ble.stopPacket
+import com.karr.key.ble.targetsReadyUnit
 import com.karr.key.protocol.QtCommand
 import com.karr.key.core.KarrTrace
 import com.karr.key.core.ResearchAccess
@@ -105,6 +107,7 @@ import com.karr.key.data.LocalMapHistoryStore
 import com.karr.key.data.LocalOperationStore
 import com.karr.key.data.KeyRepository
 import com.karr.key.data.MapHistoryImportSummary
+import com.karr.key.data.journalRemoteStop
 import com.karr.key.protocol.DeviceKeyPurpose
 import com.karr.key.protocol.DeviceKeyProvisioning
 import com.karr.key.protocol.KarrDeviceMode
@@ -117,6 +120,7 @@ import com.karr.key.protocol.QtResponseDecoder
 import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -129,6 +133,7 @@ private const val UCSD_SECURITY_RESEARCH_URL =
 internal const val WATCH_DOGS_MODE_URL = "https://fuckyou.gay/?KARR-Key"
 private const val WATCH_DOGS_MODE_TAPS = 7
 private const val WATCH_DOGS_COUNTDOWN_MILLIS = 2_500L
+private const val LISTENING_STOP_TIMEOUT_MILLIS = 3_000L
 
 internal data class WatchDogsModeProgress(
     val nextTapCount: Int,
@@ -1165,6 +1170,9 @@ private fun OperationsRouteContent(
         )
     }
     var executingOperationId by remember { mutableStateOf<String?>(null) }
+    // Host-level, so a Dismiss's stop send outlives the panel it removes.
+    val listeningStopScope = rememberCoroutineScope()
+    val listeningStopExchange = remember(controller) { BleCommandExchange(controller) }
     fun onCommandAcknowledged(command: QtCommand, payload: List<Int>, address: String, sentAtMillis: Long) {
         listeningState.value = listeningSessionAfter(
             listeningState.value,
@@ -1272,12 +1280,37 @@ private fun OperationsRouteContent(
         },
         listeningPanel = {
             listeningState.value
-                ?.takeIf { it.unitAddress == (bleState as? BleSessionState.Ready)?.address }
+                ?.takeIf { it.targetsReadyUnit(bleState) }
                 ?.let { session ->
                     ListeningPushPanel(
                         session = session,
                         log = vehicleEventLog,
-                        onDismiss = { listeningState.value = null },
+                        onDismiss = {
+                            val active = listeningState.value
+                            if (active != null && active.targetsReadyUnit(bleState)) {
+                                // The same journal scope an executed operation records.
+                                val connectedScope =
+                                    (bleState as? BleSessionState.Ready)?.let { it.name ?: it.address }
+                                        ?: "no-ready-device"
+                                listeningStopScope.launch {
+                                    val result = runCatching {
+                                        listeningStopExchange.sendAndAwait(
+                                            packet = active.stopPacket(),
+                                            expectedCommand = active.command,
+                                            acceptGenericAck = true,
+                                            timeoutMillis = LISTENING_STOP_TIMEOUT_MILLIS,
+                                        )
+                                    }.getOrNull() ?: return@launch
+                                    // A completed send is still recorded if the route is left now.
+                                    withContext(NonCancellable) {
+                                        journalRemoteStop(active.command, result, connectedScope) {
+                                            operationStore
+                                        }
+                                    }
+                                }
+                            }
+                            listeningState.value = null
+                        },
                     )
                 }
         },

@@ -1,6 +1,7 @@
 package com.karr.key.ble
 
 import com.karr.key.protocol.QtCommand
+import com.karr.key.protocol.QtProtocolCodec
 
 /**
  * A "listening" command (remote test or remote learning) that the unit acknowledged, after which
@@ -32,6 +33,19 @@ fun listeningSessionAfter(
         else -> current
     }
 }
+
+/** Whether the link is ready on the unit this session was started on. */
+fun ListeningSession.targetsReadyUnit(bleState: BleSessionState): Boolean =
+    unitAddress == (bleState as? BleSessionState.Ready)?.address
+
+/**
+ * The stop that ends this listening session: the same command carried with payload 0 — the stop
+ * both REMOTE_LEARN and REMOTE_TEST_MODE use (see [listeningSessionAfter]). This only builds the
+ * packet; a caller in the UI layer sends it on the live link. [ListeningSession] itself still sends
+ * nothing.
+ */
+fun ListeningSession.stopPacket(): ByteArray =
+    QtProtocolCodec.generateOriginal(command, byteArrayOf(0))
 
 /**
  * The entries of the newest-first unit event [log] received since this session's start was sent, so
