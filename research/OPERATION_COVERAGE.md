@@ -1519,3 +1519,40 @@ correctness or regression defect; its one cosmetic nit (the read-back screen's h
 commit. The empirical no-misfire behavior still wants an on-device check at the next COM8 reflash (the device is
 unplugged this session), but the mechanism is source-verified, so it ships build-verified. Committed `8387b0c`,
 pushed to main.
+
+## Update 2026-12-25 (cont.) — Android map persists sightings after a mid-session location grant (field-reported pin loss)
+
+Field report: the user scanned their own and a neighbour's unit, kept scanning while walking out of range, and the
+pins vanished from the phone map. Root-caused to the map's persistence path, **not** to scan-list staleness (the
+live list's 10s `DiscoveryFreshness` prune never reaches the map layer). Map history has two independent location
+consumers: the Map screen's own tracker, which draws the live pins, and an app-level recorder in `KarrKeyApp` that
+writes every sighting to the encrypted map-history store during ANY scan on ANY tab. The recorder's tracker was
+started by a one-shot `DisposableEffect(context)` that checked `hasForegroundLocationPermission()` exactly once at
+first composition, keyed on the stable Activity context. So a location permission granted AFTER launch — via the
+Map's "Enable location" button, or an "Only this time" grant Android drops between sessions — never started the
+recorder's tracker. With `recorderLocation` null, every sighting was discarded at `recorderLocation ?:
+return@collect` and nothing was persisted, while the Map screen's own tracker still drew live pins. Those unsaved
+pins then disappeared on the next Map rebuild (tab switch, rotation, process death) — exactly the reported symptom.
+The Android Auto map (loads stored history once) and the desktop map (shows only stored/imported history) do not
+have this fault.
+
+- **Persistence fix (`76fb478`):** the recorder re-checks `hasForegroundLocationPermission()` on each `ON_RESUME`
+  (every real grant path — the system permission dialog and a trip to Settings both resume the activity) via a
+  `LifecycleEventObserver`, and keys the tracker's `DisposableEffect` on the result, so a grant at any time starts
+  recording and a revoke stops it. No behaviour change when permission is already held at launch.
+- **Live-tracker follow-up (`1203ba7`):** the Map screen's own tracker (blue dot + live pins) had the identical
+  one-shot pattern — `locationGranted` was set only at first composition and in the in-app button callback, so a
+  Settings grant did not light it up until a rebuild. The same `ON_RESUME` re-check was applied for parity; its
+  `DisposableEffect(locationGranted)` already gated start/stop, so no other change.
+
+An adversarial Opus review of the persistence fix returned SAFE TO COMMIT: the `ON_RESUME` re-check fires on every
+realistic grant path (the permission dialog and Settings both resume the activity; only developer `adb pm grant`
+avoids a resume); `mutableStateOf`'s structural-equality write-coalescing plus the effect's key-change gating mean
+no stop/start thrash while permission stays granted; `start()`/`stop()` pair correctly across flips and
+`removeUpdates` on a never-started tracker is a documented no-op; the already-granted-at-launch path is unchanged;
+all `recorderLocation`/`locationGranted` reads and writes are main-thread, so the recorder coroutine sees no race.
+It rated the secondary "reload race" (a live sighting arriving during the Map's slow decrypt-on-open load being
+clobbered by `history = loaded` / `estimates = emptyList()`) a transient, self-healing display gap — the data is
+already on disk and reappears on the next sighting or rebuild — so a low-priority, pre-existing, separate issue,
+not bundled here. Verified: `:android:app:testDebugUnitTest` + `:android:app:assembleDebug` BUILD SUCCESSFUL on
+both commits. Both pushed to main.
