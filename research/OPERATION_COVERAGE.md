@@ -1796,3 +1796,75 @@ Also corrected the stale inline claims this surfaced: the "parse sites in QTAP" 
 Verified: `:shared:protocol:test` (194) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` +
 `:android:auto:testDebugUnitTest` (76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL. Firmware untouched; no Android
 Auto source change was needed (the existing policy honors the model gate).
+
+## Update 2026-12-26 — Recovered install-finish & door-learn flows (structure, guards, build decisions)
+
+After the remote lifecycle and the settings-write wizard landed, a fresh decompile-grounded re-map (one agent to
+investigate, an independent adversarial pass to verify) asked whether any remaining *flow* — a multi-step original-app
+sequence, not a single opcode — is still a shippable gap. The decode/opcode surface was already exhausted; this looked
+only at STRUCTURE (the user's standing complaint that recovered sequences are flattened into out-of-order buttons). The
+result was one small shippable prompt (now shipped) and a set of larger flows deliberately left unbuilt. All cites below
+are first-hand against the installer 1.39 managed decompile (`FRMSWTBLEInstaller`), regeneratable from the committed
+APKs via `managed-decompile/extract_managed.py`. Recorded here so the recovered structure and the decisions survive the
+temporary scratchpad decompile.
+
+**Door-learn wire warnings — SHIPPED (app commit c972a95).** The original's door-learn is not a wizard: it is the four
+`LEARN_DOORS` selectors we already expose (0 wired doors / 1 trunk / 3 dome-light-fade confirm / 4 arm-disarm learn) plus
+two warnings the button handlers raise before sending. `btnLearnDoor` (`:16226`) does
+`DisplayAlert("Warning", "Learning Doors Requires the door wire to be connected. Continue?", "Yes", "No")`;
+`btnLearnTrunk_Click` (`:19321`) asks the trunk equivalent. Our two ops sent with no confirmation at all. Added a
+per-operation `confirmationPrompt` on `RecoveredDeviceAction` carrying each string verbatim; `requiresSendConfirmation`
+derives from it (so it cannot drift from the classification); the shared `ConfirmActionDialog` leads with the original
+question, then our command/layer detail. Selectors 3 and 4 send with no `DisplayAlert` in the original
+(`btnDomeLightOkay_Clicked` → `[3]`, `btnLearnArmDisarm_Click` → `[4]`), so they stay unprompted — no invented text. A
+fail-fast invariant now requires every binding of an operation to agree on the prompt, so the operation-level prompt and
+the per-binding gate can never diverge. Installer mode, wired QT6 only; stays out of the sweep and not surfaced in
+Android Auto (customer-binding ops only).
+
+**Install-finish — recovered in full, deliberately NOT built.** `btnFinish_Click` (`:18991`–`:19049`) is the installer's
+end-of-fitment sequence:
+- *Guard — ignition off:* refuses while `lblIgnitionFinal.Text == "On (switch off to finish fitment)"` ("Please switch
+  off the ignition before finishing the installation.").
+- *Guard — connected:* refuses while the link is reconnecting.
+- *Model tweak:* for CAN/Green units a dealer-arm-type index of 1 sets `validationConditions.IgnoreDoors`.
+- *Guard — all tests passed:* `if (!validationConditions.Finished())` it refuses and names the missing tests via
+  `GetMissing()`.
+- *Writes:* `install`/`replace` → `Send(Write_Vin, UTF8(vehicleVin.ToUpper()))`; `repair` → requires a fault reason
+  (`ddlFault`) then `Send(Write_all_settings, AlarmSettings.GetBytes())`.
+- *Mode + verify:* then `CheckMode()` (async) does `if (currentmode != EnumQTMode.Dealer) Send(Change_Mode, { 1 })` and
+  re-reads, resending until the unit reports Dealer.
+
+CORRECTION to an earlier assumption: install-finish ends in **Dealer** mode, not User. `Change_Mode { 1 }` is Dealer
+(`KarrDeviceMode.DEALER.code == 1`; `{ 2 }` is User, used on the service-return path at `:14865`). *Why not built:* it
+chains three destructive, never-hardware-tested writes (`Write_Vin` + `Write_all_settings` + `Change_Mode`); a faithful
+version depends on the installer's full physical test checklist (`validationConditions.Finished()`), and a version that
+dropped that guard would be *less* safe than the original; and the real close also waits on a Webhouse server response
+before `Disconnect_BT`. The component ops already exist individually (`WRITE_VIN` is raw-console-only, settings go
+through the write wizard, the mode switches are their own operations) — only the guarded sequence is unbuilt, by choice.
+It needs dealer/installer keys, the server, and a real unit to attempt responsibly.
+
+**Auto-reset on a fresh install — recovered, deliberately NOT copied.** `DefaultResetCheck` (`:17765`): on an `install`
+job where `TransparentData.InstallResetCheck` is still false, it auto-sends `Reset_to_default`; otherwise it reads all
+settings. Our catalog keeps `reset-to-default` a manual, confirmed installer operation and never auto-fires it —
+recovering a destructive auto-step is not a reason to reproduce it.
+
+**RESET_TO_DEFAULT in the unattended sweep is intentional, not a bug.** `reset-to-default` is a confirmed member of the
+auto-connect sweep's arm-time-confirm set (`{reset-to-default, lock-doors-00, silent-lock-00, clear-violations}`, pinned
+by `autoConnectSweepConfirmsDestructiveOrArmingOperationsAtArmTime`). `CLEAR_REMOTES` is *excluded* from the sweep not
+for raw destructiveness but as part of the RF-remote family (interactive / RED-only / erases paired fobs); the factory
+reset is treated like every other destructive installer/arming op — permitted in a fleet sweep but gated behind an
+explicit arm-time confirmation. The asymmetry is principled and left as-is; do not reclassify it without cause.
+
+**Session-end remote stop (app commit 3e1ae70).** Separately, dismissing the remote learn/test listening panel now
+sends the matching `REMOTE_LEARN`/`REMOTE_TEST_MODE` stop (payload 0) so a unit is not left in learn/test mode, and
+records it in the operation history (navigate-away and disconnect are left to the unit's own timeout, by design).
+
+**Net:** the safe, valuable, provenance-clean command-flow frontier is exhausted. The remaining flow work (install-finish,
+the installer physical-test checklist, the dealer sale / BCA / return sequences) is gated on dealer/installer keys, the
+Webhouse server, or a real unit, or was judged too destructive to reproduce without hardware to verify against.
+Single-command decode/opcode parity remains complete.
+
+Verified: door-learn change built, adversarially reviewed (SHIP; the one latent binding-divergence nit folded in as the
+invariant), and shipped (c972a95). `:shared:protocol:test` (195) + `:shared:transport:test` (93) +
+`:shared:persistence:test` (45) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` +
+`:android:auto:testDebugUnitTest` (76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL. Firmware untouched.
