@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.karr.key.BuildConfig
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation3.runtime.entryProvider
@@ -365,8 +366,29 @@ fun KarrKeyApp(
     val recorderLocationTracker = remember(context) {
         FrameworkLocationTracker(context) { location -> recorderLocation = location }
     }
-    DisposableEffect(context) {
-        if (context.hasForegroundLocationPermission()) {
+    // Location permission may be granted AFTER the app starts — from the Map screen's "Enable
+    // location" button or the system Settings — and both of those resume the activity. Keying the
+    // tracker only on `context` (stable per Activity) made this a one-shot check at first
+    // composition: if permission was not held at launch the recorder's tracker never started, so
+    // `recorderLocation` stayed null, every sighting was dropped at the `?: return@collect` below,
+    // and nothing was persisted — live pins still appeared via the Map screen's own tracker but
+    // vanished on the next Map rebuild. Re-check on each ON_RESUME and let the tracker's effect key
+    // on the result, so a later grant starts recording (and a revoke stops it).
+    val recorderLifecycleOwner = LocalLifecycleOwner.current
+    var recorderLocationGranted by remember {
+        mutableStateOf(context.hasForegroundLocationPermission())
+    }
+    DisposableEffect(recorderLifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                recorderLocationGranted = context.hasForegroundLocationPermission()
+            }
+        }
+        recorderLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { recorderLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    DisposableEffect(recorderLocationGranted) {
+        if (recorderLocationGranted) {
             recorderLocationTracker.start()
         }
         onDispose { recorderLocationTracker.stop() }
