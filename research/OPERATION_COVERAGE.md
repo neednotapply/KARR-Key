@@ -1556,3 +1556,34 @@ clobbered by `history = loaded` / `estimates = emptyList()`) a transient, self-h
 already on disk and reappears on the next sighting or rebuild — so a low-priority, pre-existing, separate issue,
 not bundled here. Verified: `:android:app:testDebugUnitTest` + `:android:app:assembleDebug` BUILD SUCCESSFUL on
 both commits. Both pushed to main.
+
+## Update 2026-12-25 (cont.) — Android Auto toasts a learned remote (REMOTE_LEARNT parity with phone/desktop)
+
+The verified non-protocol queue's remaining shippable Auto item (gap 5 from the 2026-12-25 hunt; gap 4, long-read
+truncation, stays DHU-gated — it cannot be confirmed without a head unit here). The phone and desktop already
+collect the unit's unsolicited event stream (`vehicleEvents`) into a scrolling log; the Android Auto car session
+subscribed to none of it, so a remote learned while connected over Android Auto was silent. Added a
+REMOTE_LEARNT-only surface:
+
+- Shared `remoteLearntEvents(notifications)` + `parseRemoteLearnt(frame)` in `VehicleEventObserver.kt` — emit only
+  the REMOTE_LEARNT (54) push, rejecting the VEHICLE_EVENT (13) and REMOTE_TEST_RECEIVED (60) pushes that
+  `vehicleEvents` surfaces, plus the REMOTE_LEARN (53) request and REMOTE_LEARN_TIMEOUT (55) response. A dedicated
+  filter (not the full feed) so the car shows only a deliberate, rare pairing event, not a driving-distraction
+  stream. `parseRemoteLearnt` and `parseVehicleEvent` now share one `parsePushFrame` body so the two can't drift.
+- `KarrCarSession` collects `remoteLearntEvents(bleController.notifications)` under `repeatOnLifecycle(STARTED)` and
+  shows a fixed "A remote was learned" `CarToast` per event. Receive-only: the broadcast notifications SharedFlow is
+  observed alongside the command exchange, which never consumes these frames, so sends and auth are provably
+  unchanged. The fixed string avoids surfacing the push's undecoded raw payload (a possible fob identifier). STARTED
+  gating means it never toasts over another car app; the flow's replay is 0, so a STARTED restart never re-shows a
+  past learn.
+
+An adversarial Opus review returned SAFE TO COMMIT across filter correctness, protocol-code fidelity (no
+53/54/55/60 off-by-one), SharedFlow back-pressure (not a real risk — the collector's per-frame cost equals the
+command exchange's and both drain on Main, matching the already-shipped phone/desktop collectors), lifecycle (no
+leak, no duplicate toast), spurious-fire paths (none — only a valid checksummed command-54 frame decodes), and PII
+(the raw payload is computed then discarded, never toasted). Its one actionable nit — the two parse bodies were
+duplicated — was folded in as `parsePushFrame`; the rest (debounce, ignored record, empty-payload test) it judged
+acceptable. Verified: `:shared:transport:test` + `:android:auto:testDebugUnitTest` + `:android:auto:assembleDebug`
+BUILD SUCCESSFUL (new filter tests green, car module recompiles). Committed `eb4e840`, pushed to main. With this,
+**every shippable item on the 2026-12-25 non-protocol M5/Auto queue is done; only the DHU-gated Auto long-read
+truncation remains unverifiable without a head unit here.**
