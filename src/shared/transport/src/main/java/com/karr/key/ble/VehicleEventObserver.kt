@@ -39,14 +39,45 @@ fun vehicleEvents(notifications: Flow<ByteArray>): Flow<VehicleEventRecord> =
  * VEHICLE_EVENT, REMOTE_LEARNT or REMOTE_TEST_RECEIVED push the decoder recognises; returns null
  * for anything else.
  */
-fun parseVehicleEvent(frame: ByteArray): VehicleEventRecord? {
-    val parsed = QtProtocolCodec.parse(frame) as? PacketParseResult.Success ?: return null
-    if (parsed.packet.command != QtCommand.VEHICLE_EVENT &&
-        parsed.packet.command != QtCommand.REMOTE_LEARNT &&
-        parsed.packet.command != QtCommand.REMOTE_TEST_RECEIVED
-    ) {
-        return null
+fun parseVehicleEvent(frame: ByteArray): VehicleEventRecord? =
+    parsePushFrame(frame) { command ->
+        command == QtCommand.VEHICLE_EVENT ||
+            command == QtCommand.REMOTE_LEARNT ||
+            command == QtCommand.REMOTE_TEST_RECEIVED
     }
+
+/**
+ * Filters a raw BLE notification stream down to REMOTE_LEARNT pushes only — the unit's notice that a
+ * remote was learned. A dedicated filter (rather than reusing [vehicleEvents]) so a surface can show
+ * just this deliberate, rare pairing event without the rest of the VEHICLE_EVENT feed (ignition,
+ * door, bump, arm/disarm, bus state), which would be a driving distraction on the car. Non-interfering
+ * for the same reason [vehicleEvents] is: [BleCommandExchange] never consumes these frames, so an
+ * extra collector on [BleController.notifications] sees every frame independently.
+ */
+fun remoteLearntEvents(notifications: Flow<ByteArray>): Flow<VehicleEventRecord> =
+    notifications.mapNotNull { bytes -> parseRemoteLearnt(bytes) }
+
+/**
+ * Decodes a single raw frame into a [VehicleEventRecord] if and only if it is a parseable
+ * REMOTE_LEARNT push; returns null for everything else — including the VEHICLE_EVENT and
+ * REMOTE_TEST_RECEIVED pushes that [parseVehicleEvent] accepts, and the sibling REMOTE_LEARN request
+ * / REMOTE_LEARN_TIMEOUT response, which are not unsolicited pushes at all.
+ */
+fun parseRemoteLearnt(frame: ByteArray): VehicleEventRecord? =
+    parsePushFrame(frame) { command -> command == QtCommand.REMOTE_LEARNT }
+
+/**
+ * Shared body for the push parsers: parse [frame], require [accept] of its command, decode it, and
+ * wrap the decoded first line (or the heading) plus the raw hex into a [VehicleEventRecord]. Returns
+ * null if the frame is unparseable, its command is not accepted, or the decoder does not recognise
+ * it. One place keeps [parseVehicleEvent] and [parseRemoteLearnt] from drifting.
+ */
+private fun parsePushFrame(
+    frame: ByteArray,
+    accept: (QtCommand?) -> Boolean,
+): VehicleEventRecord? {
+    val parsed = QtProtocolCodec.parse(frame) as? PacketParseResult.Success ?: return null
+    if (!accept(parsed.packet.command)) return null
     val decoded = QtResponseDecoder.decode(parsed.packet) ?: return null
     return VehicleEventRecord(
         description = decoded.lines.firstOrNull() ?: decoded.heading,
