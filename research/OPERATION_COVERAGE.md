@@ -686,10 +686,14 @@ are pure duplication and are suppressed.
 render today as hand-sendable console rows even though the RE shows they are never operator sends:
 **VEHICLE_EVENT** (a unit→app event push — already surfaced correctly as the live event feed),
 **REQUEST_AUTH** (the challenge the *unit* emits during the auth handshake), **PIC2_READY** (a
-unit-emitted second-MCU handshake marker), and **PROVIDE_AUTH** (sent only automatically inside the
-auth handshake, its payload a per-challenge computed response the trace deliberately redacts). The
-three unit-emitted ones belong on the protocol (internal-only) layer, and the automatic auth response
-is suppressed from the console; none loses any real capability. This is a no-fabrication correctness
+second-MCU handshake marker that two-MCU units emit *and* the installer sends automatically during
+its PIC check — re-verified 2026-12-25 from `TransparentData.Send(EnumQTCommand.PIC2_Ready)` in the
+installer, never an operator send), and **PROVIDE_AUTH** (sent only automatically inside the
+auth handshake, its payload a per-challenge computed response the trace deliberately redacts).
+VEHICLE_EVENT and REQUEST_AUTH are unit-emitted; PIC2_READY and PROVIDE_AUTH are automatic internal
+sends, not operator sends. VEHICLE_EVENT, REQUEST_AUTH and PIC2_READY belong on the protocol
+(internal-only) layer, and the automatic auth response (PROVIDE_AUTH) is suppressed from the console;
+none loses any real capability. This is a no-fabrication correctness
 fix and part of making the console go dark.
 
 **Redundant (drop).** **ALARM_TRIGGER** — the siren is already reachable through the vehicle-control

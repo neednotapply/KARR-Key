@@ -68,7 +68,10 @@ val QtCommand.profile: QtCommandProfile
         QtCommand.REMOTE_LEARN_TIMEOUT -> protocol("Unit notification that remote-learn timed out.")
         QtCommand.REMOTE_TEST_RECEIVED -> protocol("Unit notification that a test remote was seen.")
         QtCommand.PIC2_READY ->
-            protocol("Unit-emitted second-MCU handshake marker; only two-MCU units emit it.")
+            protocol(
+                "Second-MCU (PIC2) handshake marker: two-MCU units emit it and the installer " +
+                    "sends it automatically during its PIC check — never an operator send.",
+            )
         QtCommand.VEHICLE_EVENT ->
             protocol("Unit-emitted vehicle-event push; surfaced in the live event feed, never a client send.")
         QtCommand.REQUEST_AUTH ->
