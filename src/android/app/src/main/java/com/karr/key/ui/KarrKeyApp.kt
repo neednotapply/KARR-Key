@@ -38,7 +38,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
@@ -91,7 +90,6 @@ import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.TimedVehicleEvent
 import com.karr.key.ble.nextFavorite
 import com.karr.key.ble.shouldConnectFavorite
-import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.ble.vehicleEvents
 import com.karr.key.ble.ListeningSession
 import com.karr.key.ble.listeningSessionAfter
@@ -963,7 +961,6 @@ private fun KeyShell(
                                 unitMode = unitMode,
                                 liveUnitStatus = liveUnitStatus,
                                 vehicleEventLog = vehicleEventLog,
-                                onClearVehicleEvents = onClearVehicleEvents,
                                 onOpenDevice = {
                                     navigation.openDevice()
                                     if (bleController.state.value.shouldStartHomeScan()) {
@@ -1083,6 +1080,8 @@ private fun KeyShell(
                                 requestPermissions = requestBlePermissions,
                                 snackbar = snackbar,
                                 operationStore = operationStore,
+                                vehicleEventLog = vehicleEventLog,
+                                onClearVehicleEvents = onClearVehicleEvents,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1289,7 +1288,6 @@ internal fun DashboardScreen(
     unitMode: KarrDeviceMode? = null,
     liveUnitStatus: LiveUnitStatus = LiveUnitStatus(),
     vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
-    onClearVehicleEvents: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -1398,80 +1396,6 @@ internal fun DashboardScreen(
                     liveUnitStatus = liveUnitStatus,
                     mostRecentVehicleEvent = vehicleEventLog.firstOrNull(),
                 )
-            }
-            if (vehicleEventLog.isNotEmpty()) {
-                // Gentle ticker so the age labels stay fresh without a new event.
-                var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        delay(30_000)
-                        nowMillis = System.currentTimeMillis()
-                    }
-                }
-                OutlinedCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home-vehicle-events-card"),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Recent unit events",
-                                modifier = Modifier.weight(1f).semantics { heading() },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            CopyButton(
-                                text = buildString {
-                                    appendLine("Recent unit events")
-                                    vehicleEventLog.forEach { event ->
-                                        appendLine()
-                                        appendLine(
-                                            "${event.record.description} — " +
-                                                vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
-                                        )
-                                        appendLine(event.record.rawHex)
-                                    }
-                                }.trim(),
-                                contentDescription = "Copy unit events",
-                            )
-                            TextButton(
-                                onClick = onClearVehicleEvents,
-                                modifier = Modifier.semantics { contentDescription = "Clear unit events" },
-                            ) {
-                                Text("Clear")
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            vehicleEventLog.forEach { event ->
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = event.record.description,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    Text(
-                                        text = vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = event.record.rawHex,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
             OutlinedCard(
                 modifier = Modifier

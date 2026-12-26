@@ -56,7 +56,6 @@ import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.TimedVehicleEvent
 import com.karr.key.ble.nextFavorite
 import com.karr.key.ble.shouldConnectFavorite
-import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.ble.vehicleEvents
 import com.karr.key.ble.ListeningSession
 import com.karr.key.ble.listeningSessionAfter
@@ -457,7 +456,6 @@ fun KarrDesktopApp(
                                 unitMode = unitMode,
                                 liveUnitStatus = liveUnitStatus,
                                 vehicleEventLog = vehicleEventLog,
-                                onClearVehicleEvents = { vehicleEventLog.clear() },
                                 onOpenDevice = {
                                     navigation.openDevice()
                                     if (bleState.shouldStartHomeScan()) {
@@ -515,6 +513,8 @@ fun KarrDesktopApp(
                                 requestPermissions = requestPermissions,
                                 snackbar = snackbar,
                                 operationStore = operationStore,
+                                vehicleEventLog = vehicleEventLog,
+                                onClearVehicleEvents = { vehicleEventLog.clear() },
                                 modifier = Modifier.fillMaxSize(),
                             )
                             AppRoute.Operations -> OperationsRouteContent(
@@ -666,7 +666,6 @@ internal fun DesktopDashboard(
     unitMode: KarrDeviceMode? = null,
     liveUnitStatus: LiveUnitStatus = LiveUnitStatus(),
     vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
-    onClearVehicleEvents: () -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
     ResponsiveContent(Modifier.fillMaxSize()) { contentModifier ->
@@ -712,74 +711,6 @@ internal fun DesktopDashboard(
                     liveUnitStatus = liveUnitStatus,
                     mostRecentVehicleEvent = vehicleEventLog.firstOrNull(),
                 )
-            }
-            if (vehicleEventLog.isNotEmpty()) {
-                // Gentle ticker so the age labels stay fresh without a new event.
-                var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        delay(30_000)
-                        nowMillis = System.currentTimeMillis()
-                    }
-                }
-                OutlinedCard(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "Recent unit events",
-                                modifier = Modifier.weight(1f).semantics { heading() },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            CopyButton(
-                                text = buildString {
-                                    appendLine("Recent unit events")
-                                    vehicleEventLog.forEach { event ->
-                                        appendLine()
-                                        appendLine(
-                                            "${event.record.description} — " +
-                                                vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
-                                        )
-                                        appendLine(event.record.rawHex)
-                                    }
-                                }.trim(),
-                                contentDescription = "Copy unit events",
-                            )
-                            TextButton(
-                                onClick = onClearVehicleEvents,
-                                modifier = Modifier.semantics { contentDescription = "Clear unit events" },
-                            ) {
-                                Text("Clear")
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            vehicleEventLog.forEach { event ->
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = event.record.description,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    Text(
-                                        text = vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = event.record.rawHex,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

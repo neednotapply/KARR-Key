@@ -22,7 +22,9 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,15 +39,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.karr.key.ble.BleController
 import com.karr.key.ble.BleSessionState
 import com.karr.key.ble.DiscoveredDevice
 import com.karr.key.ble.KarrCandidateTier
+import com.karr.key.ble.TimedVehicleEvent
 import com.karr.key.ble.disconnectByUser
 import com.karr.key.ble.orderedForConnection
+import com.karr.key.ble.vehicleEventAgeLabel
 import com.karr.key.data.journalDisconnect
 import com.karr.key.desktop.data.DesktopOperationStore
 import com.karr.key.desktop.resources.*
@@ -54,6 +60,7 @@ import com.karr.key.protocol.RecoveredDeviceOperation
 import com.karr.key.protocol.RecoveredWorkflowCatalog
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
@@ -74,6 +81,8 @@ internal fun DeviceCenterScreen(
     requestPermissions: (((Boolean) -> Unit) -> Unit),
     snackbar: SnackbarHostState,
     operationStore: DesktopOperationStore,
+    vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
+    onClearVehicleEvents: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
@@ -148,6 +157,8 @@ internal fun DeviceCenterScreen(
                 }
             }
         },
+        vehicleEventLog = vehicleEventLog,
+        onClearVehicleEvents = onClearVehicleEvents,
         modifier = modifier,
     )
 }
@@ -377,6 +388,8 @@ private fun ConnectionSection(
     onDisconnect: () -> Unit,
     onRetryReconnect: () -> Unit,
     onConnect: (DiscoveredDevice) -> Unit,
+    vehicleEventLog: List<TimedVehicleEvent> = emptyList(),
+    onClearVehicleEvents: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -545,6 +558,98 @@ private fun ConnectionSection(
             }
             items(otherDevices, key = { "other:${it.address}" }) { device ->
                 DiscoveredDeviceCard(device = device, vulnerability = null, onConnect = null)
+            }
+        }
+        if (vehicleEventLog.isNotEmpty()) {
+            item {
+                VehicleEventLogCard(
+                    vehicleEventLog = vehicleEventLog,
+                    onClearVehicleEvents = onClearVehicleEvents,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The live "Recent unit events" readout. Lives on the Device screen (not Home) so the scrolling
+ * command/event log sits alongside the connection it describes; Home keeps only the one-line
+ * glance inside [UnitStatusCard].
+ */
+@Composable
+private fun VehicleEventLogCard(
+    vehicleEventLog: List<TimedVehicleEvent>,
+    onClearVehicleEvents: () -> Unit,
+) {
+    // Gentle ticker so the age labels stay fresh without a new event.
+    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("device-vehicle-events-card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Recent unit events",
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                CopyButton(
+                    text = buildString {
+                        appendLine("Recent unit events")
+                        vehicleEventLog.forEach { event ->
+                            appendLine()
+                            appendLine(
+                                "${event.record.description} — " +
+                                    vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
+                            )
+                            appendLine(event.record.rawHex)
+                        }
+                    }.trim(),
+                    contentDescription = "Copy unit events",
+                )
+                TextButton(
+                    onClick = onClearVehicleEvents,
+                    modifier = Modifier.semantics { contentDescription = "Clear unit events" },
+                ) {
+                    Text("Clear")
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                vehicleEventLog.forEach { event ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = event.record.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = vehicleEventAgeLabel(nowMillis, event.receivedAtMillis),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = event.record.rawHex,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
     }

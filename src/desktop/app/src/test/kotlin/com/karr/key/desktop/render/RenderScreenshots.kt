@@ -357,7 +357,6 @@ private fun renderReadmeScreenshots(out: File, model: KarrUnitModel) {
                 openDoors = emptyList(),
             ),
             vehicleEventLog = homeEventLog,
-            onClearVehicleEvents = {},
         )
     }
 
@@ -367,6 +366,8 @@ private fun renderReadmeScreenshots(out: File, model: KarrUnitModel) {
         DeviceCenterScreen(
             controller = deviceController,
             accessConfigured = true,
+            vehicleEventLog = homeEventLog,
+            onClearVehicleEvents = {},
             vulnerabilityByAddress = mapOf(
                 SYNTHETIC_UNIT.address.uppercase() to KarrVulnerabilityStatus.VULNERABLE,
             ),
