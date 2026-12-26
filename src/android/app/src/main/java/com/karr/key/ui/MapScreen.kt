@@ -238,6 +238,20 @@ internal fun MapScreen(
         historyLoaded = true
     }
 
+    // Permission can be granted from the system Settings (not only the in-app button), which resumes
+    // this screen without rebuilding it, so a one-shot check at first composition would leave the
+    // live tracker off until a Map rebuild. Re-check on each ON_RESUME so a later grant starts it
+    // (and a revoke stops it) right away. Mirrors the app-level map recorder in KarrKeyApp.
+    val locationLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(locationLifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                locationGranted = context.hasForegroundLocationPermission()
+            }
+        }
+        locationLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { locationLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     DisposableEffect(locationGranted) {
         if (locationGranted) {
             locationTracker.start()
