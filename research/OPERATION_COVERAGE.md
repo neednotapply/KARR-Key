@@ -1868,3 +1868,83 @@ Verified: door-learn change built, adversarially reviewed (SHIP; the one latent 
 invariant), and shipped (c972a95). `:shared:protocol:test` (195) + `:shared:transport:test` (93) +
 `:shared:persistence:test` (45) + `:android:app:testDebugUnitTest` (109) + `:android:app:assembleDebug` +
 `:android:auto:testDebugUnitTest` (76) + `:desktop:app:test` (58) all BUILD SUCCESSFUL. Firmware untouched.
+
+## Update 2026-12-27 — Caller-less opcode frontier map (apps × DR1 hardware)
+
+The standing question — how much of the protocol surface is *defined but unexercised* — is now answered precisely. A
+four-agent workflow (one Sonnet send-inventory per app across all five decompiled assemblies — customer `QTAP`, dealer
+`FRMBLEDealerApp` + `WebhouseStandard`, installer `FRMSWTBLEInstaller` + `WebhouseStandard` — then an independent
+adversarial Opus pass that tried to *refute* every caller-less candidate) classified all 82 `QtCommand` entries by
+whether any app actually **sends** them. Cites are first-hand against the scratchpad decompiles (regeneratable from the
+committed APKs via `managed-decompile/extract_managed.py`); the result is then cross-referenced against the 2026-08-17
+DR1 field-compat capture (`dr1_field_compatibility.md`).
+
+**Sent vs caller-less.** 38 of the 82 enum entries are sent by at least one app; **44 are caller-less** (no app sends
+them). The Opus verify pass returned **zero corrections** — it re-searched all five files for named sends, numeric
+`(EnumQtCommand)N` casts, and variable/loop dispatch, and confirmed every candidate. Per-app send counts: customer 17,
+installer 31, dealer 18 (union 38). The send path is uniform — `TransparentData.Send(EnumQT…, byte[])` →
+`QT_Protocol.Generate` → `WriteAsync`; a `null` payload still puts a single `0x00` byte on the wire.
+
+**The 44 caller-less opcodes, by app role:**
+
+- **Auth / framing machinery (7)** — handled by the transport layer, never a catalog command: `ACK_OK`(0),
+  `REQUEST_AUTH`(14), `AUTH_SUCCESS`(16), `AUTH_FAILED`(17), `CAN_MESSAGE`(253), `NONE`(254), `ACK_ERROR`(255). (The apps
+  *do* send `PROVIDE_AUTH`(15) as the handshake reply, so it is not caller-less.)
+- **Received-only (6)** — decoded on receive, never sent: the three unsolicited unit pushes `VEHICLE_EVENT`(13),
+  `REMOTE_LEARNT`(54), `REMOTE_TEST_RECEIVED`(60); plus `BOOTLOAD_STATUS`(29) and `CHECK_CAN_ERRORS`(42) (read during
+  their flows, never requested by that opcode); plus `WRITE_SPECIFIC_SETTING`(4), which exists only as a dead
+  `SentCommand` ACK branch in the customer app and is never actually sent.
+- **Unreferenced (31)** — present only in an enum definition, with no send and no handler anywhere.
+
+**Structural find — the dealer superset enum.** The customer and installer command enums are contiguous `0`–`63` plus
+`PIC2_READY`(67). The dealer app's shared `WebhouseStandard` enum is the full superset, extending to `SET_SECURE_KEY`(78).
+Opcodes **64–66 and 68–77** (`READ_RESET_CAUSE`, `READ_IO_PROTECTION`, `RESET_UNIT`, `SECURE_ARM`/`SECURE_DISARM`,
+`READ_MODE_HISTORY`, `READ_REGISTER`, `ELITE_MODE`, `CAN_FILE_DELETE`, `ALARM_TRIGGER`, `SET`/`GET_MOVEMENT_SENSITIVITY`)
+exist *only* in that superset — the customer/installer apps cannot emit them even in principle. Of that high range the
+dealer app actually sends only `SNOW_MODE`(71) and `SET_SECURE_KEY`(78, key provisioning via
+`Convert.FromBase64String(chosenvehicle.CustomKey)`); the rest are declared-but-unused even there.
+
+**Cross-reference with the DR1 hardware capture (the key result).** "Caller-less in the apps" does *not* mean "unknown to
+us": the 2026-08-17 DR1 Command-console pass drove opcodes directly, independent of whether any app sends them. Against
+that capture the 44 split as:
+
+- *Hardware-confirmed usable on DR1 (10):* `READ_VIN`(35), `READ_SERIAL`(39), `CAN_FILENAME`(18), `CAN_FILE_VERSION`(20),
+  `DEBUG_MESSAGE`(47), `GET_TILT_SENSITIVITY`(50), `READ_RESET_CAUSE`(64), `READ_IO_PROTECTION`(65) accepted;
+  `READ_SPECIFIC_SETTING`(2) and `WRITE_SPECIFIC_SETTING`(4) recognized (reject `02`/`04` = needs a parameter), with the
+  full `READ_SPECIFIC_SETTING` selector table captured. **This closes an apparent provenance gap:** our
+  `RecoveredWorkflowCatalog` exposes `READ_VIN`/`READ_SERIAL`/`READ_SPECIFIC_SETTING` even though no app sends them —
+  correctly, because they are grounded in *this hardware capture*, not in an app send-site. No catalog change is implied.
+- *Hardware-confirmed unsupported on DR1 (reject `01`, "does not recognize") (9):* `READ_GPIO`(9), `VEHICLE_EVENT`(13 as a
+  sent command), `SECURE_ARM`(68), `SECURE_DISARM`(69), `READ_MODE_HISTORY`(70), `READ_REGISTER`(72), `ELITE_MODE`(73),
+  `ALARM_TRIGGER`(75), `GET_MOVEMENT_SENSITIVITY`(77). DR1 CAN does not implement these; a QT6 unit may differ (untested).
+  Note DR1 recognizes `GET_TILT_SENSITIVITY` but rejects `GET_MOVEMENT_SENSITIVITY`.
+- *Behaviorally dark — never exercised by an app OR the DR1 pass (the real target, 14):* skipped as destructive on the
+  pass — `CONFIGURE_GPIO`(10), `LOW_POWER_OR_REPAIR_MODE`(46), `SET_TILT_SENSITIVITY`(49), `RESET_UNIT`(66),
+  `SET_MOVEMENT_SENSITIVITY`(76); and never captured before the overnight Doze restart cut the pass short —
+  `CAN_LEARN_MODE`(21), `CAN_BAUD_FILE`(22), `DOOR_CHANGE`(51), `BUS_STATE`(52), `CAN_FILE_DELETE`(74),
+  `GMLAN_TIMING_READ`(62), `GMLAN_TIMING_WRITE`(63), `REMOTE_LEARN_TIMEOUT`(55), `REMOTE_DEBUG`(59). (The received-only
+  pushes 13/29/42/54/60 are decoded by our tooling even where the console never probed the opcode as a *send*.)
+
+**The real remaining frontier**, therefore, is not opcode *breadth* — every opcode's existence and wire framing is known —
+but *behavior* for those ~14 caller-less opcodes that neither an app nor the DR1 pass has exercised. They are precisely
+the hardware re-run target list (the on-device `CommandCompatStore` now persists results across a Doze restart, so a
+resumed pass survives leaving the screen), and for the CAN / GM-LAN / bootloader / RF-remote families, also the
+Webhouse-server and firmware sources that remain out of reach.
+
+**Enriched send facts recovered in passing** (these confirm/extend existing catalog entries; no change needed):
+`CHANGE_MODE`(5) payloads map `{1}`=Dealer, `{2}`=User, `{3}`=deactivate/no-sale, `{4}`=BCA, `{5}`=Valet (customer
+`btnValet_Click`); the dealer app owns the bootloader / CAN-file chunk sequence (`25`–`28`, `7`) and `SET_SECURE_KEY`(78);
+the installer owns `WRITE_VIN`(36, `btnFinish_Click`), the `LEARN_DOORS`(43) selectors `{0,1,3,4}`, `BUMP_TEST`(48)
+`{0,1}`, and the `VEHICLE_CONTROL`(24) output ordinals `{0,1,2,3,4,10}` (OEM-disarm / horn / immobilizer / park-lights /
+OEM-output / trunk-pop).
+
+**Method caveats.** Static decompile analysis only. The dealer app (≈68k lines) has a generic `UnitCommandData` dispatch
+where the opcode is carried in a variable rather than a literal cast; the verify pass traced it and found it funnels only
+the literal-cast codes already inventoried (no hidden send). The DR1 data is a single unit — DR1 CAN, firmware v7, User
+mode, ignition off — not a general model matrix; unsupported/accepted verdicts can differ on a QT6 unit.
+
+**Net:** 82 opcodes = 38 sent + 44 caller-less (7 framing / 6 received-only / 31 enum-only). Of the 44, 10 are
+hardware-confirmed usable on DR1, 9 hardware-confirmed unsupported on DR1, and ~14 remain behaviorally dark pending a
+resumed hardware pass or server/firmware sources. No app send-site remains undiscovered, and no catalog correction is
+implied — the apparent `READ_VIN`/`READ_SERIAL`/`READ_SPECIFIC_SETTING` divergence is resolved by the hardware capture.
+This is a map of the frontier, not new exposable functionality: everything safe and provenance-clean is already built.
