@@ -24,7 +24,7 @@ repository root holds only documentation, research notes, and CI config.
 | `shared/core` | Domain models, local roles, capabilities, and device policy |
 | `shared/protocol` | Packet framing, parsing, commands, authentication interface |
 | `shared/transport` | Platform-free BLE contract: `BleController`, session models, device classification, command/mode exchanges, reconnect/freshness policy |
-| `shared/persistence` | Platform-free store value types + codecs (operation/map/read records, the READ-snapshot JSON codec, the WiGLE CSV codec, dedup, the cipher/secure-value contracts, the device-key store) |
+| `shared/persistence` | Platform-free store value types + codecs (operation/map/read records, the READ-snapshot JSON codec, the WiGLE CSV codec, the KML importer, dedup, the cipher/secure-value contracts, the device-key store) |
 | `android/app` | Android process entrypoint, Bluetooth-first shell, navigation, shared UI |
 | `android/data` | Keystore-backed access state and local operation journal |
 | `android/ble` | Serialized Android scan/connect/discover/subscribe/write session |
@@ -82,7 +82,7 @@ desktop implementations of the same contracts the Android app satisfies:
   The desktop never records NEW sightings at its own coarse location (live map
   recording is off), so no device is mis-placed there — the desktop location
   (IP or "Set location") only drives the "you are here" marker/recenter, never
-  device positions. WiGLE import/export lives in Settings › Map. The estimated
+  device positions. WiGLE CSV import/export and KML import live in Settings › Map. The estimated
   location persists across tab switches (hoisted to the shell). The Terminal dock
   is hidden by default and toggled from the top bar.
 

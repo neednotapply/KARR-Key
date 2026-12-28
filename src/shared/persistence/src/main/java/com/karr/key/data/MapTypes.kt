@@ -29,6 +29,7 @@ data class LocalMapObservation(
     val confidenceRadiusMeters: Double,
 )
 
-data class MapHistoryImportSummary(val inserted: Int, val updated: Int) {
+/** [skipped] counts file entries that could not be imported; it is not part of [total]. */
+data class MapHistoryImportSummary(val inserted: Int, val updated: Int, val skipped: Int = 0) {
     val total: Int get() = inserted + updated
 }

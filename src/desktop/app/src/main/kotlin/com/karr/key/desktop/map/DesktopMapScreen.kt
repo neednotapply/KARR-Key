@@ -322,7 +322,7 @@ fun DesktopMapScreen(
             if (filtered.isEmpty()) {
                 Text(
                     if (displayedEstimates.isEmpty()) {
-                        "No stored sightings yet. Import a WiGLE CSV from Settings › Map, or use " +
+                        "No stored sightings yet. Import a CSV or KML from Settings › Map, or use " +
                             "Locate me to center the map on your area."
                     } else {
                         "No devices match \"$query\"."

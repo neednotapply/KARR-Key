@@ -20,12 +20,14 @@ import kotlin.math.pow
  * each BLE row is re-classified from its advertised name with [CompatibleKarrDevice] and
  * dropped unless it matches a recovered KARR identifier.
  */
-/** Everything recovered from a map-history CSV: the observations, per-device READ
- * data, and per-device connection profiles (vulnerable/patched + unit model). */
-data class MapHistoryCsvContent(
+/** Everything recovered from an imported map-history file: the observations, per-device READ
+ * data, per-device connection profiles (vulnerable/patched + unit model), and — for formats
+ * that report it — how many entries could not be imported. */
+data class MapHistoryImportContent(
     val observations: List<LocalMapObservation>,
     val readsByAddress: Map<String, List<DeviceReadRecord>>,
     val profilesByAddress: Map<String, DeviceProfile> = emptyMap(),
+    val skippedCount: Int = 0,
 )
 
 object MapHistoryCsv {
@@ -61,7 +63,7 @@ object MapHistoryCsv {
     fun decode(lines: Sequence<String>): List<LocalMapObservation> =
         decodeContent(lines).observations
 
-    fun decodeContent(csv: String): MapHistoryCsvContent = decodeContent(csv.lineSequence())
+    fun decodeContent(csv: String): MapHistoryImportContent = decodeContent(csv.lineSequence())
 
     /**
      * Streams [lines] one at a time instead of materializing the whole file (a real WiGLE
@@ -70,12 +72,10 @@ object MapHistoryCsv {
      * immediately. Callers reading from a file should pass a lazy [Sequence], e.g.
      * `BufferedReader.lineSequence()` while the reader is still open.
      */
-    fun decodeContent(lines: Sequence<String>): MapHistoryCsvContent {
+    fun decodeContent(lines: Sequence<String>): MapHistoryImportContent {
         val iterator = lines.iterator()
         var columnIndex: Map<String, Int>? = null
-        val results = mutableListOf<LocalMapObservation>()
-        val readsByAddress = mutableMapOf<String, List<DeviceReadRecord>>()
-        val profilesByAddress = mutableMapOf<String, DeviceProfile>()
+        val collector = RecordCollector()
 
         while (iterator.hasNext()) {
             val line = iterator.next().trimEnd('\r')
@@ -92,18 +92,37 @@ object MapHistoryCsv {
             }
 
             val row = parseCsvLine(line)
-            fun column(name: String): String? =
+            collector.add { name ->
                 header[name]?.let(row::getOrNull)?.takeIf(String::isNotBlank)
+            }
+        }
+        return collector.content()
+    }
 
-            val type = column("Type") ?: continue
-            if (!type.equals("BLE", ignoreCase = true)) continue
+    /**
+     * Turns imported records into observations, reading each one through a lookup by WiGLE CSV
+     * column name. Every import format goes through here so that trust in a stored tier,
+     * classification by name and the defaults for absent values stay identical between them.
+     */
+    internal class RecordCollector {
+        private val observations = mutableListOf<LocalMapObservation>()
+        private val readsByAddress = mutableMapOf<String, List<DeviceReadRecord>>()
+        private val profilesByAddress = mutableMapOf<String, DeviceProfile>()
+
+        /**
+         * Adds the record whose non-blank values [column] returns. Returns false, adding
+         * nothing, when it is not an importable KARR BLE sighting.
+         */
+        fun add(column: (String) -> String?): Boolean {
+            val type = column("Type") ?: return false
+            if (!type.equals("BLE", ignoreCase = true)) return false
 
             // Normalize casing: WiGLE exports commonly use lowercase MACs while live BLE
             // scans report uppercase, and matching/grouping downstream is case-sensitive.
-            val address = column("MAC")?.uppercase() ?: continue
-            val rssi = column("RSSI")?.toIntOrNull() ?: continue
-            val latitude = column("CurrentLatitude")?.toDoubleOrNull() ?: continue
-            val longitude = column("CurrentLongitude")?.toDoubleOrNull() ?: continue
+            val address = column("MAC")?.uppercase() ?: return false
+            val rssi = column("RSSI")?.toIntOrNull() ?: return false
+            val latitude = column("CurrentLatitude")?.toDoubleOrNull() ?: return false
+            val longitude = column("CurrentLongitude")?.toDoubleOrNull() ?: return false
             val accuracy = column("AccuracyMeters")?.toFloatOrNull() ?: DEFAULT_ACCURACY_METERS
             val observedUtc = column("FirstSeen")?.let(::parseTimestamp) ?: Instant.now()
             val estimatedRange = column("EstimatedRangeMeters")?.toDoubleOrNull()
@@ -122,11 +141,11 @@ object MapHistoryCsv {
                 storedTier to (column("KarrEvidence") ?: "Imported from KARR Key export.")
             } else {
                 val classification = CompatibleKarrDevice.classify(name = name)
-                val mappedTier = classification.tier.toMapCandidateTier() ?: continue
+                val mappedTier = classification.tier.toMapCandidateTier() ?: return false
                 mappedTier to classification.evidence
             }
 
-            results.add(
+            observations.add(
                 LocalMapObservation(
                     id = "",
                     observedUtc = observedUtc,
@@ -167,11 +186,14 @@ object MapHistoryCsv {
                     )
                 }
             }
+            return true
         }
-        return MapHistoryCsvContent(
-            observations = results,
+
+        fun content(skippedCount: Int = 0) = MapHistoryImportContent(
+            observations = observations,
             readsByAddress = readsByAddress,
             profilesByAddress = profilesByAddress,
+            skippedCount = skippedCount,
         )
     }
 
