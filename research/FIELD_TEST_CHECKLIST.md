@@ -14,7 +14,7 @@
 ---
 
 ## Pre-flight (before touching the unit)
-- [ ] DEBUG build (v1.1.0+) installed on **both** phone and desktop **from the home PC** (the command console is visible only on a debug build — use that to confirm). Do **not** reinstall from the laptop (different signing key → install fails; uninstall wipes keys + results).
+- [ ] DEBUG build (v1.1.0+) installed on **both** phone and desktop **from the home PC**. Confirm the phone is debuggable with `adb shell dumpsys package com.karr.key | grep -i debuggable` (or live `KARR/*` logcat lines during a scan) — the Android command console is **not** debug-gated, so its presence proves nothing (on desktop the console *is* behind the debug flag). Do **not** reinstall from the laptop (different signing key → install fails; uninstall wipes keys + results).
 - [ ] Desktop: BLE helper (Python + bleak) present and `KARR_BLE` is **not** `mock` (a mock gives a simulated unit and invalidates every result).
 - [ ] Authenticate: Settings → Access keys, provision the roles you'll use (Customer; plus Dealer/Installer for remote-lifecycle and door-learn). Expect "Key encrypted locally."
 - [ ] Turn **OFF** both "Auto-connect to my vehicle" and "Auto-connect & send" on both apps (so auto-connect doesn't fight the test — and the send-sweep can command a neighbour's unit).
