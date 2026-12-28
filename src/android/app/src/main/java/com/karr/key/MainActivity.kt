@@ -2,7 +2,6 @@ package com.karr.key
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,17 +23,14 @@ import com.karr.key.data.LocalKeyRepository
 import com.karr.key.data.LocalMapHistoryStore
 import com.karr.key.data.LocalOperationStore
 import com.karr.key.data.MapHistoryCsv
+import com.karr.key.data.MapHistoryImport
 import com.karr.key.data.MapHistoryImportSummary
 import com.karr.key.data.PermissionRationalePreferences
 import com.karr.key.ui.KarrKeyApp
 import com.karr.key.ui.KarrKeyTheme
-import java.io.BufferedReader
-import java.io.InputStream
-import java.io.InputStreamReader
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -91,17 +87,17 @@ class MainActivity : ComponentActivity() {
             callback?.invoke(
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        // A real WiGLE export of a well-scanned area can be hundreds of
-                        // thousands of lines; stream it instead of reading the whole file
-                        // into one String, or large imports run the process out of heap.
-                        val content = openCsvReader(uri).use { reader ->
-                            MapHistoryCsv.decodeContent(reader.lineSequence())
-                        }
+                        // CSV (plain or gzipped) or KML; the shared decoder streams it,
+                        // since a WiGLE export can run to hundreds of thousands of lines.
+                        val content = contentResolver.openInputStream(uri)
+                            ?.use(MapHistoryImport::decode)
+                            ?: error("Unable to open the selected file.")
                         deviceReadStore.upsertAll(content.readsByAddress)
                         content.profilesByAddress.forEach { (address, profile) ->
                             deviceProfileStore.record(address, profile.unitModelCode, profile.vulnerability)
                         }
                         mapHistoryStore.upsertAll(content.observations)
+                            .copy(skipped = content.skippedCount)
                     }
                 },
             )
@@ -252,23 +248,6 @@ class MainActivity : ComponentActivity() {
         return "karr-key-map-history-$timestamp.csv"
     }
 
-    /**
-     * WiGLE's own export is gzip-compressed (`.csv.gz`); detect that from the file's magic
-     * bytes rather than its name or MIME type, since content providers don't reliably report
-     * either. [GZIPInputStream]'s constructor validates the gzip header immediately, so a
-     * non-gzip file fails fast here and a fresh plain-text stream is opened instead.
-     */
-    private fun openCsvReader(uri: Uri): BufferedReader {
-        val stream: InputStream = runCatching {
-            val candidate = contentResolver.openInputStream(uri)
-                ?: error("Unable to open the selected file.")
-            GZIPInputStream(candidate)
-        }.getOrElse {
-            contentResolver.openInputStream(uri) ?: error("Unable to open the selected file.")
-        }
-        return BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
-    }
-
     private fun requestBlePermissions(onResult: (Boolean) -> Unit) {
         val permissions = BlePermissions.scanAndConnect()
         if (permissions.all {
@@ -338,6 +317,7 @@ class MainActivity : ComponentActivity() {
         val MAP_IMPORT_MIME_TYPES = arrayOf(
             "text/csv",
             "text/comma-separated-values",
+            "application/vnd.google-earth.kml+xml",
             "text/plain",
             "application/gzip",
             "application/x-gzip",

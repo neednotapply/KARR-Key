@@ -724,8 +724,9 @@ private fun MapSettingsSection(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Export uses a WiGLE-compatible CSV format. Importing a WiGLE " +
-                            "file only keeps devices that match KARR's discovery logic.",
+                        text = "Export uses a WiGLE-compatible CSV format. Import reads CSV or " +
+                            "KML. Importing a WiGLE file only keeps devices that match KARR's " +
+                            "discovery logic.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -757,12 +758,17 @@ private fun Int?.mapHistorySummary(): String = when (this) {
 }
 
 private fun MapHistoryImportSummary.toSnackbarMessage(): String {
-    if (total == 0) return "No KARR-matching devices found in that file."
+    val skippedNote = when (skipped) {
+        0 -> ""
+        1 -> " 1 entry skipped."
+        else -> " $skipped entries skipped."
+    }
+    if (total == 0) return "No KARR-matching devices found in that file.$skippedNote"
     val parts = buildList {
         if (inserted > 0) add(if (inserted == 1) "1 new" else "$inserted new")
         if (updated > 0) add(if (updated == 1) "1 updated" else "$updated updated")
     }
-    return "Imported: ${parts.joinToString(", ")}."
+    return "Imported: ${parts.joinToString(", ")}.$skippedNote"
 }
 
 /**

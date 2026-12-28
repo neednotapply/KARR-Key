@@ -9,6 +9,7 @@ import com.karr.key.core.KarrTrace
 import com.karr.key.data.EncryptedDeviceKeyStore
 import com.karr.key.data.LocalKeyRepository
 import com.karr.key.data.MapHistoryCsv
+import com.karr.key.data.MapHistoryImport
 import com.karr.key.data.MapHistoryImportSummary
 import com.karr.key.desktop.data.DesktopAutoConnectPreferences
 import com.karr.key.desktop.data.DesktopDeviceProfileStore
@@ -31,15 +32,11 @@ import com.karr.key.protocol.LegacyDeviceAuthenticator
 import org.jetbrains.compose.resources.painterResource
 import java.awt.FileDialog
 import java.awt.Frame
-import java.io.BufferedReader
-import java.io.InputStream
-import java.io.InputStreamReader
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.util.zip.GZIPInputStream
 import kotlin.concurrent.thread
 
 /**
@@ -204,14 +201,13 @@ private fun importMapHistory(
         onResult(
             runCatching {
                 val path = Paths.get(dir, name)
-                openCsvReader(path.toString()).use { reader ->
-                    val content = MapHistoryCsv.decodeContent(reader.lineSequence())
-                    deviceReadStore.upsertAll(content.readsByAddress)
-                    content.profilesByAddress.forEach { (address, profile) ->
-                        deviceProfileStore.record(address, profile.unitModelCode, profile.vulnerability)
-                    }
-                    mapHistoryStore.upsertAll(content.observations)
+                val content = Files.newInputStream(path).use(MapHistoryImport::decode)
+                deviceReadStore.upsertAll(content.readsByAddress)
+                content.profilesByAddress.forEach { (address, profile) ->
+                    deviceProfileStore.record(address, profile.unitModelCode, profile.vulnerability)
                 }
+                mapHistoryStore.upsertAll(content.observations)
+                    .copy(skipped = content.skippedCount)
             },
         )
     }
@@ -246,11 +242,3 @@ private fun importResearchKeyFile(onResult: (Result<String>) -> Unit) {
 }
 
 private const val KEY_FILE_READ_LIMIT = 64L * 1024L
-
-/** WiGLE exports are gzip-compressed; detect that from the magic bytes rather than the name. */
-private fun openCsvReader(path: String): BufferedReader {
-    val stream: InputStream = runCatching {
-        GZIPInputStream(Files.newInputStream(Paths.get(path)))
-    }.getOrElse { Files.newInputStream(Paths.get(path)) }
-    return BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
-}

@@ -188,7 +188,8 @@ Dealer/Installer research access information used to authenticate with a unit,
 each independently clearable. **Map** shows how many map observations are
 stored, clears that history, and imports or exports it as a WiGLE-compatible
 CSV; importing a foreign WiGLE file only keeps devices that match KARR's
-discovery logic. **Diagnostics** runs a self-test and previews the most recent
+discovery logic. Import also reads the KML written by the KARR WiGLE exporter
+(one placemark per device with its fields as `ExtendedData`). **Diagnostics** runs a self-test and previews the most recent
 decoded Bluetooth notification.
 
 ## Important limits
