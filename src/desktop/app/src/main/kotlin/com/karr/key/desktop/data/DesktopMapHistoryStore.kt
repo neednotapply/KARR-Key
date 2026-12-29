@@ -122,7 +122,7 @@ class DesktopMapHistoryStore(
 
     fun count(): Int = synchronized(lock) { readAll().size }
 
-    fun clear() = synchronized(lock) { store.save(JSONArray().toString()) }
+    fun clear() = synchronized(lock) { store.erase() }
 
     fun deduplicate(minMeters: Double = DEFAULT_DEDUP_METERS): Int = synchronized(lock) {
         val all = readAll()
@@ -132,13 +132,7 @@ class DesktopMapHistoryStore(
         remove.size
     }
 
-    private fun readAll(): List<LocalMapObservation> {
-        val text = store.load() ?: return emptyList()
-        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-        return (0 until array.length()).mapNotNull { index ->
-            runCatching { array.getJSONObject(index).toObservation() }.getOrNull()
-        }
-    }
+    private fun readAll(): List<LocalMapObservation> = store.loadEntries { it.toObservation() }
 
     private fun writeAll(observations: List<LocalMapObservation>) {
         val array = JSONArray()

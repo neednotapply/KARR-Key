@@ -29,7 +29,8 @@ class DesktopDeviceReadStore(
     fun autoDecodeVin(vin: String) {
         identityDecodeScope.launch {
             if (identityStore.get(vin) == null) {
-                runCatching { decodeVinWithVpic(vin) }.onSuccess(identityStore::put)
+                runCatching { decodeVinWithVpic(vin) }
+                    .onSuccess { saveInBackground { identityStore.put(it) } }
             }
         }
     }
@@ -74,25 +75,27 @@ class DesktopDeviceReadStore(
         readAll().mapValues { (_, records) -> records.sortedByDescending { it.capturedUtc } }
     }
 
-    fun clear() = synchronized(lock) { store.save(JSONObject().toString()) }
+    fun clear() = synchronized(lock) { store.erase() }
 
     fun close() {
         identityDecodeScope.cancel()
     }
 
-    private fun readAll(): MutableMap<String, MutableList<DeviceReadRecord>> {
-        val text = store.load() ?: return mutableMapOf()
-        val json = runCatching { JSONObject(text) }.getOrNull() ?: return mutableMapOf()
+    private fun readAll(): MutableMap<String, MutableList<DeviceReadRecord>> = store.load { text ->
+        val json = JSONObject(text)
+        var dropped = false
         val result = mutableMapOf<String, MutableList<DeviceReadRecord>>()
         json.keys().forEach { address ->
             val array = json.getJSONArray(address)
             val records = (0 until array.length()).mapNotNull { index ->
                 runCatching { array.getJSONObject(index).toRecord() }.getOrNull()
             }.toMutableList()
+            if (records.size < array.length()) dropped = true
             result[address] = records
         }
-        return result
-    }
+        if (dropped) store.keepCopy()
+        result
+    } ?: mutableMapOf()
 
     private fun writeAll(grouped: Map<String, List<DeviceReadRecord>>) {
         val json = JSONObject()

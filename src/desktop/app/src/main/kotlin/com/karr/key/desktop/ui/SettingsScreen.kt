@@ -82,6 +82,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.Instant
 
 @Composable
@@ -234,14 +235,24 @@ internal fun SettingsScreen(
             title = { Text("Clear stored key?") },
             text = {
                 Text(
-                    "This removes the encrypted ${purpose.displayName()} key from this device. " +
+                    "This removes the encrypted ${purpose.displayName()} key from this device, " +
+                        "along with any damaged key file the app has kept. " +
                         "The corresponding operations will lock again.",
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        deviceKeys.remove(purpose)
+                        pendingClear = null
+                        val failure = runCatching { deviceKeys.remove(purpose) }.exceptionOrNull()
+                        if (failure != null) {
+                            scope.launch {
+                                snackbar.showSnackbar(
+                                    failure.message ?: "The key could not be cleared.",
+                                )
+                            }
+                            return@TextButton
+                        }
                         when (purpose) {
                             DeviceKeyPurpose.CUSTOMER -> {
                                 customerKeyInput = ""
@@ -256,7 +267,6 @@ internal fun SettingsScreen(
                             DeviceKeyPurpose.PER_UNIT_ENCRYPTION -> Unit
                         }
                         onProvisioningChanged()
-                        pendingClear = null
                         scope.launch { snackbar.showSnackbar("Stored key cleared.") }
                     },
                 ) {
@@ -297,13 +307,23 @@ internal fun SettingsScreen(
                     onClick = {
                         pendingMapHistoryClear = false
                         scope.launch {
-                            withContext(Dispatchers.IO) {
-                                mapHistoryStore.clear()
-                                deviceReadStore.clear()
-                                deviceProfileStore.clear()
+                            // Each on its own: one that fails must not leave the rest behind.
+                            val failure = withContext(Dispatchers.IO) {
+                                listOf(
+                                    mapHistoryStore::clear,
+                                    deviceReadStore::clear,
+                                    deviceProfileStore::clear,
+                                ).mapNotNull { clear -> runCatching { clear() }.exceptionOrNull() }
+                                    .firstOrNull()
                             }
-                            historyCount = 0
-                            snackbar.showSnackbar("Map history cleared.")
+                            historyCount = withContext(Dispatchers.IO) { mapHistoryStore.count() }
+                            snackbar.showSnackbar(
+                                if (failure == null) {
+                                    "Map history cleared."
+                                } else {
+                                    failure.message ?: "Some map history could not be cleared."
+                                },
+                            )
                         }
                     },
                 ) {
@@ -414,6 +434,13 @@ internal fun SettingsScreen(
                                     historyCount =
                                         withContext(Dispatchers.IO) { mapHistoryStore.count() }
                                 }
+                        } catch (failure: IOException) {
+                            // Before the message, which waits until it is dismissed.
+                            mapBusy = false
+                            snackbar.showSnackbar(
+                                failure.message ?: "Duplicates could not be removed.",
+                            )
+                            return@launch
                         } finally {
                             mapBusy = false
                         }
@@ -542,7 +569,10 @@ private fun ActivitySection(
                 TextButton(onClick = {
                     showClearConfirm = false
                     scope.launch {
-                        withContext(Dispatchers.IO + NonCancellable) { operationStore.clear() }
+                        withContext(Dispatchers.IO + NonCancellable) {
+                            // A failure is reported by the store.
+                            runCatching { operationStore.clear() }
+                        }
                         reload++
                     }
                 }) { Text("Clear") }
@@ -577,12 +607,15 @@ internal fun ActivityHistory(
                         "Stored only on this device.",
                     modifier = Modifier.weight(1f),
                 )
-                if (now != null && operations.isNotEmpty()) {
-                    CopyButton(
-                        text = OperationHistoryFormatter.plainTextReport(operations, now),
-                        modifier = Modifier.testTag("operation-history-copy"),
-                        contentDescription = "Copy operation history",
-                    )
+                if (now != null) {
+                    if (operations.isNotEmpty()) {
+                        CopyButton(
+                            text = OperationHistoryFormatter.plainTextReport(operations, now),
+                            modifier = Modifier.testTag("operation-history-copy"),
+                            contentDescription = "Copy operation history",
+                        )
+                    }
+                    // Even with nothing listed: an earlier clear may have left a file behind.
                     TextButton(
                         onClick = onClear,
                         modifier = Modifier.testTag("operation-history-clear"),
@@ -709,7 +742,9 @@ private fun MapSettingsSection(
                         }
                         OutlinedButton(
                             onClick = onClear,
-                            enabled = !busy && (historyCount ?: 0) > 0,
+                            // Even with nothing counted: this also clears unit reads and
+                            // profiles, and what an earlier clear may have left behind.
+                            enabled = !busy && historyCount != null,
                         ) {
                             Text("Clear map history")
                         }
