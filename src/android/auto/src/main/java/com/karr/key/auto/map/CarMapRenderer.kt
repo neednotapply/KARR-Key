@@ -14,6 +14,7 @@ import androidx.car.app.SurfaceContainer
 import com.karr.key.auto.MappedUnit
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -405,19 +406,36 @@ internal class CarMapRenderer(
         }
     }
 
+    // Every stored unit is on this map, so each frame draws only the ones that can be seen: none
+    // off screen, and when zoomed out only one of any that would land on the same few pixels
+    // (units arrive newest first, so that one is the most recently seen).
     private fun drawMarkers(canvas: Canvas, cwx: Double, cwy: Double) {
         val metersPerPixel = WebMercator.metersPerPixel(centerLat, zoom)
         val radius = dp(6f)
-        val screens = ArrayList<Pair<MappedUnit, PointF>>(units.size)
+        // The canvas may be rotated, so "visible" is anything within half the screen diagonal.
+        val reach = hypot(width.toFloat(), height.toFloat()) / 2f + radius * 2f
+        val maxRingRadius = maxOf(width, height).toFloat()
+        val cell = radius / 2f
+        val taken = if (zoom < ALL_MARKERS_ZOOM) HashSet<Long>() else null
+        val screens = ArrayList<Pair<MappedUnit, PointF>>()
         units.forEach { unit ->
-            val sx = (width / 2.0 + (WebMercator.lonToWorldX(unit.longitude, zoom) - cwx)).toFloat()
-            val sy = (height / 2.0 + (WebMercator.latToWorldY(unit.latitude, zoom) - cwy)).toFloat()
-            unit.rangeMeters?.let { range ->
-                val ringRadius = (range / metersPerPixel).toFloat()
-                if (ringRadius in 1f..maxOf(width, height).toFloat()) {
-                    canvas.drawCircle(sx, sy, ringRadius, ringPaint)
-                }
+            val worldX = WebMercator.lonToWorldX(unit.longitude, zoom)
+            val worldY = WebMercator.latToWorldY(unit.latitude, zoom)
+            val sx = (width / 2.0 + (worldX - cwx)).toFloat()
+            val sy = (height / 2.0 + (worldY - cwy)).toFloat()
+            // A ring no bigger than the marker would be hidden under it.
+            val ringRadius = ((unit.rangeMeters ?: 0.0) / metersPerPixel).toFloat()
+                .takeIf { it > radius && it <= maxRingRadius }
+            val extent = reach + (ringRadius ?: 0f)
+            if (abs(sx - width / 2f) > extent || abs(sy - height / 2f) > extent) return@forEach
+            // Cells are fixed to the world, not the screen, so panning doesn't change which of
+            // two neighbours is drawn.
+            if (taken != null) {
+                val key = (floor(worldX / cell).toLong() shl 32) or
+                    (floor(worldY / cell).toLong() and 0xffffffffL)
+                if (!taken.add(key)) return@forEach
             }
+            ringRadius?.let { canvas.drawCircle(sx, sy, it, ringPaint) }
             canvas.drawCircle(sx, sy, radius, markerFill)
             canvas.drawCircle(sx, sy, radius, markerStroke)
             screens.add(unit to PointF(sx, sy))
@@ -526,6 +544,8 @@ internal class CarMapRenderer(
         const val MIN_ZOOM = 3
         const val MAX_ZOOM = 19
         const val DEFAULT_ZOOM = 15
+        // From this zoom in, every unit on screen is drawn, so overlapping range rings all show.
+        const val ALL_MARKERS_ZOOM = 17
         const val MAX_LAT = 85.05112878
         // Below this speed GPS course-over-ground is noise, so hold heading instead of spinning.
         // ~2 m/s ≈ 7 km/h ≈ 4.5 mph — walking pace; a crawling car still holds until it's rolling.

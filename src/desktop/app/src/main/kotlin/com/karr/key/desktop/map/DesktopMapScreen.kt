@@ -6,13 +6,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -140,7 +140,7 @@ fun DesktopMapScreen(
 
     LaunchedEffect(refresh) {
         val loaded = withContext(Dispatchers.IO) {
-            val h = mapHistoryStore.recent(limit = 5_000)
+            val h = mapHistoryStore.all()
             Triple(h, deviceProfileStore.all(), deviceReadStore.allGroupedByAddress())
         }
         history = loaded.first
@@ -222,6 +222,10 @@ fun DesktopMapScreen(
         }
     }
 
+    // A selection replaces the list, so start it from the top.
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedAddresses) { listState.scrollToItem(0) }
+
     fun fitAll() {
         if (displayedEstimates.isNotEmpty()) {
             focus = FocusOp.Fit(displayedEstimates.map { GeoPosition(it.latitude, it.longitude) }); focusNonce++
@@ -252,88 +256,99 @@ fun DesktopMapScreen(
     // A sidebar beside the map, never overlapping it: a Compose SwingPanel is a
     // native component that always paints on top of overlapping Compose content,
     // so overlaid controls would be hidden. The sidebar scrolls, so every control
-    // stays reachable at any window size or screen resolution.
+    // stays reachable at any window size or screen resolution. It is lazy: there is
+    // a row for every stored unit, which can be thousands.
     Row(modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.width(340.dp).fillMaxHeight()
-                .verticalScroll(rememberScrollState()).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Map", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                val scanning = state is BleSessionState.Scanning
-                FilledIconButton(onClick = {
-                    if (scanning) controller.stopScan()
-                    else controller.startScan().onFailure { f ->
-                        scope.launch { snackbar.showSnackbar(f.message ?: "BLE scan failed.") }
-                    }
-                }) {
-                    Icon(painterResource(if (scanning) Res.drawable.ic_stop else Res.drawable.ic_wifi),
-                        contentDescription = if (scanning) "Stop" else "Scan")
-                }
-                OutlinedIconButton(
-                    onClick = { myLocation?.let { focus = FocusOp.Center(GeoPosition(it.latitude, it.longitude), MAX_ZOOM); focusNonce++ } },
-                    enabled = myLocation != null,
-                ) {
-                    Icon(painterResource(Res.drawable.ic_recenter), contentDescription = "Recenter on me")
-                }
-                TextButton(onClick = { locate() }, enabled = !locating) {
-                    Text(if (locating) "Locating…" else if (myLocation == null) "Locate me" else "Update location")
-                }
-                TextButton(onClick = { settingLocation = !settingLocation }) {
-                    Text(if (settingLocation) "Click the map…" else "Set location")
-                }
-                TextButton(onClick = { viewer.zoom = (viewer.zoom - 1).coerceAtLeast(MAX_ZOOM); viewer.repaint() }) { Text("Zoom in") }
-                TextButton(onClick = { viewer.zoom = (viewer.zoom + 1).coerceAtMost(MIN_ZOOM); viewer.repaint() }) { Text("Zoom out") }
-                TextButton(onClick = { fitAll() }, enabled = displayedEstimates.isNotEmpty()) { Text("Fit all") }
-                TextButton(onClick = { refresh++ }) { Text("Refresh") }
-            }
-            // Shown before the click: locating sends a request to a third party.
-            Text(
-                "Estimates your location from your internet connection via a third-party " +
-                    "service (ipwho.is), not GPS.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(query, { query = it; selectedAddresses = emptySet() },
-                label = { Text("Search devices") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        // A map tap filters the list to the tapped device(s); otherwise the
+        // search query filters. "Show all" clears the selection.
+        val filtered = remember(displayedEstimates, selectedAddresses, query) {
             if (selectedAddresses.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${selectedAddresses.size} selected on map",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = { selectedAddresses = emptySet() }) { Text("Show all") }
-                }
-            }
-            HorizontalDivider()
-            // A map tap filters the list to the tapped device(s); otherwise the
-            // search query filters. "Show all" clears the selection.
-            val filtered = if (selectedAddresses.isNotEmpty()) {
                 displayedEstimates.filter { it.address in selectedAddresses }
             } else {
                 displayedEstimates.filter { it.label.contains(query, ignoreCase = true) }
             }
-            if (filtered.isEmpty()) {
+        }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.width(340.dp).fillMaxHeight(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Map", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val scanning = state is BleSessionState.Scanning
+                    FilledIconButton(onClick = {
+                        if (scanning) controller.stopScan()
+                        else controller.startScan().onFailure { f ->
+                            scope.launch { snackbar.showSnackbar(f.message ?: "BLE scan failed.") }
+                        }
+                    }) {
+                        Icon(painterResource(if (scanning) Res.drawable.ic_stop else Res.drawable.ic_wifi),
+                            contentDescription = if (scanning) "Stop" else "Scan")
+                    }
+                    OutlinedIconButton(
+                        onClick = { myLocation?.let { focus = FocusOp.Center(GeoPosition(it.latitude, it.longitude), MAX_ZOOM); focusNonce++ } },
+                        enabled = myLocation != null,
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_recenter), contentDescription = "Recenter on me")
+                    }
+                    TextButton(onClick = { locate() }, enabled = !locating) {
+                        Text(if (locating) "Locating…" else if (myLocation == null) "Locate me" else "Update location")
+                    }
+                    TextButton(onClick = { settingLocation = !settingLocation }) {
+                        Text(if (settingLocation) "Click the map…" else "Set location")
+                    }
+                    TextButton(onClick = { viewer.zoom = (viewer.zoom - 1).coerceAtLeast(MAX_ZOOM); viewer.repaint() }) { Text("Zoom in") }
+                    TextButton(onClick = { viewer.zoom = (viewer.zoom + 1).coerceAtMost(MIN_ZOOM); viewer.repaint() }) { Text("Zoom out") }
+                    TextButton(onClick = { fitAll() }, enabled = displayedEstimates.isNotEmpty()) { Text("Fit all") }
+                    TextButton(onClick = { refresh++ }) { Text("Refresh") }
+                }
+                // Shown before the click: locating sends a request to a third party.
                 Text(
-                    if (displayedEstimates.isEmpty()) {
-                        "No stored sightings yet. Import a CSV or KML from Settings › Map, or use " +
-                            "Locate me to center the map on your area."
-                    } else {
-                        "No devices match \"$query\"."
-                    },
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    "Estimates your location from your internet connection via a third-party " +
+                        "service (ipwho.is), not GPS.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else {
-                filtered.forEach { estimate ->
-                    val selected = estimate.address in selectedAddresses
+                OutlinedTextField(query, { query = it; selectedAddresses = emptySet() },
+                    label = { Text("Search devices") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (selectedAddresses.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${selectedAddresses.size} selected on map",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { selectedAddresses = emptySet() }) { Text("Show all") }
+                    }
+                }
+                HorizontalDivider()
+                }
+            }
+            if (filtered.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        if (displayedEstimates.isEmpty()) {
+                            "No stored sightings yet. Import a CSV or KML from Settings › Map, or use " +
+                                "Locate me to center the map on your area."
+                        } else {
+                            "No devices match \"$query\"."
+                        },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(filtered, key = DeviceMapEstimate::address) { estimate ->
+                val selected = estimate.address in selectedAddresses
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     EstimateDetail(
                         estimate = estimate,
                         evidence = deviceEvidenceLine(estimate.evidence, estimate.label, profiles[estimate.address]),
@@ -365,9 +380,11 @@ fun DesktopMapScreen(
                     }
                 }
             }
-            Text("© OpenStreetMap contributors",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall)
+            item(key = "attribution") {
+                Text("© OpenStreetMap contributors",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall)
+            }
         }
         VerticalDivider()
         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {

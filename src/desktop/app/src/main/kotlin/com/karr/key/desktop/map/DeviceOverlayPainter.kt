@@ -42,12 +42,26 @@ class DeviceOverlayPainter : Painter<JXMapViewer> {
         drawMyLocation(g, viewer)
         drawHistoryTracks(g, viewer)
         clusters(viewer).forEach { cluster ->
+            // Drawn even with the pin itself off screen: the line often points far away.
             cluster.members.firstOrNull { it.first.address == revealedReportedAddress }
                 ?.let { drawReported(g, viewer, it.first, it.second) }
+            // Every stored unit is on this map, so skip the ones that can't be seen.
+            if (isOffScreen(viewer, cluster, width, height)) return@forEach
             val single = cluster.members.singleOrNull()
             if (single != null) drawSingle(g, viewer, single.first, single.second)
             else drawCluster(g, cluster)
         }
+    }
+
+    private fun isOffScreen(viewer: JXMapViewer, cluster: Cluster, width: Int, height: Int): Boolean {
+        val single = cluster.members.singleOrNull()
+        val reach = OFF_SCREEN_MARGIN + if (single == null) {
+            CLUSTER_RADIUS
+        } else {
+            projectedRadiusPx(viewer, single.first, single.second)
+        }
+        return cluster.centerX + reach < 0 || cluster.centerX - reach > width ||
+            cluster.centerY + reach < 0 || cluster.centerY - reach > height
     }
 
     private fun drawMyLocation(g: Graphics2D, viewer: JXMapViewer) {
@@ -203,6 +217,7 @@ class DeviceOverlayPainter : Painter<JXMapViewer> {
         const val CLUSTER_RADIUS = 20.0
         const val CLUSTER_CELL = 64.0
         const val MIN_TOUCH_RADIUS = 20.0
+        const val OFF_SCREEN_MARGIN = 24.0
         // Windows ships Segoe UI Emoji, which has the warning/shield glyphs;
         // Java2D renders them (monochrome). Falls back to a dot if unavailable.
         val EMOJI_FONT = Font("Segoe UI Emoji", Font.PLAIN, 18)

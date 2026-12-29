@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
             callback?.invoke(
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        val observations = mapHistoryStore.recent(limit = MAP_EXPORT_LIMIT)
+                        val observations = mapHistoryStore.all()
                         val reads = deviceReadStore.allGroupedByAddress()
                         val profiles = deviceProfileStore.all()
                         val csv = MapHistoryCsv.encode(observations, reads, profiles)
@@ -311,7 +311,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val MAP_EXPORT_LIMIT = 5_000
         const val KEY_FILE_MAX_BYTES = 16 * 1024
         val KEY_FILE_MIME_TYPES = arrayOf("application/json", "text/plain", "*/*")
         val MAP_IMPORT_MIME_TYPES = arrayOf(

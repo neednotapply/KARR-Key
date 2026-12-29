@@ -49,7 +49,7 @@ internal class CarNavMapScreen(
     override fun onCreate(owner: LifecycleOwner) {
         carContext.getCarService(AppManager::class.java).setSurfaceCallback(renderer)
         lifecycleScope.launch {
-            val units = withContext(Dispatchers.IO) { latestPerDevice(mapHistoryStore.recent()) }
+            val units = withContext(Dispatchers.IO) { latestPerDevice(mapHistoryStore.all()) }
             renderer.setUnits(units)
         }
     }

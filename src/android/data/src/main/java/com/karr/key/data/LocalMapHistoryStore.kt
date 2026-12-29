@@ -2,6 +2,7 @@ package com.karr.key.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.time.Instant
@@ -111,44 +112,34 @@ class LocalMapHistoryStore(
 
     /**
      * Bulk-imports previously-decoded observations (e.g. from [MapHistoryCsv]) in one
-     * transaction. Device address is encrypted with a randomized IV, so it cannot be matched
-     * via SQL; existing rows are decrypted first and matched in memory by
-     * (deviceAddress, observedUtc) — the same device re-observed at the exact same moment,
-     * which is what a re-imported export or an overlapping WiGLE file produces. A match updates
-     * that row in place instead of inserting a duplicate; anything new is inserted.
+     * transaction. A sighting that repeats a stored one (see [MapImportIndex]) updates that row in
+     * place; anything new is inserted. Every stored row is considered, however many there are.
      */
     fun upsertAll(observations: List<LocalMapObservation>): MapHistoryImportSummary {
-        val existingIdByKey = recent(limit = MAX_LOOKUP_ROWS)
-            .associateTo(mutableMapOf()) { (it.deviceAddress to it.observedUtc) to it.id }
         val db = writableDatabase
         var inserted = 0
         var updated = 0
         db.beginTransaction()
         try {
+            val index = MapImportIndex(storedSightings(db))
             observations.forEach { raw ->
                 // Normalize casing so a lowercase WiGLE-import MAC matches an existing
                 // uppercase live-scan record for the same device instead of duplicating it.
                 val incoming = raw.copy(deviceAddress = raw.deviceAddress.uppercase())
-                val key = incoming.deviceAddress to incoming.observedUtc
-                val existingId = existingIdByKey[key]
-                if (existingId != null) {
-                    db.update(
-                        "map_observations",
-                        incoming.copy(id = existingId).toValues(),
-                        "id = ?",
-                        arrayOf(existingId),
-                    )
+                val existing = index.find(incoming)
+                val row = if (existing != null) {
+                    incoming.replacing(existing)
+                } else {
+                    incoming.copy(id = UUID.randomUUID().toString(), observedUtcUnknown = false)
+                }
+                if (existing != null) {
+                    db.update("map_observations", row.toValues(), "id = ?", arrayOf(row.id))
                     updated++
                 } else {
-                    val newId = UUID.randomUUID().toString()
-                    db.insertOrThrow(
-                        "map_observations",
-                        null,
-                        incoming.copy(id = newId).toValues(),
-                    )
-                    existingIdByKey[key] = newId
+                    db.insertOrThrow("map_observations", null, row.toValues())
                     inserted++
                 }
+                index.written(row)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -157,41 +148,90 @@ class LocalMapHistoryStore(
         return MapHistoryImportSummary(inserted = inserted, updated = updated)
     }
 
-    fun recent(limit: Int = 1_000): List<LocalMapObservation> {
-        require(limit in 1..5_000)
-        return readableDatabase.query(
-            "map_observations",
-            COLUMNS,
-            null,
-            null,
-            null,
-            null,
-            "observed_utc DESC",
-            limit.toString(),
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    add(
-                        LocalMapObservation(
-                            id = cursor.getString(0),
-                            observedUtc = Instant.parse(cursor.getString(1)),
-                            deviceAddress = cipher.decrypt(cursor.getString(2)),
-                            deviceName = cursor.getString(3)?.let(cipher::decrypt),
-                            classificationTier = MapCandidateTier.valueOf(cursor.getString(4)),
-                            classificationEvidence = cipher.decrypt(cursor.getString(5)),
-                            rssi = cursor.getInt(6),
-                            phoneLatitude = cipher.decrypt(cursor.getString(7)).toDouble(),
-                            phoneLongitude = cipher.decrypt(cursor.getString(8)).toDouble(),
-                            phoneAccuracyMeters = cursor.getFloat(9),
-                            locationProvider = cipher.decrypt(cursor.getString(10)),
-                            estimatedRangeMeters = cursor.getDouble(11),
-                            confidenceRadiusMeters = cursor.getDouble(12),
-                        ),
-                    )
-                }
+    /** Every row's id and time, with the encrypted fields an import compares left encrypted until
+     * it asks for them. */
+    private fun storedSightings(db: SQLiteDatabase): List<StoredMapSighting> = db.query(
+        "map_observations",
+        arrayOf(
+            "id",
+            "observed_utc",
+            "encrypted_device_address",
+            "encrypted_phone_latitude",
+            "encrypted_phone_longitude",
+            "encrypted_location_provider",
+        ),
+        null, null, null, null, null,
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                val address = cursor.getString(2)
+                val latitude = cursor.getString(3)
+                val longitude = cursor.getString(4)
+                val provider = cursor.getString(5)
+                add(
+                    StoredMapSighting(
+                        id = cursor.getString(0),
+                        observedUtc = Instant.parse(cursor.getString(1)),
+                        address = { cipher.decrypt(address) },
+                        provider = { cipher.decrypt(provider) },
+                        position = {
+                            cipher.decrypt(latitude).toDouble() to
+                                cipher.decrypt(longitude).toDouble()
+                        },
+                    ),
+                )
             }
         }
     }
+
+    /**
+     * Every stored observation, newest first.
+     *
+     * Read in pages keyed on the row id, not as one result: a large result is fetched a window at
+     * a time by re-running the query at an offset, so a sighting recorded meanwhile would shift
+     * the rest, returning one row twice and the oldest not at all.
+     */
+    fun all(): List<LocalMapObservation> {
+        val observations = ArrayList<LocalMapObservation>()
+        var lastRowId = 0L
+        do {
+            var read = 0
+            readableDatabase.query(
+                "map_observations",
+                COLUMNS + "rowid",
+                "rowid > $lastRowId",
+                null,
+                null,
+                null,
+                "rowid",
+                PAGE_ROWS.toString(),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    observations.add(cursor.toObservation())
+                    lastRowId = cursor.getLong(COLUMNS.size)
+                    read++
+                }
+            }
+        } while (read == PAGE_ROWS)
+        observations.sortByDescending { it.observedUtc }
+        return observations
+    }
+
+    private fun Cursor.toObservation() = LocalMapObservation(
+        id = getString(0),
+        observedUtc = Instant.parse(getString(1)),
+        deviceAddress = cipher.decrypt(getString(2)),
+        deviceName = getString(3)?.let(cipher::decrypt),
+        classificationTier = MapCandidateTier.valueOf(getString(4)),
+        classificationEvidence = cipher.decrypt(getString(5)),
+        rssi = getInt(6),
+        phoneLatitude = cipher.decrypt(getString(7)).toDouble(),
+        phoneLongitude = cipher.decrypt(getString(8)).toDouble(),
+        phoneAccuracyMeters = getFloat(9),
+        locationProvider = cipher.decrypt(getString(10)),
+        estimatedRangeMeters = getDouble(11),
+        confidenceRadiusMeters = getDouble(12),
+    )
 
     /**
      * Re-encrypts rows still stored in the slow Keystore-direct format into the fast data-key
@@ -288,7 +328,7 @@ class LocalMapHistoryStore(
      * [minMeters] neighbourhood per device and provider), and deleted by id in one transaction.
      */
     fun deduplicate(minMeters: Double = DEFAULT_DEDUP_METERS): Int =
-        deleteByIds(mapObservationIdsToPrune(recent(limit = MAX_LOOKUP_ROWS), minMeters))
+        deleteByIds(mapObservationIdsToPrune(all(), minMeters))
 
     private fun deleteByIds(ids: List<String>): Int {
         if (ids.isEmpty()) {
@@ -331,8 +371,8 @@ class LocalMapHistoryStore(
 
     private companion object {
         const val DATABASE_VERSION = 1
-        const val MAX_LOOKUP_ROWS = 5_000
         const val DELETE_CHUNK = 500
+        const val PAGE_ROWS = 500
         const val UPGRADE_BATCH = 50
         val ENCRYPTED_COLUMNS = arrayOf(
             "encrypted_device_address",

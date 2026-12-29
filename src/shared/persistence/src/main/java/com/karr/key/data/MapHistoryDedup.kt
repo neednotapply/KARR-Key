@@ -42,9 +42,10 @@ fun mapObservationIdsToPrune(
 }
 
 /** Equirectangular-approximation distance in metres; accurate well under the sub-kilometre scales
- * this thinning works at. Mirrors the Map screen's own distance helper, duplicated here because the
+ * this thinning and import matching work at. Mirrors the Map screen's own distance helper,
+ * duplicated here because the
  * data module cannot depend on the UI module. */
-private fun approxDistanceMeters(
+internal fun approxDistanceMeters(
     lat1: Double,
     lon1: Double,
     lat2: Double,
