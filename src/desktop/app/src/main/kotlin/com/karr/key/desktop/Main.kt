@@ -154,7 +154,6 @@ private fun resolveBleHelperCommand(): List<String> {
 
 private const val HELPER_SCRIPT = "karr_ble_bridge.py"
 
-private const val MAP_EXPORT_LIMIT = 5_000
 private val EXPORT_TIMESTAMP: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HHmmss").withZone(ZoneOffset.UTC)
 
@@ -174,7 +173,7 @@ private fun exportMapHistory(
         if (dir == null || name == null) return@thread
         onResult(
             runCatching {
-                val observations = mapHistoryStore.recent(limit = MAP_EXPORT_LIMIT)
+                val observations = mapHistoryStore.all()
                 val reads = deviceReadStore.allGroupedByAddress()
                 val profiles = deviceProfileStore.all()
                 val csv = MapHistoryCsv.encode(observations, reads, profiles)

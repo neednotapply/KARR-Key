@@ -124,7 +124,8 @@ object MapHistoryCsv {
             val latitude = column("CurrentLatitude")?.toDoubleOrNull() ?: return false
             val longitude = column("CurrentLongitude")?.toDoubleOrNull() ?: return false
             val accuracy = column("AccuracyMeters")?.toFloatOrNull() ?: DEFAULT_ACCURACY_METERS
-            val observedUtc = column("FirstSeen")?.let(::parseTimestamp) ?: Instant.now()
+            val recordedUtc = column("FirstSeen")?.let(::parseTimestamp)
+            val observedUtc = recordedUtc ?: Instant.now()
             val estimatedRange = column("EstimatedRangeMeters")?.toDoubleOrNull()
                 ?: fallbackRangeMeters(rssi)
             val confidenceRadius = column("ConfidenceRadiusMeters")?.toDoubleOrNull()
@@ -160,6 +161,7 @@ object MapHistoryCsv {
                     locationProvider = column("LocationProvider") ?: "imported",
                     estimatedRangeMeters = estimatedRange,
                     confidenceRadiusMeters = confidenceRadius,
+                    observedUtcUnknown = recordedUtc == null,
                 ),
             )
 
@@ -251,10 +253,10 @@ object MapHistoryCsv {
         KarrCandidateTier.OTHER -> null
     }
 
-    private fun parseTimestamp(value: String): Instant =
+    private fun parseTimestamp(value: String): Instant? =
         runCatching { Instant.from(TIMESTAMP_FORMAT.parse(value)) }
             .recoverCatching { Instant.parse(value) }
-            .getOrDefault(Instant.now())
+            .getOrNull()
 
     // Mirrors the app's live RSSI-to-range estimate; used only as an import fallback when a
     // foreign WiGLE file has no EstimatedRangeMeters column of its own.

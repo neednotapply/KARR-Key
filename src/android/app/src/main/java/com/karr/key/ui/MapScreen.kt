@@ -112,6 +112,8 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.pow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
@@ -136,8 +138,10 @@ internal fun MapScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by controller.state.collectAsState()
-    var history by remember(historyStore) {
-        mutableStateOf<List<LocalMapObservation>>(emptyList())
+    // Every stored sighting, keyed by uppercased address so a live sighting only touches its own
+    // device's rows however much history there is.
+    var historyByAddress by remember(historyStore) {
+        mutableStateOf<Map<String, List<LocalMapObservation>>>(emptyMap())
     }
     // Distinguishes "nothing stored" from "still loading" for the empty-state message.
     var historyLoaded by remember(historyStore) { mutableStateOf(false) }
@@ -163,7 +167,7 @@ internal fun MapScreen(
         FrameworkOrientationTracker(context) { heading -> deviceHeadingDegrees = heading }
     }
     // Populated progressively by the history-loading effect below (nearest-first, in blocks)
-    // rather than derived in one shot from `history`, so a large stored library doesn't force
+    // rather than derived in one shot from the stored rows, so a large library doesn't force
     // one giant clustering pass and one giant draw call before anything appears on screen.
     var estimates by remember { mutableStateOf<List<DeviceMapEstimate>>(emptyList()) }
     var selectedDeviceAddresses by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -172,19 +176,20 @@ internal fun MapScreen(
     // affordance and its map line do not disappear merely because the secondary history row is
     // absent.
     val displayedEstimates = remember(estimates, readsByAddress) {
+        // Copy only the estimates that gain a position: this runs over every unit whenever a live
+        // sighting arrives.
         estimates.map { estimate ->
-            if (estimate.reportedPosition != null) {
-                estimate
+            val recovered = if (estimate.reportedPosition == null) {
+                readsByAddress[estimate.address]?.let(::reportedPositionFromReads)
             } else {
-                estimate.copy(
-                    reportedPosition = reportedPositionFromReads(
-                        readsByAddress[estimate.address].orEmpty(),
-                    ),
-                )
+                null
             }
+            if (recovered == null) estimate else estimate.copy(reportedPosition = recovered)
         }
     }
-    val selectedEstimates = displayedEstimates.filter { it.address in selectedDeviceAddresses }
+    val selectedEstimates = remember(displayedEstimates, selectedDeviceAddresses) {
+        displayedEstimates.filter { it.address in selectedDeviceAddresses }
+    }
     // The unit whose reported-GPS line is currently revealed. Set by tapping the coords in that
     // unit's card; cleared by any other action (selecting a unit, a map button) so the line is
     // transient and only shows for the location you just asked to view.
@@ -216,9 +221,11 @@ internal fun MapScreen(
     }
 
     LaunchedEffect(historyStore) {
-        val loaded = withContext(Dispatchers.IO) { historyStore.recent() }
-        history = loaded
-        val clustered = withContext(Dispatchers.Default) { estimateDeviceLocations(loaded) }
+        val loaded = withContext(Dispatchers.IO) { historyStore.all() }
+        val (grouped, clustered) = withContext(Dispatchers.Default) {
+            loaded.groupBy { it.deviceAddress.uppercase() } to estimateDeviceLocations(loaded)
+        }
+        historyByAddress = grouped
         // Nearest-to-current-location first when a fix is already available; otherwise the
         // clustering's own most-recently-seen order is a reasonable fallback.
         val here = currentLocation
@@ -230,7 +237,13 @@ internal fun MapScreen(
             clustered
         }
         estimates = emptyList()
-        prioritized.chunked(MAP_ESTIMATE_REVEAL_BLOCK_SIZE).forEach { block ->
+        // A bounded number of blocks: revealing thousands of units a few per frame would take
+        // seconds and redo the clustering on every one of those frames.
+        val blockSize = max(
+            MAP_ESTIMATE_REVEAL_BLOCK_SIZE,
+            prioritized.size / MAP_ESTIMATE_MAX_REVEAL_BLOCKS + 1,
+        )
+        prioritized.chunked(blockSize).forEach { block ->
             estimates = estimates + block
             withFrameNanos {}
         }
@@ -271,60 +284,62 @@ internal fun MapScreen(
     // Display-only: builds an in-memory observation to update live markers while the Map screen is
     // open. Persistence to history is owned by the app-level recorder in KarrKeyApp so sightings
     // are stored during any scan on any tab, not only while this screen is composed.
-    LaunchedEffect(controller, locationGranted) {
+    //
+    // Sightings are only queued as they arrive: the scan flow drops them for every collector, the
+    // recorder included, once one falls behind, and redoing the map for each advertisement would
+    // make this one fall behind with a large history.
+    val liveSightings = remember(controller) { Channel<LocalMapObservation>(Channel.UNLIMITED) }
+    LaunchedEffect(controller) {
         controller.scanObservations.collect { observation ->
             val location = currentLocation ?: return@collect
             if (!location.isFresh()) return@collect
-            val stored = observation.toLocalMapObservation(location)
-                ?: return@collect
-            history = listOf(stored) + history
-            // Re-cluster only this device's own observations rather than the whole history, so
-            // a live sighting updates the map without re-processing everything already loaded.
-            val normalizedAddress = stored.deviceAddress.uppercase()
-            val updated = estimateDeviceLocations(
-                history.filter { it.deviceAddress.uppercase() == normalizedAddress },
-            ).firstOrNull()
-            if (updated != null) {
+            observation.toLocalMapObservation(location)?.let(liveSightings::trySend)
+        }
+    }
+    // Applied only once the stored history is in, so the load can't overwrite a live update or
+    // list a unit twice; whatever is heard during the load waits in the queue.
+    LaunchedEffect(liveSightings, historyLoaded) {
+        if (!historyLoaded) return@LaunchedEffect
+        for (first in liveSightings) {
+            val batch = generateSequence(first) { liveSightings.tryReceive().getOrNull() }.toList()
+            // Re-cluster only the devices just heard rather than the whole history.
+            val changed = batch.groupBy { it.deviceAddress.uppercase() }
+                .mapValues { (address, heard) ->
+                    heard.asReversed() + historyByAddress[address].orEmpty()
+                }
+            historyByAddress = historyByAddress + changed
+            val here = currentLocation
+            val previous = estimates
+            val merged = withContext(Dispatchers.Default) {
+                val updated = changed.values.map { estimateDeviceLocations(it).first() }
+                val others = previous.filterNot { it.address in changed.keys }
                 // Keep the list nearest-first as live sightings arrive, rather than appending each
                 // update to the end: a change near the user should surface at the top, matching the
                 // nearest-first order the initial history load establishes.
-                val here = currentLocation
-                val merged = estimates.filterNot { it.address == normalizedAddress } + updated
-                estimates = if (here != null) {
-                    merged.sortedBy { approxDistanceSqMeters(here.latitude, here.longitude, it) }
+                if (here != null) {
+                    (others + updated).sortedBy {
+                        approxDistanceSqMeters(here.latitude, here.longitude, it)
+                    }
                 } else {
-                    merged
-                }
-                KarrTrace.log(KarrTrace.MAP) {
-                    val rank = estimates.indexOfFirst { it.address == normalizedAddress } + 1
-                    "live ${updated.label} rssi=${updated.rssi} -> rank $rank/${estimates.size}" +
-                        if (here == null) " (no fix, unsorted)" else " nearest-first"
+                    others + updated
                 }
             }
+            estimates = merged
+            KarrTrace.log(KarrTrace.MAP) {
+                "live ${batch.size} sighting(s) of ${changed.size} device(s) -> " +
+                    "${merged.size} mapped" + if (here == null) " (no fix, unsorted)" else ""
+            }
+            delay(LIVE_UPDATE_INTERVAL_MILLIS)
         }
     }
 
-    // How many sightings each unit has (its own stale GPS reports excluded — those are the separate
-    // reported-position annotation), used to label and enable the per-unit "location history" toggle.
-    val historyPointCounts = remember(history) {
-        history
-            .filterNot { it.locationProvider == VEHICLE_GPS_PROVIDER }
-            .groupingBy { it.deviceAddress.uppercase() }
-            .eachCount()
-    }
     // Oldest-first sighting points for each unit whose history is revealed, drawn as its trail.
-    val historyTrackByAddress = remember(history, historyShownAddresses) {
-        if (historyShownAddresses.isEmpty()) {
-            emptyMap()
-        } else {
-            history
-                .filterNot { it.locationProvider == VEHICLE_GPS_PROVIDER }
-                .filter { it.deviceAddress.uppercase() in historyShownAddresses }
-                .groupBy { it.deviceAddress.uppercase() }
-                .mapValues { (_, group) ->
-                    group.sortedBy(LocalMapObservation::observedUtc)
-                        .map { GeoPoint(it.phoneLatitude, it.phoneLongitude) }
-                }
+    val shownHistory = historyShownAddresses.associateWith { historyByAddress[it].orEmpty() }
+    val historyTrackByAddress = remember(shownHistory) {
+        shownHistory.mapValues { (_, rows) ->
+            rows.phoneSightings()
+                .sortedBy(LocalMapObservation::observedUtc)
+                .map { GeoPoint(it.phoneLatitude, it.phoneLongitude) }
         }
     }
     val toggleHistory: (String) -> Unit = { address ->
@@ -334,9 +349,8 @@ internal fun MapScreen(
         } else {
             historyShownAddresses = historyShownAddresses + normalized
             // Fit the map to the whole trail so its spread is visible the moment it is turned on.
-            val points = history
-                .filterNot { it.locationProvider == VEHICLE_GPS_PROVIDER }
-                .filter { it.deviceAddress.uppercase() == normalized }
+            val points = historyByAddress[normalized].orEmpty()
+                .phoneSightings()
                 .map { GeoPoint(it.phoneLatitude, it.phoneLongitude) }
             if (points.size > 1) {
                 focusRequest = MapFocusRequest(
@@ -506,7 +520,9 @@ internal fun MapScreen(
             reads = reads,
             reportedPosition = reported,
             historyShown = address.uppercase() in historyShownAddresses,
-            historyPointCount = historyPointCounts[address.uppercase()] ?: 0,
+            historyPointCount = remember(historyByAddress, address) {
+                historyByAddress[address.uppercase()].orEmpty().phoneSightings().size
+            },
             onToggleHistory = {
                 toggleHistory(address)
                 // Close so the map — now showing or hiding this unit's trail — is visible, the
@@ -562,13 +578,12 @@ private fun MapBottomPanel(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (selectedEstimates.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 240.dp)
-                        .verticalScroll(rememberScrollState()),
+                // Lazy: a tapped cluster can hold thousands of units.
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 240.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    selectedEstimates.forEach { estimate ->
+                    items(selectedEstimates, key = DeviceMapEstimate::address) { estimate ->
                         EstimateDetail(
                             estimate = estimate,
                             evidence = deviceEvidenceLine(
@@ -1036,6 +1051,11 @@ private fun UnitReadDataDialog(
     )
 }
 
+/** A unit's sightings from the phone side; its own stale GPS reports are the separate
+ * reported-position annotation. */
+private fun List<LocalMapObservation>.phoneSightings(): List<LocalMapObservation> =
+    filterNot { it.locationProvider == VEHICLE_GPS_PROVIDER }
+
 private fun formatLastSeen(instant: Instant): String =
     LAST_SEEN_FORMAT.format(instant)
 
@@ -1270,7 +1290,9 @@ private class ConfidenceOverlay : Overlay() {
     // fingers. The grouping is therefore pinned to the zoom it was computed at and only re-formed
     // once the zoom stops moving, so the groups settle once, on release, instead of per frame.
     private var groupingZoom: Double? = null
-    private var groups: List<List<DeviceMapEstimate>>? = null
+    private var groups: List<MarkerGroup>? = null
+    // Reused to place each group while drawing, so off-screen ones cost no allocation.
+    private val scratchPoint = Point()
     private var settleCheck: Runnable? = null
     private var settleCheckZoom: Double = 0.0
 
@@ -1348,23 +1370,63 @@ private class ConfidenceOverlay : Overlay() {
             // Drawn before the markers so the current pins and clusters sit on top of the trail.
             drawHistoryTracks(canvas, projection)
         }
-        val reportedColor = (if (darkTheme) REPORTED_MARKER_DARK else REPORTED_MARKER_LIGHT).toArgb()
-        clusterEstimates(mapView, projection).forEach { cluster ->
-            // Draw the revealed unit's reported-GPS line + marker whether it is a lone pin or has
-            // merged into a numbered cluster. The line often points far away, so following it means
-            // zooming out — exactly when the unit joins a cluster — and the line must survive that.
-            cluster.members
-                .firstOrNull { it.first.address == revealedReportedAddress }
-                ?.let { member ->
-                    drawReportedAnnotation(canvas, projection, member.first, member.second, reportedColor)
-                }
-            val singleton = cluster.members.singleOrNull()
-            if (singleton != null) {
-                drawSingleEstimate(canvas, projection, singleton.first, singleton.second)
-            } else {
-                drawCluster(canvas, cluster)
+        // The revealed unit's reported-GPS line + marker is drawn whether it is a lone pin or has
+        // merged into a numbered cluster, and even with its own pin off screen: the line often
+        // points far away, so following it means leaving the pin behind.
+        revealedReportedAddress?.let { address ->
+            estimates.firstOrNull { it.address == address }?.let { estimate ->
+                val reportedColor =
+                    (if (darkTheme) REPORTED_MARKER_DARK else REPORTED_MARKER_LIGHT).toArgb()
+                val pin = projection.toPixels(
+                    GeoPoint(estimate.latitude, estimate.longitude),
+                    Point(),
+                )
+                drawReportedAnnotation(canvas, projection, estimate, pin, reportedColor)
             }
         }
+        drawMarkers(canvas, mapView, projection)
+    }
+
+    // Only what is on screen is drawn: with thousands of units stored, painting every one of them
+    // on every frame is what would make panning stutter.
+    private fun drawMarkers(canvas: Canvas, mapView: MapView, projection: Projection) {
+        val visible = canvas.clipBounds
+        val pixelsPerDegreeLongitude = pixelsPerDegreeLongitude(mapView, projection)
+        markerGroups(mapView).forEach { group ->
+            val center = projection.toPixels(group.center, scratchPoint)
+            val single = group.members.singleOrNull()
+            // How far the marker reaches from its centre, padded for strokes and rounding.
+            val reach = OFF_SCREEN_MARGIN_PX + if (single == null) {
+                clusterRadiusPx
+            } else {
+                max(
+                    statusGlyphPx,
+                    (single.radiusMeters / longitudeDegreeMeters(single.latitude) *
+                        pixelsPerDegreeLongitude).toFloat(),
+                )
+            }
+            if (center.x + reach < visible.left || center.x - reach > visible.right ||
+                center.y + reach < visible.top || center.y - reach > visible.bottom
+            ) {
+                return@forEach
+            }
+            if (single != null) {
+                drawSingleEstimate(canvas, projection, single, center)
+            } else {
+                drawCluster(canvas, group.members, center)
+            }
+        }
+    }
+
+    // Measured across a short span at the map's centre, where the projection can't wrap around.
+    private fun pixelsPerDegreeLongitude(mapView: MapView, projection: Projection): Double {
+        val center = mapView.mapCenter
+        val from = projection.toPixels(GeoPoint(center.latitude, center.longitude), Point())
+        val to = projection.toPixels(
+            GeoPoint(center.latitude, center.longitude + SCALE_PROBE_DEGREES),
+            Point(),
+        )
+        return abs(to.x - from.x) / SCALE_PROBE_DEGREES
     }
 
     // Draws each revealed unit's location-history trail: a polyline through its past sightings in
@@ -1455,22 +1517,17 @@ private class ConfidenceOverlay : Overlay() {
         }
     }
 
-    private fun drawCluster(canvas: Canvas, cluster: MapCluster) {
-        val confirmed = cluster.members.any { (estimate, _) ->
-            estimate.tier == MapCandidateTier.CONFIRMED_FORMAT
-        }
+    private fun drawCluster(canvas: Canvas, members: List<DeviceMapEstimate>, center: Point) {
+        val confirmed = members.any { it.tier == MapCandidateTier.CONFIRMED_FORMAT }
+        val x = center.x.toFloat()
+        val y = center.y.toFloat()
         val color = tierColor(confirmed)
         fillPaint.color = color.withAlpha(if (darkTheme) 210 else 190)
         strokePaint.color = color.withAlpha(255)
-        canvas.drawCircle(cluster.centerX, cluster.centerY, clusterRadiusPx, fillPaint)
-        canvas.drawCircle(cluster.centerX, cluster.centerY, clusterRadiusPx, strokePaint)
-        val textY = cluster.centerY - (clusterTextPaint.descent() + clusterTextPaint.ascent()) / 2
-        canvas.drawText(
-            cluster.members.size.toString(),
-            cluster.centerX,
-            textY,
-            clusterTextPaint,
-        )
+        canvas.drawCircle(x, y, clusterRadiusPx, fillPaint)
+        canvas.drawCircle(x, y, clusterRadiusPx, strokePaint)
+        val textY = y - (clusterTextPaint.descent() + clusterTextPaint.ascent()) / 2
+        canvas.drawText(members.size.toString(), x, textY, clusterTextPaint)
     }
 
     private fun tierColor(confirmed: Boolean): Int = when {
@@ -1481,10 +1538,10 @@ private class ConfidenceOverlay : Overlay() {
     }.toArgb()
 
     // Groups at the pinned zoom rather than the map's live one, which holds the grouping still for
-    // the length of a pinch or a zoom animation. Only the grouping is held: members are re-projected
+    // the length of a pinch or a zoom animation. Only the grouping is held: groups are re-projected
     // every frame, so a held bubble stays glued to its markers as the map scales rather than hanging
     // at a stale screen position.
-    private fun clusterEstimates(mapView: MapView, projection: Projection): List<MapCluster> {
+    private fun markerGroups(mapView: MapView): List<MarkerGroup> {
         if (estimates.isEmpty()) return emptyList()
         val liveZoom = mapView.zoomLevelDouble
         val pinnedZoom = groupingZoom
@@ -1499,18 +1556,13 @@ private class ConfidenceOverlay : Overlay() {
                 scheduleSettleCheck(mapView, liveZoom)
             }
         }
-        val members = groups ?: groupEstimates(zoom).also { groups = it }
-        return members.map { group ->
-            MapCluster(
-                group.map { estimate ->
-                    estimate to projection.toPixels(
-                        GeoPoint(estimate.latitude, estimate.longitude),
-                        Point(),
-                    )
-                },
-            )
-        }
+        return groups ?: groupEstimates(zoom).map(::MarkerGroup).also { groups = it }
     }
+
+    private fun placedClusters(mapView: MapView, projection: Projection): List<MapCluster> =
+        markerGroups(mapView).map { group ->
+            MapCluster(group.members, projection.toPixels(group.center, Point()))
+        }
 
     // Ported from MeshCore's map clustering (github.com/zjs81/meshcore-open,
     // lib/screens/map_screen.dart): individual markers stay individual above
@@ -1559,17 +1611,15 @@ private class ConfidenceOverlay : Overlay() {
 
     override fun onSingleTapConfirmed(e: MotionEvent, mapView: MapView): Boolean {
         val projection = mapView.projection
-        val clusters = clusterEstimates(mapView, projection)
+        val clusters = placedClusters(mapView, projection)
 
         // Tapping the revealed unit's reported-GPS marker re-centers the map on it. The marker is
         // drawn whether the unit is a lone pin or inside a numbered cluster, so hit-test it in
         // either case. Checked first so the small annotation marker wins over a circle behind it.
-        val reportedHit = clusters
+        val reportedHit = estimates
             .asSequence()
-            .mapNotNull { cluster ->
-                cluster.members.firstOrNull { it.first.address == revealedReportedAddress }
-            }
-            .mapNotNull { it.first.reportedPosition }
+            .filter { it.address == revealedReportedAddress }
+            .mapNotNull { it.reportedPosition }
             .firstOrNull { reported ->
                 val point = projection.toPixels(reported, Point())
                 val radius = max(REPORTED_MARKER_RADIUS_PX, minTouchRadiusPx)
@@ -1587,13 +1637,13 @@ private class ConfidenceOverlay : Overlay() {
         val bubble = clusters.firstOrNull { cluster ->
             cluster.members.size > 1 && run {
                 val radius = max(clusterRadiusPx, minTouchRadiusPx)
-                val dx = e.x - cluster.centerX
-                val dy = e.y - cluster.centerY
+                val dx = e.x - cluster.center.x
+                val dy = e.y - cluster.center.y
                 (dx * dx + dy * dy) <= radius * radius
             }
         }
         if (bubble != null) {
-            onEstimatesTapped?.invoke(bubble.members.map { it.first }, true)
+            onEstimatesTapped?.invoke(bubble.members, true)
             return true
         }
 
@@ -1604,32 +1654,38 @@ private class ConfidenceOverlay : Overlay() {
             .filter { cluster ->
                 val member = cluster.members.first()
                 val touchRadiusPx =
-                    max(projectedRadiusPx(projection, member.first, member.second), minTouchRadiusPx)
-                val dx = e.x - cluster.centerX
-                val dy = e.y - cluster.centerY
+                    max(projectedRadiusPx(projection, member, cluster.center), minTouchRadiusPx)
+                val dx = e.x - cluster.center.x
+                val dy = e.y - cluster.center.y
                 (dx * dx + dy * dy) <= touchRadiusPx * touchRadiusPx
             }
-            .map { it.members.first().first }
+            .map { it.members.first() }
         onEstimatesTapped?.invoke(hits, false)
         return hits.isNotEmpty()
     }
 }
 
-private class MapCluster(val members: List<Pair<DeviceMapEstimate, Point>>) {
-    val centerX: Float = members.map { it.second.x }.average().toFloat()
-    val centerY: Float = members.map { it.second.y }.average().toFloat()
+/** Markers drawn as one, with the point they share. Built once per grouping rather than per frame. */
+private class MarkerGroup(val members: List<DeviceMapEstimate>) {
+    val center = GeoPoint(
+        members.sumOf { it.latitude } / members.size,
+        members.sumOf { it.longitude } / members.size,
+    )
 }
+
+private class MapCluster(val members: List<DeviceMapEstimate>, val center: Point)
+
+private fun longitudeDegreeMeters(latitude: Double): Double = max(
+    1.0,
+    METERS_PER_DEGREE_LATITUDE * cos(Math.toRadians(latitude)).coerceAtLeast(0.01),
+)
 
 private fun projectedRadiusPx(
     projection: Projection,
     estimate: DeviceMapEstimate,
     centerPoint: Point,
 ): Float {
-    val longitudeMeters = max(
-        1.0,
-        METERS_PER_DEGREE_LATITUDE *
-            cos(Math.toRadians(estimate.latitude)).coerceAtLeast(0.01),
-    )
+    val longitudeMeters = longitudeDegreeMeters(estimate.latitude)
     val edge = projection.toPixels(
         GeoPoint(
             estimate.latitude,
@@ -2009,6 +2065,10 @@ private val REPORTED_POSITION_REGEX = Regex(
         "([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))$",
 )
 private const val MAP_ESTIMATE_REVEAL_BLOCK_SIZE = 30
+private const val MAP_ESTIMATE_MAX_REVEAL_BLOCKS = 10
+private const val LIVE_UPDATE_INTERVAL_MILLIS = 500L
+private const val OFF_SCREEN_MARGIN_PX = 24f
+private const val SCALE_PROBE_DEGREES = 0.01
 private val MIN_TOUCH_TARGET_RADIUS = 24.dp
 private val CLUSTER_CELL_SIZE = 64.dp
 // Above this zoom, markers always render individually — kept close to OSM_MAX_ZOOM (19) so

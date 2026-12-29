@@ -4,9 +4,12 @@ import com.karr.key.data.DEFAULT_DEDUP_METERS
 import com.karr.key.data.LocalMapObservation
 import com.karr.key.data.MapCandidateTier
 import com.karr.key.data.MapHistoryImportSummary
+import com.karr.key.data.MapImportIndex
+import com.karr.key.data.StoredMapSighting
 import com.karr.key.data.StringCipher
 import com.karr.key.data.VEHICLE_GPS_PROVIDER
 import com.karr.key.data.mapObservationIdsToPrune
+import com.karr.key.data.replacing
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
@@ -15,7 +18,7 @@ import org.json.JSONObject
 
 /**
  * Desktop equivalent of the Android LocalMapHistoryStore: recorded sightings for
- * the map, with the same add / upsert / recent / dedup surface. Encrypted at rest.
+ * the map, with the same add / upsert / all / dedup surface. Encrypted at rest.
  */
 class DesktopMapHistoryStore(
     cipher: StringCipher = FileStringCipher(),
@@ -86,29 +89,35 @@ class DesktopMapHistoryStore(
     fun upsertAll(observations: List<LocalMapObservation>): MapHistoryImportSummary =
         synchronized(lock) {
             val all = readAll().toMutableList()
-            val indexByKey = all.withIndex()
-                .associateTo(mutableMapOf()) { (i, o) -> (o.deviceAddress to o.observedUtc) to i }
+            val positionById = all.indices.associateByTo(HashMap()) { all[it].id }
+            val index = MapImportIndex(all.map(::StoredMapSighting))
             var inserted = 0
             var updated = 0
             observations.forEach { raw ->
                 val incoming = raw.copy(deviceAddress = raw.deviceAddress.uppercase())
-                val key = incoming.deviceAddress to incoming.observedUtc
-                val existingIndex = indexByKey[key]
-                if (existingIndex != null) {
-                    all[existingIndex] = incoming.copy(id = all[existingIndex].id)
+                val existing = index.find(incoming)
+                val row = if (existing != null) {
+                    incoming.replacing(existing)
+                } else {
+                    incoming.copy(id = UUID.randomUUID().toString(), observedUtcUnknown = false)
+                }
+                if (existing != null) {
+                    all[positionById.getValue(row.id)] = row
                     updated++
                 } else {
-                    all.add(incoming)
-                    indexByKey[key] = all.lastIndex
+                    all.add(row)
+                    positionById[row.id] = all.lastIndex
                     inserted++
                 }
+                index.written(row)
             }
             writeAll(all)
             MapHistoryImportSummary(inserted = inserted, updated = updated)
         }
 
-    fun recent(limit: Int = 1_000): List<LocalMapObservation> = synchronized(lock) {
-        readAll().sortedByDescending { it.observedUtc }.take(limit)
+    /** Every stored observation, newest first. */
+    fun all(): List<LocalMapObservation> = synchronized(lock) {
+        readAll().sortedByDescending { it.observedUtc }
     }
 
     fun count(): Int = synchronized(lock) { readAll().size }
@@ -153,7 +162,9 @@ class DesktopMapHistoryStore(
         .put("confidenceRadiusMeters", confidenceRadiusMeters)
 
     private fun JSONObject.toObservation(): LocalMapObservation = LocalMapObservation(
-        id = getString("id"),
+        // Imports used to be saved without ids. Rows sharing the empty id would be removed
+        // together when any one of them was pruned, so each gets its own.
+        id = getString("id").ifEmpty { UUID.randomUUID().toString() },
         observedUtc = Instant.parse(getString("observedUtc")),
         deviceAddress = getString("deviceAddress"),
         deviceName = if (isNull("deviceName")) null else getString("deviceName"),

@@ -27,6 +27,9 @@ data class LocalMapObservation(
     val locationProvider: String,
     val estimatedRangeMeters: Double,
     val confidenceRadiusMeters: Double,
+    /** Set by an import when its file gave no usable time, so that [observedUtc] is only when it
+     * was read and must not be used to tell repeats apart. Never stored. */
+    val observedUtcUnknown: Boolean = false,
 )
 
 /** [skipped] counts file entries that could not be imported; it is not part of [total]. */

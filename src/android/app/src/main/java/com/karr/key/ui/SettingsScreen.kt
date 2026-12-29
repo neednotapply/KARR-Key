@@ -420,9 +420,6 @@ internal fun SettingsScreen(
                             result.onSuccess { count ->
                                 snackbar.showSnackbar(
                                     when {
-                                        count < (historyCount ?: 0) ->
-                                            "Exported the newest $count of $historyCount " +
-                                                "observations."
                                         count == 1 -> "Exported 1 map observation."
                                         else -> "Exported $count map observations."
                                     },
