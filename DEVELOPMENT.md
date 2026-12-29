@@ -62,6 +62,11 @@ desktop implementations of the same contracts the Android app satisfies:
 - **Persistence.** File-backed stores under `%APPDATA%/KARR Key`, encrypted with
   an AES key held in the per-user profile (`FileStringCipher`), mirror the
   Android Keystore-backed stores. `EncryptedDeviceKeyStore` is shared unchanged.
+  Every write replaces the file in one step (`GuardedTextFile`). A file that can't
+  be understood is never overwritten: it is kept beside the new one as
+  `<name>.unreadable-<hash>`, and the app says so. To recover one, close the app,
+  put back the `secret.key` it was saved with if that has changed, and rename the
+  file to its original name. Clearing a store deletes its kept files too.
 - **Terminal.** The desktop counterpart of the Android logcat trace: a
   `KarrTrace.Sink` feeds an in-app, filterable Terminal dock. It is enabled on
   the desktop host by design (the Android trace is debug-only). Redaction stays

@@ -76,17 +76,11 @@ class DesktopOperationStore(
 
     fun clear() {
         synchronized(lock) {
-            writeAll(emptyList())
+            store.erase()
         }
     }
 
-    private fun readAll(): List<LocalOperation> {
-        val text = store.load() ?: return emptyList()
-        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-        return (0 until array.length()).mapNotNull { index ->
-            runCatching { array.getJSONObject(index).toOperation() }.getOrNull()
-        }
-    }
+    private fun readAll(): List<LocalOperation> = store.loadEntries { it.toOperation() }
 
     private fun writeAll(operations: List<LocalOperation>) {
         val array = JSONArray()

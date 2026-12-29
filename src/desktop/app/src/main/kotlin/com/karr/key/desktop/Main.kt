@@ -202,9 +202,12 @@ private fun importMapHistory(
                 val path = Paths.get(dir, name)
                 val content = Files.newInputStream(path).use(MapHistoryImport::decode)
                 deviceReadStore.upsertAll(content.readsByAddress)
-                content.profilesByAddress.forEach { (address, profile) ->
-                    deviceProfileStore.record(address, profile.unitModelCode, profile.vulnerability)
-                }
+                val now = Instant.now()
+                deviceProfileStore.recordAll(
+                    content.profilesByAddress.map { (address, profile) ->
+                        profile.copy(deviceAddress = address, updatedUtc = now)
+                    },
+                )
                 mapHistoryStore.upsertAll(content.observations)
                     .copy(skipped = content.skippedCount)
             },

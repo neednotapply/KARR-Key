@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.karr.key.desktop.data.DesktopVehicleIdentityStore
 import com.karr.key.data.VehicleIdentity
 import com.karr.key.desktop.data.decodeVinWithVpic
+import com.karr.key.desktop.data.saveInBackground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -73,7 +74,9 @@ internal fun VinIdentityContent(
                     scope.launch {
                         runCatching { withContext(Dispatchers.IO) { decodeVinWithVpic(vin) } }
                             .onSuccess { decoded ->
-                                withContext(Dispatchers.IO) { store.put(decoded) }
+                                withContext(Dispatchers.IO) {
+                                    saveInBackground { store.put(decoded) }
+                                }
                                 identity = decoded
                             }
                             .onFailure { failure -> error = failure.message ?: "VIN decode failed." }

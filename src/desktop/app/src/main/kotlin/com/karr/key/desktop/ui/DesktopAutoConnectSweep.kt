@@ -11,6 +11,7 @@ import com.karr.key.core.KarrTrace
 import com.karr.key.core.Session
 import com.karr.key.desktop.data.DesktopDeviceReadStore
 import com.karr.key.desktop.data.DesktopMapHistoryStore
+import com.karr.key.desktop.data.saveInBackground
 import com.karr.key.protocol.KarrVulnerabilityStatus
 import com.karr.key.protocol.QtDecodedResponse
 import com.karr.key.protocol.QtResponseDecoder
@@ -251,12 +252,14 @@ internal class DesktopAutoConnectSweep(
                     if (lastReportedGps[key] != coord) {
                         lastReportedGps[key] = coord
                         withContext(Dispatchers.IO) {
-                            mapHistoryStore.addVehicleReportedPosition(
-                                deviceAddress = ready.address,
-                                deviceName = ready.name,
-                                latitude = position.latitude,
-                                longitude = position.longitude,
-                            )
+                            saveInBackground {
+                                mapHistoryStore.addVehicleReportedPosition(
+                                    deviceAddress = ready.address,
+                                    deviceName = ready.name,
+                                    latitude = position.latitude,
+                                    longitude = position.longitude,
+                                )
+                            }
                         }
                         KarrTrace.log(KarrTrace.MAP) {
                             // Coordinates are PII: log only that a fix was recorded, never lat/lon.

@@ -25,21 +25,28 @@ class DesktopDeviceProfileStore(
         unitModelCode: Int?,
         vulnerability: KarrVulnerabilityStatus,
         updatedUtc: Instant = Instant.now(),
-    ): DeviceProfile = synchronized(lock) {
-        val address = deviceAddress.uppercase()
+    ): DeviceProfile = recordAll(
+        listOf(DeviceProfile(deviceAddress, unitModelCode, vulnerability, updatedUtc)),
+    ).single()
+
+    /** Records several profiles with one save, and returns them as merged with what was stored. */
+    fun recordAll(profiles: Collection<DeviceProfile>): List<DeviceProfile> = synchronized(lock) {
+        if (profiles.isEmpty()) return emptyList()
         val current = readAll().associateBy { it.deviceAddress }.toMutableMap()
-        val existing = current[address]
-        val merged = DeviceProfile(
-            deviceAddress = address,
-            unitModelCode = unitModelCode ?: existing?.unitModelCode,
-            vulnerability = if (vulnerability != KarrVulnerabilityStatus.UNKNOWN) {
-                vulnerability
-            } else {
-                existing?.vulnerability ?: KarrVulnerabilityStatus.UNKNOWN
-            },
-            updatedUtc = updatedUtc,
-        )
-        current[address] = merged
+        val merged = profiles.map { profile ->
+            val address = profile.deviceAddress.uppercase()
+            val existing = current[address]
+            DeviceProfile(
+                deviceAddress = address,
+                unitModelCode = profile.unitModelCode ?: existing?.unitModelCode,
+                vulnerability = if (profile.vulnerability != KarrVulnerabilityStatus.UNKNOWN) {
+                    profile.vulnerability
+                } else {
+                    existing?.vulnerability ?: KarrVulnerabilityStatus.UNKNOWN
+                },
+                updatedUtc = profile.updatedUtc,
+            ).also { current[address] = it }
+        }
         writeAll(current.values.toList())
         merged
     }
@@ -48,15 +55,9 @@ class DesktopDeviceProfileStore(
         readAll().associateBy { it.deviceAddress }
     }
 
-    fun clear() = synchronized(lock) { store.save(JSONArray().toString()) }
+    fun clear() = synchronized(lock) { store.erase() }
 
-    private fun readAll(): List<DeviceProfile> {
-        val text = store.load() ?: return emptyList()
-        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-        return (0 until array.length()).mapNotNull { index ->
-            runCatching { array.getJSONObject(index).toProfile() }.getOrNull()
-        }
-    }
+    private fun readAll(): List<DeviceProfile> = store.loadEntries { it.toProfile() }
 
     private fun writeAll(profiles: List<DeviceProfile>) {
         val array = JSONArray()

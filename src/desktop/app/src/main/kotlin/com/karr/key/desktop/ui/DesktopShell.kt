@@ -74,6 +74,7 @@ import com.karr.key.desktop.data.DesktopDeviceReadStore
 import com.karr.key.desktop.data.DesktopFavoriteDevicePreferences
 import com.karr.key.desktop.data.DesktopMapHistoryStore
 import com.karr.key.desktop.data.DesktopOperationStore
+import com.karr.key.desktop.data.saveInBackground
 import com.karr.key.desktop.map.DesktopMapScreen
 import com.karr.key.desktop.map.GeoPoint
 import com.karr.key.desktop.resources.Res
@@ -303,7 +304,9 @@ fun KarrDesktopApp(
                     if (lastVulnerability[key] != vulnerability) {
                         lastVulnerability[key] = vulnerability
                         withContext(Dispatchers.IO) {
-                            deviceProfileStore.record(current.address, null, vulnerability)
+                            saveInBackground {
+                                deviceProfileStore.record(current.address, null, vulnerability)
+                            }
                         }
                     }
                 }
@@ -314,11 +317,13 @@ fun KarrDesktopApp(
                     if (lastModelWrite[key] != modelCode) {
                         lastModelWrite[key] = modelCode
                         withContext(Dispatchers.IO) {
-                            deviceProfileStore.record(
-                                current.address,
-                                modelCode,
-                                KarrVulnerabilityStatus.VULNERABLE,
-                            )
+                            saveInBackground {
+                                deviceProfileStore.record(
+                                    current.address,
+                                    modelCode,
+                                    KarrVulnerabilityStatus.VULNERABLE,
+                                )
+                            }
                         }
                     }
                 }
@@ -333,11 +338,13 @@ fun KarrDesktopApp(
                     if (lastVulnerability[key] != KarrVulnerabilityStatus.PATCHED) {
                         lastVulnerability[key] = KarrVulnerabilityStatus.PATCHED
                         withContext(Dispatchers.IO) {
-                            deviceProfileStore.record(
-                                current.address,
-                                null,
-                                KarrVulnerabilityStatus.PATCHED,
-                            )
+                            saveInBackground {
+                                deviceProfileStore.record(
+                                    current.address,
+                                    null,
+                                    KarrVulnerabilityStatus.PATCHED,
+                                )
+                            }
                         }
                     }
                 }
@@ -448,6 +455,7 @@ fun KarrDesktopApp(
                     onToggleTerminal = { terminalVisible = !terminalVisible },
                 )
                 HorizontalDivider()
+                StorageProblemBanner()
 
                 Scaffold(
                     modifier = Modifier.fillMaxWidth().weight(1f),

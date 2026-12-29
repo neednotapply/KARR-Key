@@ -30,10 +30,7 @@ class DesktopVehicleIdentityStore(
         store.save(json.toString())
     }
 
-    private fun read(): JSONObject {
-        val text = store.load() ?: return JSONObject()
-        return runCatching { JSONObject(text) }.getOrDefault(JSONObject())
-    }
+    private fun read(): JSONObject = store.load { JSONObject(it) } ?: JSONObject()
 
     private fun VehicleIdentity.toJson(): JSONObject = JSONObject()
         .put("vin", vin)

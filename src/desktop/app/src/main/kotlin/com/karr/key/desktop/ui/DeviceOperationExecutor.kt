@@ -16,6 +16,7 @@ import com.karr.key.core.displayName
 import com.karr.key.desktop.data.DesktopDeviceReadStore
 import com.karr.key.data.LocalOperationState
 import com.karr.key.desktop.data.DesktopOperationStore
+import com.karr.key.desktop.data.saveInBackground
 import com.karr.key.protocol.KarrDeviceMode
 import com.karr.key.protocol.KarrUnitModel
 import com.karr.key.protocol.LiveUnitStatus
@@ -64,13 +65,15 @@ internal suspend fun DesktopDeviceReadStore.recordReadIfApplicable(
     if (mutating || decoded == null) return
     val ready = controller.state.value as? BleSessionState.Ready ?: return
     withContext(Dispatchers.IO) {
-        record(
-            deviceAddress = ready.address,
-            command = command.name,
-            heading = decoded.heading,
-            lines = decoded.lines,
-            unitModel = (decoded.unitModel ?: fallbackUnitModel)?.displayName,
-        )
+        saveInBackground {
+            record(
+                deviceAddress = ready.address,
+                command = command.name,
+                heading = decoded.heading,
+                lines = decoded.lines,
+                unitModel = (decoded.unitModel ?: fallbackUnitModel)?.displayName,
+            )
+        }
         decoded.vehicleVin?.let(::autoDecodeVin)
     }
 }

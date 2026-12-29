@@ -58,15 +58,17 @@ class FileStringCipher(
         const val KEY_BITS = 256
 
         fun loadOrCreateKey(keyFile: Path): SecretKey {
-            if (Files.exists(keyFile)) {
+            // Not exists(): if the key file's presence can't be determined, fail here rather than
+            // replace it, which would leave everything saved under it unreadable.
+            if (!Files.notExists(keyFile)) {
                 val bytes = Base64.getDecoder().decode(Files.readString(keyFile).trim())
                 return SecretKeySpec(bytes, "AES")
             }
             val generator = KeyGenerator.getInstance("AES")
             generator.init(KEY_BITS, SecureRandom())
             val key = generator.generateKey()
-            Files.createDirectories(keyFile.parent)
-            Files.writeString(keyFile, Base64.getEncoder().encodeToString(key.encoded))
+            val encoded = Base64.getEncoder().encodeToString(key.encoded)
+            replaceAtomically(keyFile, encoded.toByteArray(Charsets.UTF_8))
             restrictToOwner(keyFile)
             return key
         }
